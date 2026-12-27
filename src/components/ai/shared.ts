@@ -86,3 +86,164 @@ export function useCompactAiContext() {
     youtubeSources,
   ]);
 }
+
+export function buildUnifiedContextMarkdown(params: {
+  appName: string;
+  profileTag?: string;
+  selectedDate: string;
+  scopeLabel?: string;
+  chapters: Array<{ subject: string; title: string; status: string; highRoi?: boolean; notes?: string }>;
+  errorLog: Array<{ subject: string; chapter: string; mistakeType: string; summary: string; takeaway: string; status: string }>;
+  errorLogTitle: string;
+  statusLabels: {
+    Done?: string;
+    'Needs Practice'?: string;
+    'Priority Pending'?: string;
+    Backlog?: string;
+  };
+  youtubeSources: Array<{
+    title: string;
+    author: string;
+    url: string;
+    subject: string;
+    chapter: string;
+    watched: boolean;
+    summary?: string;
+    keyConcepts?: string[];
+    notebookNotes?: string;
+    userNotes?: string;
+  }>;
+  sessions: Array<{ subject: string; chapter: string; topic: string; durationMin: number; notesRevised: boolean; dppSolved: boolean }>;
+  sessionPlural: string;
+  pairCheck1Label: string;
+  pairCheck2Label: string;
+  localNotes?: Array<{ title: string; subject: string; content: string }>;
+  includeSyllabus?: boolean;
+  includeErrors?: boolean;
+  includeYouTube?: boolean;
+  includeSessions?: boolean;
+  includeLocalNotes?: boolean;
+  heading?: string;
+}): string {
+  const {
+    appName,
+    profileTag,
+    selectedDate,
+    scopeLabel = 'All Subjects',
+    chapters,
+    errorLog,
+    errorLogTitle,
+    statusLabels,
+    youtubeSources,
+    sessions,
+    sessionPlural,
+    pairCheck1Label,
+    pairCheck2Label,
+    localNotes = [],
+    includeSyllabus = true,
+    includeErrors = true,
+    includeYouTube = true,
+    includeSessions = true,
+    includeLocalNotes = true,
+    heading = 'Study Source Pack',
+  } = params;
+
+  const sections: string[] = [
+    `# ${appName} — ${heading}`,
+    `Scope: ${scopeLabel}`,
+    `Generated on: ${selectedDate}`,
+    `Profile: ${profileTag || 'Independent Learner'}`,
+    '',
+  ];
+
+  if (includeSyllabus) {
+    sections.push('## 1. Syllabus & Roadmap');
+    if (chapters.length === 0) {
+      sections.push('_No roadmap items in this filter yet._');
+    } else {
+      const groups = ['Priority Pending', 'Needs Practice', 'Backlog', 'Done'] as const;
+      for (const st of groups) {
+        const items = chapters.filter((c) => c.status === st);
+        if (items.length > 0) {
+          sections.push(`\n### ${statusLabels[st] || st}`);
+          for (const item of items) {
+            sections.push(
+              `- **${item.subject}**: ${item.title}${item.highRoi ? ' (High Priority)' : ''}${
+                item.notes ? ` — ${item.notes}` : ''
+              }`
+            );
+          }
+        }
+      }
+    }
+    sections.push('');
+  }
+
+  if (includeErrors) {
+    sections.push(`## 2. ${errorLogTitle}`);
+    if (errorLog.length === 0) {
+      sections.push('_No errors logged in this filter yet._');
+    } else {
+      for (const err of errorLog.slice(0, 40)) {
+        sections.push(
+          `- [${err.status}] **${err.subject} · ${err.chapter}** (${err.mistakeType}): ${err.summary} → *Takeaway:* ${err.takeaway}`
+        );
+      }
+    }
+    sections.push('');
+  }
+
+  if (includeYouTube) {
+    sections.push('## 3. YouTube Video Library & Notes');
+    if (youtubeSources.length === 0) {
+      sections.push('_No YouTube sources in this filter yet._');
+    } else {
+      for (const vid of youtubeSources) {
+        sections.push(`\n### ${vid.title}`);
+        sections.push(`- Channel: ${vid.author}`);
+        sections.push(`- Link: ${vid.url}`);
+        sections.push(`- Subject / Chapter: ${vid.subject} · ${vid.chapter}`);
+        sections.push(`- Watched: ${vid.watched ? 'Yes' : 'Not yet'}`);
+        if (vid.summary) sections.push(`\n**Summary:** ${vid.summary}`);
+        if (vid.keyConcepts && vid.keyConcepts.length > 0) {
+          sections.push('\n**Key Concepts:**');
+          vid.keyConcepts.forEach((k) => sections.push(`- ${k}`));
+        }
+        if (vid.notebookNotes) {
+          sections.push(`\n**Detailed Notes:**\n${vid.notebookNotes}`);
+        } else if (vid.userNotes) {
+          sections.push(`\n**My Notes:**\n${vid.userNotes.slice(0, 1500)}`);
+        }
+      }
+    }
+    sections.push('');
+  }
+
+  if (includeSessions) {
+    sections.push(`## 4. Recent ${sessionPlural} (${selectedDate})`);
+    if (sessions.length === 0) {
+      sections.push(`_No ${sessionPlural.toLowerCase()} logged in this filter for ${selectedDate}._`);
+    } else {
+      for (const s of sessions) {
+        sections.push(
+          `- **${s.subject} · ${s.chapter}**: ${s.topic} (${s.durationMin}m) — ${pairCheck1Label}: ${
+            s.notesRevised ? 'Yes' : 'No'
+          }, ${pairCheck2Label}: ${s.dppSolved ? 'Yes' : 'No'}`
+        );
+      }
+    }
+    sections.push('');
+  }
+
+  if (includeLocalNotes && localNotes.length > 0) {
+    sections.push('## 5. Custom Notebook Notes');
+    for (const note of localNotes) {
+      sections.push(`\n### ${note.title} (${note.subject})`);
+      sections.push(note.content.slice(0, 3000));
+    }
+    sections.push('');
+  }
+
+  return sections.join('\n').trim();
+}
+

@@ -618,8 +618,36 @@ dialog.pr-dialog::backdrop {
   animation: fadeInSoft 180ms cubic-bezier(0.16, 1, 0.3, 1);
 }
 
+.pr-artifact-enter {
+  animation: fadeInSoft 220ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.pr-scroll-subtle {
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-subtle) transparent;
+}
+
+.pr-scroll-subtle::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+.pr-scroll-subtle::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.pr-scroll-subtle::-webkit-scrollbar-thumb {
+  background-color: var(--border-subtle);
+  border-radius: 9999px;
+}
+
+.pr-scroll-subtle::-webkit-scrollbar-thumb:hover {
+  background-color: var(--border-strong);
+}
+
 @media (prefers-reduced-motion: reduce) {
-  .animate-soft-in {
+  .animate-soft-in,
+  .pr-artifact-enter {
     animation: none;
   }
   * {

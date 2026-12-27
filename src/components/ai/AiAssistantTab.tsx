@@ -1,18 +1,26 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowRight,
+  BookOpen,
   Check,
   CheckCheck,
   CheckCircle2,
   Copy,
+  Cpu,
   Download,
   ExternalLink,
+  FileCode2,
+  Layers,
   Loader2,
+  MessageSquarePlus,
   Mic,
   MicOff,
+  PanelRightClose,
+  PanelRightOpen,
   RotateCcw,
   Send,
   ShieldCheck,
+  Sparkles,
   Square,
   Trash2,
   X,
@@ -21,12 +29,23 @@ import { useStudy } from '../../context/StudyContext';
 import { AiProposedAction } from '../../types/study';
 import {
   AiChatMessage,
+  AiChatThread,
   AssistantMode,
-  clearAiChat,
+  createNewThread,
+  deriveThreadTitle,
   getActionDestination,
-  loadAiChat,
-  saveAiChat,
+  loadAiThreads,
+  saveAiThreads,
+  WELCOME_MESSAGE,
 } from '../../utils/aiChatStorage';
+import { LocalArtifact, runLocalCoach } from '../../utils/localCoach';
+import { loadLocalCustomNotes } from '../../utils/notebookEngine';
+import {
+  AiProviderId,
+  loadOpenJarvisConfig,
+  saveOpenJarvisConfig,
+  sendOpenJarvisChat,
+} from '../../utils/openJarvis';
 import { SimpleMarkdown } from '../SimpleMarkdown';
 import {
   downloadTextFile,
@@ -37,51 +56,137 @@ import {
 
 const ASSISTANT_MODES: Array<{ id: AssistantMode; label: string; hint: string }> = [
   { id: 'general', label: 'General', hint: 'Balanced & practical' },
-  { id: 'coach', label: 'Coach', hint: 'Priorities & daily plan' },
-  { id: 'quiz', label: 'Quiz Me', hint: 'Active-recall tutoring' },
+  { id: 'coach', label: 'Coach', hint: '3-block daily plan' },
+  { id: 'quiz', label: 'Quiz Me', hint: 'Active-recall drills' },
   { id: 'simple', label: 'Simple', hint: 'Plain everyday language' },
 ];
+
+const PROVIDER_META: Record<
+  AiProviderId,
+  { label: string; short: string; badge: string; hint: string }
+> = {
+  'local-coach': {
+    label: 'Local Coach',
+    short: 'Local Coach',
+    badge: 'FREE · Ready',
+    hint: 'Works right now offline — plan days, quiz yourself & log sessions',
+  },
+  openjarvis: {
+    label: 'OpenJarvis',
+    short: 'OpenJarvis',
+    badge: 'FREE · Local',
+    hint: 'Connects to free AI running on your own laptop or PC',
+  },
+  'server-gemini': {
+    label: 'Gemini Cloud',
+    short: 'Gemini',
+    badge: 'Optional API',
+    hint: 'Uses a Gemini API key when running locally or in AI Studio',
+  },
+};
 
 export function AiAssistantTab({
   briefingSignal,
   onBriefingConsumed,
+  onOpenOpenJarvis,
+  onOpenNotebookLM,
 }: {
   briefingSignal: number;
   onBriefingConsumed?: () => void;
+  onOpenOpenJarvis?: () => void;
+  onOpenNotebookLM?: () => void;
 }) {
   const { state, selectedDate, setActiveTab, showToast, applyProposedAction } = useStudy();
   const ws = state.settings.workspace;
   const subjects = ws.subjects.length > 0 ? ws.subjects : ['General'];
-  const youtubeCount = state.youtubeSources?.length ?? 0;
-  const workspaceContext = useCompactAiContext();
+  const youtubeSources = state.youtubeSources ?? [];
+  const compactContext = useCompactAiContext();
+
+  const [threads, setThreads] = useState<AiChatThread[]>(() => loadAiThreads());
+  const [activeThreadId, setActiveThreadId] = useState<string>(() => loadAiThreads()[0]?.id || 'default');
+  const [showThreadsDrawer, setShowThreadsDrawer] = useState(false);
+
+  const [provider, setProvider] = useState<AiProviderId>(() => loadOpenJarvisConfig().provider);
+  const [ojConfig, setOjConfig] = useState(() => loadOpenJarvisConfig());
+  const [geminiAvailable, setGeminiAvailable] = useState<boolean | null>(null);
+  const [geminiModel, setGeminiModel] = useState<'gemini-helium' | 'gemini-4-hydrogen' | 'gemini-4-carbon'>('gemini-helium');
 
   const [assistantMode, setAssistantMode] = useState<AssistantMode>('general');
   const [dryRun, setDryRun] = useState(false);
+  const [ctxFlags, setCtxFlags] = useState({
+    roadmap: true,
+    errors: true,
+    youtube: true,
+    notes: true,
+  });
+
   const [chatInput, setChatInput] = useState('');
   const [chatBusy, setChatBusy] = useState(false);
   const [listening, setListening] = useState(false);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
-  const [messages, setMessages] = useState<AiChatMessage[]>(() => loadAiChat());
   const [lastPrompt, setLastPrompt] = useState<string | null>(null);
+
+  // Claude-style Artifact Inspector Side Panel
+  const [activeArtifact, setActiveArtifact] = useState<LocalArtifact | null>(null);
+  const [artifactView, setArtifactView] = useState<'preview' | 'raw'>('preview');
 
   const abortRef = useRef<AbortController | null>(null);
   const recognitionRef = useRef<SpeechRecognitionInstance | null>(null);
   const chatEndRef = useRef<HTMLDivElement | null>(null);
   const lastBriefingRef = useRef<number>(0);
 
-  useEffect(() => {
-    saveAiChat(messages);
-  }, [messages]);
+  const activeThread = useMemo(
+    () => threads.find((t) => t.id === activeThreadId) || threads[0],
+    [threads, activeThreadId]
+  );
+  const messages = activeThread?.messages ?? [WELCOME_MESSAGE];
 
   useEffect(() => {
-    const onSync = () => setMessages(loadAiChat());
+    saveAiThreads(threads);
+  }, [threads]);
+
+  // Same-origin check whether server Gemini route has GEMINI_API_KEY configured
+  useEffect(() => {
+    let active = true;
+    fetch('/api/health')
+      .then(async (r) => {
+        const ct = r.headers.get('content-type') || '';
+        if (!r.ok || !ct.includes('application/json')) return false;
+        const json = (await r.json()) as { geminiConfigured?: boolean };
+        return Boolean(json?.geminiConfigured);
+      })
+      .then((ok) => {
+        if (active) setGeminiAvailable(ok);
+      })
+      .catch(() => {
+        if (active) setGeminiAvailable(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    const onSync = () => {
+      const updated = loadAiThreads();
+      setThreads(updated);
+    };
+    const onOjSync = () => {
+      const cfg = loadOpenJarvisConfig();
+      setOjConfig(cfg);
+      setProvider(cfg.provider);
+    };
     window.addEventListener('pr-ai-chat-updated', onSync);
-    return () => window.removeEventListener('pr-ai-chat-updated', onSync);
+    window.addEventListener('pr-openjarvis-config-updated', onOjSync);
+    return () => {
+      window.removeEventListener('pr-ai-chat-updated', onSync);
+      window.removeEventListener('pr-openjarvis-config-updated', onOjSync);
+    };
   }, []);
 
   useEffect(() => {
     chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [messages.length, chatBusy]);
+  }, [messages.length, chatBusy, activeThreadId]);
 
   useEffect(() => {
     return () => {
@@ -93,6 +198,69 @@ export function AiAssistantTab({
       }
     };
   }, []);
+
+  // Keep latest artifact visible when switching threads
+  useEffect(() => {
+    const latestWithArt = [...messages].reverse().find((m) => m.artifact);
+    if (latestWithArt?.artifact) {
+      setActiveArtifact(latestWithArt.artifact);
+    } else {
+      setActiveArtifact(null);
+    }
+  }, [activeThreadId]);
+
+  const updateActiveMessages = (updater: (prev: AiChatMessage[]) => AiChatMessage[]) => {
+    setThreads((prevThreads) => {
+      const targetId = prevThreads.some((t) => t.id === activeThreadId)
+        ? activeThreadId
+        : prevThreads[0]?.id;
+      return prevThreads.map((t) => {
+        if (t.id !== targetId) return t;
+        const nextMsgs = updater(t.messages);
+        const autoTitle =
+          t.title === 'New conversation' || t.title === 'Workspace Chat'
+            ? deriveThreadTitle(nextMsgs)
+            : t.title;
+        return {
+          ...t,
+          title: autoTitle,
+          updatedAt: new Date().toISOString(),
+          messages: nextMsgs,
+        };
+      });
+    });
+  };
+
+  const handleSelectProvider = (next: AiProviderId) => {
+    setProvider(next);
+    const cfg = loadOpenJarvisConfig();
+    saveOpenJarvisConfig({ ...cfg, provider: next });
+    showToast(`Switched AI engine to ${PROVIDER_META[next].label}.`, 'info');
+  };
+
+  const handleNewThread = () => {
+    const fresh = createNewThread();
+    setThreads((prev) => [fresh, ...prev].slice(0, 20));
+    setActiveThreadId(fresh.id);
+    setActiveArtifact(null);
+    setShowThreadsDrawer(false);
+  };
+
+  const handleDeleteThread = (id: string) => {
+    setThreads((prev) => {
+      const remaining = prev.filter((t) => t.id !== id);
+      if (remaining.length === 0) {
+        const fresh = createNewThread('Workspace Chat');
+        setActiveThreadId(fresh.id);
+        return [fresh];
+      }
+      if (activeThreadId === id) {
+        setActiveThreadId(remaining[0].id);
+      }
+      return remaining;
+    });
+    showToast('Conversation removed.', 'info');
+  };
 
   const copyText = async (key: string, text: string, label = 'Copied.') => {
     try {
@@ -111,11 +279,32 @@ export function AiAssistantTab({
     setChatBusy(false);
   };
 
-  const sendMessage = async (overrideText?: string, forceMode?: AssistantMode, isRetry = false) => {
+  const buildScopedContext = () => {
+    const localNotes = ctxFlags.notes ? loadLocalCustomNotes() : [];
+    return {
+      ...compactContext,
+      pendingChapters: ctxFlags.roadmap ? compactContext.pendingChapters : [],
+      openErrors: ctxFlags.errors ? compactContext.openErrors : [],
+      videos: ctxFlags.youtube ? compactContext.videos : [],
+      localNotes: localNotes.slice(0, 5).map((n) => ({
+        t: n.title,
+        s: n.subject,
+        c: n.content.slice(0, 400),
+      })),
+    };
+  };
+
+  const sendMessage = async (
+    overrideText?: string,
+    forceMode?: AssistantMode,
+    isRetry = false,
+    forceProvider?: AiProviderId
+  ) => {
     const prompt = (overrideText ?? chatInput).trim();
     if (!prompt || chatBusy) return;
 
     const chosenMode = forceMode ?? assistantMode;
+    const chosenProvider = forceProvider ?? provider;
     setLastPrompt(prompt);
 
     const historySnapshot = isRetry ? messages.slice(0, -1) : messages;
@@ -127,9 +316,9 @@ export function AiAssistantTab({
     };
 
     if (isRetry) {
-      setMessages(historySnapshot);
+      updateActiveMessages(() => historySnapshot);
     } else {
-      setMessages((prev) => [...prev, userMsg]);
+      updateActiveMessages((prev) => [...prev, userMsg]);
       if (!overrideText) setChatInput('');
     }
 
@@ -138,6 +327,90 @@ export function AiAssistantTab({
     setChatBusy(true);
 
     try {
+      if (chosenProvider === 'local-coach') {
+        const localRes = runLocalCoach({
+          prompt,
+          mode: chosenMode,
+          state,
+          selectedDate,
+          localNotes: ctxFlags.notes ? loadLocalCustomNotes() : [],
+        });
+        const assistantMsg: AiChatMessage = {
+          id: `a-${Date.now()}`,
+          role: 'assistant',
+          provider: 'local-coach',
+          content: localRes.reply,
+          actions: localRes.actions,
+          artifact: localRes.artifact,
+          createdAt: new Date().toISOString(),
+        };
+        updateActiveMessages((prev) => [...prev, assistantMsg]);
+        if (localRes.artifact) {
+          setActiveArtifact(localRes.artifact);
+          setArtifactView('preview');
+        }
+        return;
+      }
+
+      if (chosenProvider === 'openjarvis') {
+        const scopedCtx = buildScopedContext();
+        const modeNote: Record<AssistantMode, string> = {
+          general: 'Be calm, structured, and practical.',
+          coach: 'Act as a sharp focus coach; output a clear 3-block plan in Markdown.',
+          quiz: 'Ask active-recall questions with concise check-answers.',
+          simple: 'Explain in plain everyday language with zero jargon.',
+        };
+        const sysPrompt = [
+          `You are OpenJarvis connected inside ${ws.appName}.`,
+          modeNote[chosenMode],
+          `Use clean Markdown headings and bullet lists when helpful.`,
+          `Attached context JSON: ${JSON.stringify(scopedCtx).slice(0, 8000)}`,
+        ].join('\n\n');
+
+        const ojRes = await sendOpenJarvisChat({
+          baseUrl: ojConfig.baseUrl,
+          model: ojConfig.model,
+          systemPrompt: sysPrompt,
+          messages: [
+            ...historySnapshot.slice(-8).map((m) => ({
+              role: m.role,
+              content: m.content,
+            })),
+            { role: 'user', content: prompt },
+          ],
+          signal: controller.signal,
+        });
+
+        const artifact: LocalArtifact | undefined =
+          ojRes.reply.length > 260 && /^#+\s|\n-\s|\n\d\.\s/m.test(ojRes.reply)
+            ? {
+                id: `oj-art-${Date.now()}`,
+                title: prompt.slice(0, 38) || 'OpenJarvis Output',
+                kind: chosenMode === 'quiz' ? 'quiz' : chosenMode === 'coach' ? 'plan' : 'notes',
+                markdown: ojRes.reply,
+              }
+            : undefined;
+
+        updateActiveMessages((prev) => [
+          ...prev,
+          {
+            id: `a-${Date.now()}`,
+            role: 'assistant',
+            provider: 'openjarvis',
+            model: ojRes.modelUsed,
+            content: ojRes.reply,
+            artifact,
+            createdAt: new Date().toISOString(),
+          },
+        ]);
+        if (artifact) {
+          setActiveArtifact(artifact);
+          setArtifactView('preview');
+        }
+        return;
+      }
+
+      // Server Gemini
       const resp = await fetch('/api/ai/chat', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -148,39 +421,63 @@ export function AiAssistantTab({
             role: m.role,
             content: m.content,
           })),
-          workspaceContext,
+          workspaceContext: buildScopedContext(),
           dryRun,
           assistantMode: chosenMode,
+          geminiModel,
         }),
       });
-      const data = await resp.json();
-      if (!resp.ok) throw new Error(data?.error || 'Could not reach AI.');
+      const ct = resp.headers.get('content-type') || '';
+      const data = ct.includes('application/json') ? await resp.json() : null;
+      if (!resp.ok || !data) {
+        throw new Error(
+          data?.error ||
+            'Server Gemini API is not active on this host. Switch to Local Coach (instant offline) or OpenJarvis (free local LLM) with one click below.'
+        );
+      }
 
       const proposed: AiProposedAction[] = Array.isArray(data.proposedActions)
         ? data.proposedActions.map((a: AiProposedAction) => ({ ...a, status: 'pending' }))
         : [];
+      const replyText = data.reply || 'Done.';
+      const artifact: LocalArtifact | undefined =
+        replyText.length > 260 && /^#+\s|\n-\s|\n\d\.\s/m.test(replyText)
+          ? {
+              id: `gm-art-${Date.now()}`,
+              title: prompt.slice(0, 38) || 'Gemini Study Plan',
+              kind: chosenMode === 'quiz' ? 'quiz' : chosenMode === 'coach' ? 'plan' : 'notes',
+              markdown: replyText,
+            }
+          : undefined;
 
-      setMessages((prev) => [
+      updateActiveMessages((prev) => [
         ...prev,
         {
           id: `a-${Date.now()}`,
           role: 'assistant',
-          content: data.reply || 'Done.',
+          provider: 'server-gemini',
+          content: replyText,
           actions: proposed,
           sources: Array.isArray(data.sources) ? data.sources : [],
+          artifact,
           createdAt: new Date().toISOString(),
         },
       ]);
+      if (artifact) {
+        setActiveArtifact(artifact);
+        setArtifactView('preview');
+      }
     } catch (err) {
       if (err instanceof DOMException && err.name === 'AbortError') {
         showToast('Response stopped.', 'info');
         return;
       }
-      setMessages((prev) => [
+      updateActiveMessages((prev) => [
         ...prev,
         {
           id: `e-${Date.now()}`,
           role: 'assistant',
+          provider: chosenProvider,
           content: err instanceof Error ? err.message : 'Something went wrong.',
           error: true,
           createdAt: new Date().toISOString(),
@@ -255,7 +552,7 @@ export function AiAssistantTab({
       }
       applyProposedAction(action);
     }
-    setMessages((prev) =>
+    updateActiveMessages((prev) =>
       prev.map((m) =>
         m.id !== msgId
           ? m
@@ -280,7 +577,7 @@ export function AiAssistantTab({
     const pending = (target?.actions ?? []).filter((a) => a.status === 'pending');
     if (pending.length === 0) return;
     if (decision === 'apply') pending.forEach((act) => applyProposedAction(act));
-    setMessages((prev) =>
+    updateActiveMessages((prev) =>
       prev.map((m) =>
         m.id !== msgId
           ? m
@@ -298,17 +595,202 @@ export function AiAssistantTab({
 
   const handleExportChat = () => {
     const md = [
-      `# ${ws.appName} — AI Notes (${selectedDate})`,
+      `# ${ws.appName} — ${activeThread?.title || 'AI Notes'} (${selectedDate})`,
       '',
       ...messages.map((m) => `### ${m.role === 'user' ? 'You' : 'AI'}\n${m.content}\n`),
     ].join('\n');
-    downloadTextFile(`ai-notes-${selectedDate}.md`, md, 'text/markdown');
-    showToast('Exported chat as Markdown.', 'success');
+    downloadTextFile(`ai-thread-${selectedDate}.md`, md, 'text/markdown');
+    showToast('Exported conversation as Markdown.', 'success');
   };
+
+  const localNoteCount = loadLocalCustomNotes().length;
 
   return (
     <section className="grid grid-cols-1 gap-4 lg:grid-cols-12">
-      <div className="pr-panel flex min-h-[540px] flex-col p-4 lg:col-span-8">
+      {/* Left Rail: Claude-style Thread Sidebar (collapsible on mobile) */}
+      <aside className="lg:col-span-3 space-y-3">
+        <div className="pr-panel p-3.5 space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <button
+              type="button"
+              onClick={handleNewThread}
+              className="pr-btn-radius flex-1 inline-flex items-center justify-center gap-1.5 border border-primary bg-primary px-3 py-2 text-xs font-semibold text-primary-ink hover:opacity-90 cursor-pointer"
+            >
+              <MessageSquarePlus className="h-3.5 w-3.5" />
+              <span>New Chat</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowThreadsDrawer((v) => !v)}
+              className="pr-btn-radius lg:hidden inline-flex items-center border border-line bg-surface px-2.5 py-2 text-[11px] font-medium text-ink-secondary cursor-pointer"
+            >
+              {threads.length} chats
+            </button>
+          </div>
+
+          {/* Engine Selector Card */}
+          <div className="space-y-1.5 border-t border-line pt-2.5">
+            <p className="text-[10px] font-semibold uppercase tracking-[0.08em] text-ink-muted">
+              AI Engine
+            </p>
+            <div className="space-y-1">
+              {(['local-coach', 'openjarvis', 'server-gemini'] as AiProviderId[]).map((pid) => {
+                const meta = PROVIDER_META[pid];
+                const active = provider === pid;
+                return (
+                  <button
+                    key={pid}
+                    type="button"
+                    onClick={() => handleSelectProvider(pid)}
+                    title={meta.hint}
+                    className={`pr-card w-full px-2.5 py-2 text-left transition-colors cursor-pointer ${
+                      active
+                        ? 'border-primary bg-primary-soft/55 text-ink'
+                        : 'bg-canvas text-ink-secondary hover:border-line-strong hover:text-ink'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-1.5">
+                      <span className="text-xs font-semibold">{meta.label}</span>
+                      <span
+                        className={`rounded-full px-1.5 py-0.5 text-[9px] font-semibold ${
+                          active
+                            ? 'bg-primary text-primary-ink'
+                            : 'bg-surface-muted text-ink-muted'
+                        }`}
+                      >
+                        {pid === 'server-gemini' && geminiAvailable === false
+                          ? 'Key Off'
+                          : meta.badge}
+                      </span>
+                    </div>
+                    <p className="mt-1 text-[10px] leading-snug text-ink-muted">
+                      {meta.hint}
+                    </p>
+                  </button>
+                );
+              })}
+            </div>
+            {provider === 'server-gemini' && (
+              <label className="block space-y-1 pt-1 text-[10px] text-ink-muted">
+                <span>Cloud Model</span>
+                <select
+                  value={geminiModel}
+                  onChange={(e) =>
+                    setGeminiModel(
+                      e.target.value as 'gemini-helium' | 'gemini-4-hydrogen' | 'gemini-4-carbon'
+                    )
+                  }
+                  className="pr-control w-full px-2 py-1 text-[11px] font-mono"
+                >
+                  <option value="gemini-helium">gemini-helium (Fast)</option>
+                  <option value="gemini-4-hydrogen">gemini-4-hydrogen (Balanced)</option>
+                  <option value="gemini-4-carbon">gemini-4-carbon (Frontier · Paid API)</option>
+                </select>
+              </label>
+            )}
+            {provider === 'openjarvis' && (
+              <div className="flex items-center justify-between text-[10px] text-ink-muted px-0.5">
+                <span className="truncate font-mono">{ojConfig.model || 'auto model'}</span>
+                {onOpenOpenJarvis && (
+                  <button
+                    type="button"
+                    onClick={onOpenOpenJarvis}
+                    className="text-primary font-medium hover:underline cursor-pointer whitespace-nowrap"
+                  >
+                    Configure →
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
+
+          {/* Thread List */}
+          <div
+            className={`${
+              showThreadsDrawer ? 'block' : 'hidden'
+            } lg:block space-y-1.5 border-t border-line pt-2.5`}
+          >
+            <p className="text-[10px] font-semibold uppercase tracking-[0.08em] text-ink-muted">
+              Conversations ({threads.length})
+            </p>
+            <div className="max-h-56 space-y-1 overflow-y-auto pr-0.5">
+              {threads.map((t) => {
+                const isActive = t.id === activeThread?.id;
+                return (
+                  <div
+                    key={t.id}
+                    className={`group flex items-center justify-between gap-1 rounded-[var(--radius-btn)] border px-2.5 py-1.5 text-xs transition-colors ${
+                      isActive
+                        ? 'border-primary/60 bg-primary-soft/45 text-ink font-medium'
+                        : 'border-transparent hover:bg-surface-muted/60 text-ink-secondary'
+                    }`}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setActiveThreadId(t.id);
+                        setShowThreadsDrawer(false);
+                      }}
+                      className="min-w-0 flex-1 truncate text-left cursor-pointer"
+                    >
+                      {t.title}
+                    </button>
+                    {threads.length > 1 && (
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteThread(t.id)}
+                        aria-label={`Delete ${t.title}`}
+                        className="opacity-60 hover:opacity-100 hover:text-alert cursor-pointer"
+                      >
+                        <Trash2 className="h-3 w-3" />
+                      </button>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Knowledge Attachments (Claude Projects style) */}
+          <div className="space-y-2 border-t border-line pt-2.5">
+            <p className="text-[10px] font-semibold uppercase tracking-[0.08em] text-ink-muted">
+              Attached Knowledge
+            </p>
+            <div className="flex flex-wrap gap-1.5">
+              {[
+                { key: 'roadmap', label: `Roadmap (${state.chapters.filter((c) => c.status !== 'Done').length})` },
+                { key: 'errors', label: `Errors (${state.errorLog.filter((e) => e.status === 'Revisit').length})` },
+                { key: 'youtube', label: `YouTube (${youtubeSources.length})` },
+                { key: 'notes', label: `Notes (${localNoteCount})` },
+              ].map((item) => {
+                const k = item.key as keyof typeof ctxFlags;
+                const on = ctxFlags[k];
+                return (
+                  <button
+                    key={k}
+                    type="button"
+                    onClick={() => setCtxFlags((prev) => ({ ...prev, [k]: !prev[k] }))}
+                    className={`pr-pill border px-2 py-0.5 text-[10px] font-medium cursor-pointer transition-colors ${
+                      on
+                        ? 'border-primary/60 bg-primary-soft/50 text-ink'
+                        : 'border-line bg-canvas text-ink-muted line-through'
+                    }`}
+                  >
+                    {item.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      </aside>
+
+      {/* Center: Conversation Stage */}
+      <div
+        className={`pr-panel flex min-h-[600px] flex-col p-4 ${
+          activeArtifact ? 'lg:col-span-5' : 'lg:col-span-9'
+        }`}
+      >
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line pb-3">
           <div className="flex flex-wrap items-center gap-1">
             {ASSISTANT_MODES.map((m) => (
@@ -339,68 +821,176 @@ export function AiAssistantTab({
               }`}
             >
               <ShieldCheck className="h-3.5 w-3.5" />
-              <span>{dryRun ? 'Preview Only' : 'Ask to Apply'}</span>
+              <span className="hidden sm:inline">{dryRun ? 'Preview Only' : 'Ask to Apply'}</span>
             </button>
 
             {messages.length > 1 && (
-              <>
-                <button
-                  type="button"
-                  onClick={handleExportChat}
-                  title="Export chat as Markdown"
-                  className="pr-btn-radius inline-flex items-center gap-1 border border-line bg-surface px-2 py-1 text-[11px] text-ink-secondary hover:text-ink cursor-pointer"
-                >
-                  <Download className="h-3 w-3" />
-                  <span className="hidden sm:inline">Export</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setMessages(clearAiChat());
-                    showToast('Conversation cleared.', 'info');
-                  }}
-                  title="Clear conversation"
-                  className="pr-btn-radius inline-flex items-center gap-1 border border-line bg-surface px-2 py-1 text-[11px] text-ink-secondary hover:text-alert cursor-pointer"
-                >
-                  <Trash2 className="h-3 w-3" />
-                  <span className="hidden sm:inline">Clear</span>
-                </button>
-              </>
+              <button
+                type="button"
+                onClick={handleExportChat}
+                title="Export thread as Markdown"
+                className="pr-btn-radius inline-flex items-center gap-1 border border-line bg-surface px-2 py-1 text-[11px] text-ink-secondary hover:text-ink cursor-pointer"
+              >
+                <Download className="h-3 w-3" />
+                <span className="hidden sm:inline">Export</span>
+              </button>
+            )}
+
+            {activeArtifact && (
+              <button
+                type="button"
+                onClick={() => setActiveArtifact(null)}
+                title="Collapse artifact panel"
+                className="pr-btn-radius hidden lg:inline-flex items-center gap-1 border border-line bg-surface px-2 py-1 text-[11px] text-ink-secondary hover:text-ink cursor-pointer"
+              >
+                <PanelRightClose className="h-3 w-3" />
+              </button>
             )}
           </div>
         </div>
 
-        <div className="flex-1 space-y-3 overflow-y-auto py-4 pr-1 max-h-[440px]">
+        {/* Messages */}
+        <div className="flex-1 space-y-4 overflow-y-auto py-4 pr-1 max-h-[470px] pr-scroll-subtle">
+          {messages.length === 1 && (
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 pb-1">
+              {[
+                {
+                  title: '3-Block Daily Plan',
+                  sub: 'Balanced schedule from backlog & errors',
+                  prompt: 'Look at my backlog and suggest a calm 3-block plan for today.',
+                  mode: 'coach' as AssistantMode,
+                },
+                {
+                  title: 'Active-Recall Quiz',
+                  sub: `Test weak spots in ${subjects[0]}`,
+                  prompt: `Quiz me on my weakest pending topics in ${subjects[0]} and make flashcards.`,
+                  mode: 'quiz' as AssistantMode,
+                },
+                {
+                  title: 'Quick Session Log',
+                  sub: `Log 60m ${subjects[0]} with notes`,
+                  prompt: `Log 60m ${subjects[0]} session with notes revised`,
+                  mode: 'general' as AssistantMode,
+                },
+                {
+                  title: 'Weak-Spot Audit',
+                  sub: 'Plain-language single next action',
+                  prompt: 'Give me a plain-language audit of my biggest weak spot right now.',
+                  mode: 'simple' as AssistantMode,
+                },
+              ].map((card) => (
+                <button
+                  key={card.title}
+                  type="button"
+                  onClick={() => {
+                    setAssistantMode(card.mode);
+                    void sendMessage(card.prompt, card.mode);
+                  }}
+                  className="pr-card bg-canvas p-3 text-left transition-colors hover:border-primary cursor-pointer"
+                >
+                  <p className="text-xs font-semibold text-ink">{card.title}</p>
+                  <p className="mt-0.5 text-[11px] text-ink-muted">{card.sub}</p>
+                </button>
+              ))}
+            </div>
+          )}
+
           {messages.map((msg, idx) => {
             const pendingActions = (msg.actions ?? []).filter((a) => a.status === 'pending');
             const isLast = idx === messages.length - 1;
+            const provBadge =
+              msg.role === 'assistant' && msg.provider
+                ? msg.provider === 'openjarvis'
+                  ? `OpenJarvis${msg.model ? ` · ${msg.model}` : ''}`
+                  : msg.provider === 'server-gemini'
+                    ? 'Gemini'
+                    : 'Local Coach · Free'
+                : null;
+
             return (
               <div
                 key={msg.id}
                 className={`flex ${msg.role === 'user' ? 'justify-end' : 'justify-start'}`}
               >
                 <div
-                  className={`pr-card max-w-[90%] px-3.5 py-2.5 text-sm ${
+                  className={`pr-card max-w-[94%] px-4 py-3 text-sm ${
                     msg.role === 'user'
-                      ? 'border-primary/40 bg-primary-soft text-ink'
+                      ? 'border-primary/35 bg-primary-soft/80 text-ink'
                       : msg.error
                         ? 'border-alert/40 bg-alert-soft text-alert'
                         : 'border-line bg-canvas text-ink'
                   }`}
                 >
+                  {provBadge && (
+                    <div className="mb-1.5 flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-[0.06em] text-ink-muted">
+                      {msg.provider === 'openjarvis' ? (
+                        <Cpu className="h-3 w-3 text-primary" />
+                      ) : (
+                        <Sparkles className="h-3 w-3 text-primary" />
+                      )}
+                      <span>{provBadge}</span>
+                    </div>
+                  )}
+
                   {msg.role === 'assistant' && !msg.error ? (
                     <SimpleMarkdown content={msg.content} />
                   ) : (
                     <p className="whitespace-pre-wrap leading-relaxed">{msg.content}</p>
                   )}
 
-                  {msg.error && isLast && lastPrompt && (
+                  {msg.error && (
+                    <div className="mt-2.5 flex flex-wrap items-center gap-2">
+                      {isLast && lastPrompt && (
+                        <button
+                          type="button"
+                          onClick={() => void sendMessage(lastPrompt, assistantMode, true)}
+                          className="pr-btn-radius inline-flex items-center gap-1 border border-alert/40 bg-surface px-2.5 py-1 text-[11px] font-semibold text-alert cursor-pointer"
+                        >
+                          <RotateCcw className="h-3 w-3" /> Retry
+                        </button>
+                      )}
+                      {msg.provider !== 'local-coach' && lastPrompt && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            handleSelectProvider('local-coach');
+                            void sendMessage(lastPrompt, assistantMode, true, 'local-coach');
+                          }}
+                          className="pr-btn-radius inline-flex items-center gap-1 border border-primary bg-primary px-2.5 py-1 text-[11px] font-semibold text-primary-ink cursor-pointer"
+                        >
+                          Run with Local Coach (Free)
+                        </button>
+                      )}
+                      {msg.provider === 'openjarvis' && onOpenOpenJarvis && (
+                        <button
+                          type="button"
+                          onClick={onOpenOpenJarvis}
+                          className="pr-btn-radius inline-flex items-center gap-1 border border-line bg-surface px-2.5 py-1 text-[11px] font-medium text-ink cursor-pointer"
+                        >
+                          OpenJarvis Settings
+                        </button>
+                      )}
+                    </div>
+                  )}
+
+                  {msg.artifact && (
                     <button
                       type="button"
-                      onClick={() => void sendMessage(lastPrompt, assistantMode, true)}
-                      className="mt-2 inline-flex items-center gap-1 text-xs font-semibold text-alert underline underline-offset-2 cursor-pointer"
+                      onClick={() => {
+                        setActiveArtifact(msg.artifact!);
+                        setArtifactView('preview');
+                      }}
+                      className="mt-3 flex w-full items-center justify-between gap-2 rounded-[var(--radius-btn)] border border-primary/40 bg-primary-soft/40 px-3 py-2 text-left text-xs hover:border-primary cursor-pointer transition-colors"
                     >
-                      <RotateCcw className="h-3 w-3" /> Retry
+                      <span className="inline-flex items-center gap-2 min-w-0">
+                        <Layers className="h-3.5 w-3.5 shrink-0 text-primary" />
+                        <span className="truncate font-semibold text-ink">
+                          Artifact: {msg.artifact.title}
+                        </span>
+                      </span>
+                      <span className="shrink-0 inline-flex items-center gap-1 text-[11px] font-medium text-primary">
+                        Inspect <PanelRightOpen className="h-3 w-3" />
+                      </span>
                     </button>
                   )}
 
@@ -512,145 +1102,184 @@ export function AiAssistantTab({
           {chatBusy && (
             <div className="flex items-center gap-2 px-1 text-xs text-ink-secondary">
               <Loader2 className="h-3.5 w-3.5 animate-spin text-primary" />
-              <span>Thinking…</span>
+              <span>
+                {provider === 'openjarvis'
+                  ? 'Waiting for local OpenJarvis…'
+                  : 'Generating response…'}
+              </span>
             </div>
           )}
           <div ref={chatEndRef} />
         </div>
 
+        {/* Composer */}
         <form
           onSubmit={(e) => {
             e.preventDefault();
             void sendMessage();
           }}
-          className="mt-auto flex items-end gap-2 border-t border-line pt-3"
+          className="mt-auto space-y-2 border-t border-line pt-3"
         >
-          <button
-            type="button"
-            onClick={handleVoiceToggle}
-            aria-label={listening ? 'Stop voice capture' : 'Start voice input'}
-            title={listening ? 'Stop listening' : 'Speak'}
-            className={`pr-btn-radius inline-flex h-10 w-10 shrink-0 items-center justify-center border transition-colors cursor-pointer ${
-              listening
-                ? 'border-alert bg-alert text-alert-ink'
-                : 'border-line bg-surface-muted/60 text-ink-secondary hover:border-line-strong hover:text-ink'
-            }`}
-          >
-            {listening ? <MicOff className="h-4 w-4" /> : <Mic className="h-4 w-4" />}
-          </button>
-
-          <textarea
-            rows={2}
-            value={chatInput}
-            onChange={(e) => setChatInput(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter' && !e.shiftKey) {
-                e.preventDefault();
-                void sendMessage();
-              }
-            }}
-            placeholder={
-              listening
-                ? 'Listening… speak clearly'
-                : 'Ask anything, or say: "Log my 90-min session with notes revised"'
-            }
-            className="pr-control min-h-[40px] flex-1 resize-none px-3 py-2 text-sm"
-          />
-
-          {chatBusy ? (
+          <div className="flex items-end gap-2">
             <button
               type="button"
-              onClick={stopGeneration}
-              className="pr-btn-radius inline-flex h-10 shrink-0 items-center gap-1.5 border border-alert bg-alert-soft px-3.5 text-xs font-semibold text-alert cursor-pointer"
+              onClick={handleVoiceToggle}
+              aria-label={listening ? 'Stop voice capture' : 'Start voice input'}
+              title={listening ? 'Stop listening' : 'Speak'}
+              className={`pr-btn-radius inline-flex h-11 w-11 shrink-0 items-center justify-center border transition-colors cursor-pointer ${
+                listening
+                  ? 'border-alert bg-alert text-alert-ink'
+                  : 'border-line bg-surface-muted/60 text-ink-secondary hover:border-line-strong hover:text-ink'
+              }`}
             >
-              <Square className="h-3 w-3 fill-current" />
-              <span className="hidden sm:inline">Stop</span>
+              {listening ? <MicOff className="h-4 w-4" /> : <Mic className="h-4 w-4" />}
             </button>
-          ) : (
-            <button
-              type="submit"
-              disabled={!chatInput.trim()}
-              className="pr-btn-radius inline-flex h-10 shrink-0 items-center gap-1.5 border border-primary bg-primary px-4 text-xs font-semibold text-primary-ink disabled:opacity-50 cursor-pointer"
-            >
-              <Send className="h-3.5 w-3.5" />
-              <span className="hidden sm:inline">Send</span>
-            </button>
-          )}
+
+            <textarea
+              rows={2}
+              value={chatInput}
+              onChange={(e) => setChatInput(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && !e.shiftKey) {
+                  e.preventDefault();
+                  void sendMessage();
+                }
+              }}
+              placeholder={
+                listening
+                  ? 'Listening… speak clearly'
+                  : provider === 'local-coach'
+                    ? 'Try: "Plan today", "Quiz me on weak topics", or "Log 60m session"'
+                    : 'Ask anything… Shift+Enter for new line'
+              }
+              className="pr-control min-h-[44px] flex-1 resize-none px-3.5 py-2.5 text-sm"
+            />
+
+            {chatBusy ? (
+              <button
+                type="button"
+                onClick={stopGeneration}
+                className="pr-btn-radius inline-flex h-11 shrink-0 items-center gap-1.5 border border-alert bg-alert-soft px-3.5 text-xs font-semibold text-alert cursor-pointer"
+              >
+                <Square className="h-3 w-3 fill-current" />
+                <span className="hidden sm:inline">Stop</span>
+              </button>
+            ) : (
+              <button
+                type="submit"
+                disabled={!chatInput.trim()}
+                className="pr-btn-radius inline-flex h-11 shrink-0 items-center gap-1.5 border border-primary bg-primary px-4 text-xs font-semibold text-primary-ink disabled:opacity-50 cursor-pointer"
+              >
+                <Send className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">Send</span>
+              </button>
+            )}
+          </div>
+          <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] text-ink-muted">
+            <span>
+              Using <strong className="text-ink-secondary">{PROVIDER_META[provider].label}</strong> ·{' '}
+              {PROVIDER_META[provider].badge}
+            </span>
+            <span className="flex items-center gap-2">
+              {onOpenNotebookLM && (
+                <button
+                  type="button"
+                  onClick={onOpenNotebookLM}
+                  className="inline-flex items-center gap-1 hover:text-primary cursor-pointer"
+                >
+                  <BookOpen className="h-3 w-3" /> NotebookLM Studio
+                </button>
+              )}
+              <span>Ctrl/Cmd + J quick ask</span>
+            </span>
+          </div>
         </form>
       </div>
 
-      <div className="space-y-4 lg:col-span-4">
-        <div className="pr-panel p-4 space-y-3">
-          <h3 className="pr-heading-sm text-sm font-bold text-ink">Quick Prompts</h3>
-          <div className="space-y-2">
-            {[
-              {
-                label: 'Plan a calm 3-block day from my backlog',
-                prompt: 'Look at my backlog and suggest a calm 3-block plan for today.',
-                mode: 'coach' as AssistantMode,
-              },
-              {
-                label: `Log a 75m ${subjects[0]} session`,
-                prompt: `Log a 75-minute ${subjects[0]} session on today's key topic with notes revised.`,
-                mode: 'general' as AssistantMode,
-              },
-              {
-                label: `Quiz me on weak ${subjects[0]} topics`,
-                prompt: `Ask me 2 active-recall questions on my weakest pending topic in ${subjects[0]} and offer to save them as Grill Me flashcards.`,
-                mode: 'quiz' as AssistantMode,
-              },
-              {
-                label: 'Explain my next priority simply',
-                prompt: 'Pick my single most urgent pending topic and explain its core idea in very simple everyday language.',
-                mode: 'simple' as AssistantMode,
-              },
-            ].map((item) => (
+      {/* Right Rail: Claude-style Artifact Inspector Drawer */}
+      {activeArtifact && (
+        <aside className="pr-panel flex min-h-[420px] max-h-[640px] flex-col p-4 lg:col-span-4 pr-artifact-enter">
+          <div className="flex items-start justify-between gap-2 border-b border-line pb-3">
+            <div className="min-w-0">
+              <p className="text-[10px] font-semibold uppercase tracking-[0.08em] text-primary">
+                Artifact · {activeArtifact.kind}
+              </p>
+              <h3 className="truncate text-sm font-bold text-ink">{activeArtifact.title}</h3>
+            </div>
+            <button
+              type="button"
+              onClick={() => setActiveArtifact(null)}
+              aria-label="Close artifact preview"
+              className="pr-btn-radius inline-flex h-7 w-7 shrink-0 items-center justify-center border border-line bg-surface text-ink-secondary hover:text-ink cursor-pointer"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+
+          <div className="mt-2.5 flex items-center justify-between gap-2">
+            <div className="flex items-center gap-1">
               <button
-                key={item.label}
+                type="button"
+                onClick={() => setArtifactView('preview')}
+                className={`pr-pill border px-2.5 py-0.5 text-[11px] font-medium cursor-pointer ${
+                  artifactView === 'preview'
+                    ? 'border-primary bg-primary text-primary-ink'
+                    : 'border-line bg-canvas text-ink-secondary'
+                }`}
+              >
+                Preview
+              </button>
+              <button
+                type="button"
+                onClick={() => setArtifactView('raw')}
+                className={`pr-pill inline-flex items-center gap-1 border px-2.5 py-0.5 text-[11px] font-medium cursor-pointer ${
+                  artifactView === 'raw'
+                    ? 'border-primary bg-primary text-primary-ink'
+                    : 'border-line bg-canvas text-ink-secondary'
+                }`}
+              >
+                <FileCode2 className="h-3 w-3" /> Markdown
+              </button>
+            </div>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() =>
+                  void copyText('art-copy', activeArtifact.markdown, 'Artifact copied.')
+                }
+                className="pr-btn-radius inline-flex items-center gap-1 border border-line bg-surface px-2 py-1 text-[11px] font-medium text-ink hover:border-line-strong cursor-pointer"
+              >
+                <Copy className="h-3 w-3" />
+                {copiedKey === 'art-copy' ? 'Copied' : 'Copy'}
+              </button>
+              <button
                 type="button"
                 onClick={() => {
-                  setAssistantMode(item.mode);
-                  void sendMessage(item.prompt, item.mode);
+                  const slug = activeArtifact.title
+                    .toLowerCase()
+                    .replace(/[^a-z0-9]+/g, '-')
+                    .replace(/^-|-$/g, '') || 'artifact';
+                  downloadTextFile(`${slug}.md`, activeArtifact.markdown, 'text/markdown');
+                  showToast('Artifact downloaded.', 'success');
                 }}
-                disabled={chatBusy}
-                className="pr-card flex w-full items-center justify-between gap-2 bg-canvas px-3 py-2.5 text-left text-xs text-ink-secondary transition-colors hover:border-line-strong hover:text-ink cursor-pointer disabled:opacity-50"
+                className="pr-btn-radius inline-flex items-center gap-1 border border-line bg-surface px-2 py-1 text-[11px] font-medium text-ink hover:border-line-strong cursor-pointer"
               >
-                <span>{item.label}</span>
-                <ArrowRight className="h-3 w-3 shrink-0 text-ink-muted" />
+                <Download className="h-3 w-3" /> .md
               </button>
-            ))}
+            </div>
           </div>
-        </div>
 
-        <div className="pr-panel p-4 space-y-2.5 text-xs text-ink-secondary">
-          <h3 className="pr-heading-sm text-sm font-bold text-ink">Live Context</h3>
-          <div className="grid grid-cols-3 gap-2 text-center">
-            <div className="pr-card bg-canvas p-2.5">
-              <p className="text-base font-bold tabular-nums text-ink">
-                {state.chapters.filter((c) => c.status !== 'Done').length}
-              </p>
-              <p className="text-[10px] text-ink-muted">Pending</p>
-            </div>
-            <div className="pr-card bg-canvas p-2.5">
-              <p className="text-base font-bold tabular-nums text-ink">
-                {state.errorLog.filter((e) => e.status === 'Revisit').length}
-              </p>
-              <p className="text-[10px] text-ink-muted">To Revisit</p>
-            </div>
-            <div className="pr-card bg-canvas p-2.5">
-              <p className="text-base font-bold tabular-nums text-ink">{youtubeCount}</p>
-              <p className="text-[10px] text-ink-muted">Videos</p>
-            </div>
+          <div className="mt-3 flex-1 overflow-y-auto pr-card bg-canvas p-3.5 pr-scroll-subtle">
+            {artifactView === 'preview' ? (
+              <SimpleMarkdown content={activeArtifact.markdown} className="text-xs leading-relaxed" />
+            ) : (
+              <pre className="whitespace-pre-wrap font-mono text-[11px] leading-relaxed text-ink-secondary">
+                {activeArtifact.markdown}
+              </pre>
+            )}
           </div>
-          <p className="text-ink-muted leading-relaxed">
-            Press{' '}
-            <kbd className="rounded border border-line bg-surface-muted px-1 py-0.5 font-mono text-[10px]">
-              Ctrl/Cmd + J
-            </kbd>{' '}
-            from any tab for quick voice or text help.
-          </p>
-        </div>
-      </div>
+        </aside>
+      )}
     </section>
   );
 }
