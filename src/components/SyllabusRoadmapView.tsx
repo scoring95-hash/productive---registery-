@@ -415,7 +415,7 @@ export function SyllabusRoadmapView() {
               </>
             ) : (
               <span className="text-ink-muted">
-                Log daily blocks or {ws.sessionPlural.toLowerCase()} to populate actual ratio
+                Log daily blocks or {ws.sessionPlural} to populate actual ratio
               </span>
             )}
           </div>

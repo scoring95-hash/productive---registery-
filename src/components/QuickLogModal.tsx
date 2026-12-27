@@ -177,7 +177,7 @@ export function QuickLogModal() {
               {ws.features.enableSessionCapGate && (
                 <span className="font-mono tabular-nums">
                   {activeLog.pwLectures.length} / {state.settings.pwLectureCap}{' '}
-                  {ws.sessionPlural.toLowerCase()}
+                  {ws.sessionPlural}
                 </span>
               )}
             </div>
@@ -191,11 +191,11 @@ export function QuickLogModal() {
                   />
                   <div>
                     <p className="font-semibold text-boards">
-                      {ws.pairCheck2Label} Gate — earlier {ws.sessionSingular.toLowerCase()} pending
+                      {ws.pairCheck2Label} Gate — earlier {ws.sessionSingular} pending
                     </p>
                     <p className="mt-0.5 text-ink-secondary">
                       You have already logged {activeLog.pwLectures.length}{' '}
-                      {ws.sessionPlural.toLowerCase()} today (cap: {state.settings.pwLectureCap}).
+                      {ws.sessionPlural} today (cap: {state.settings.pwLectureCap}).
                       Complete the pending check below before stacking another.
                     </p>
                   </div>
@@ -252,7 +252,7 @@ export function QuickLogModal() {
             </div>
 
             <label className="block space-y-1 text-xs font-medium text-ink-secondary">
-              <span>Topic / {ws.itemPlural}</span>
+              <span>Topic / Item</span>
               <input
                 list="quick-chapter-suggestions"
                 required

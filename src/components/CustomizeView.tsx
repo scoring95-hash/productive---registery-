@@ -363,7 +363,7 @@ export function CustomizeView() {
 
       {/* 2. Life-Stage & Skill Starter Profiles */}
       <section className="pr-panel p-4 space-y-4 sm:p-5">
-        <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+        <div className="flex flex-col gap-3">
           <div>
             <h2 className="pr-heading-sm text-sm font-bold text-ink">
               Starter Profiles (For Everyone)
@@ -372,13 +372,13 @@ export function CustomizeView() {
               One click adapts routines, timings, categories, and tone — from Class 1 kids to PhD researchers to non-study skilled workers. Your theme stays intact.
             </p>
           </div>
-          <div className="pr-card flex flex-wrap gap-1 bg-surface-muted/60 p-1">
+          <div className="pr-card inline-flex w-fit max-w-full flex-nowrap gap-1 overflow-x-auto bg-surface-muted/60 p-1">
             {BLUEPRINT_CATEGORIES.map((cat) => (
               <button
                 key={cat}
                 type="button"
                 onClick={() => setBlueprintCategory(cat)}
-                className={`pr-btn-radius px-2.5 py-1 text-[11px] font-medium whitespace-nowrap transition-colors cursor-pointer ${
+                className={`pr-btn-radius shrink-0 px-2.5 py-1 text-[11px] font-medium whitespace-nowrap transition-colors cursor-pointer ${
                   blueprintCategory === cat
                     ? 'bg-primary font-semibold text-primary-ink'
                     : 'text-ink-secondary hover:text-ink'
