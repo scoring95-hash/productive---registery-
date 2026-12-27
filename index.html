@@ -3,18 +3,21 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>My own Registery — Customizable Focus & Study OS</title>
+    <title>Productive Registry — Customizable Focus & Study OS</title>
     <meta
       name="description"
-      content="A distraction-free, local-first personal operating system built around a flexible 3-block daily routine, P.E.O.S. discipline, active-recall Grill Me drills, multiple themes, and full customization."
+      content="A distraction-free, local-first personal operating system built around a flexible 3-block daily routine, P.E.O.S. discipline, active-recall Grill Me drills, adaptive themes, and full customization."
     />
-    <meta property="og:title" content="My own Registery — Customizable Focus & Study OS" />
+    <meta name="theme-color" content="#030813" />
+    <meta property="og:title" content="Productive Registry — Customizable Focus & Study OS" />
     <meta
       property="og:description"
-      content="A distraction-free, local-first personal operating system built around a flexible 3-block daily routine, P.E.O.S. discipline, active-recall Grill Me drills, multiple themes, and full customization."
+      content="A distraction-free, local-first personal operating system built around a flexible 3-block daily routine, P.E.O.S. discipline, active-recall Grill Me drills, adaptive themes, and full customization."
     />
     <meta property="og:type" content="website" />
     <meta name="twitter:card" content="summary_large_image" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="manifest" href="/manifest.webmanifest" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
@@ -24,23 +27,20 @@
     <script>
       (function () {
         try {
-          var raw = localStorage.getItem('sthira_desk_state_v1');
+          var raw =
+            localStorage.getItem('productive_registry_state_v1') ||
+            localStorage.getItem('sthira_desk_state_v1');
           var chosen = 'cyan';
           if (raw) {
             var parsed = JSON.parse(raw);
             var t = parsed && parsed.settings && parsed.settings.theme;
-            var preset = parsed && parsed.settings && parsed.settings.designPreset;
-            if (!preset) {
-              chosen = 'cyan';
-            } else {
-              if (t === 'dark') t = 'night';
-              if (t === 'light') t = 'paper';
-              if (t === 'harbor') t = 'cyan';
-              if (t === 'parchment') t = 'magenta';
-              if (t === 'sage') t = 'lime';
-              var valid = ['paper', 'night', 'cyan', 'magenta', 'lime'];
-              chosen = valid.indexOf(t) >= 0 ? t : 'cyan';
-            }
+            if (t === 'dark') t = 'night';
+            if (t === 'light') t = 'paper';
+            if (t === 'harbor') t = 'cyan';
+            if (t === 'parchment') t = 'magenta';
+            if (t === 'sage') t = 'lime';
+            var valid = ['paper', 'night', 'cyan', 'magenta', 'lime'];
+            chosen = valid.indexOf(t) >= 0 ? t : 'cyan';
           }
           document.documentElement.setAttribute('data-theme', chosen);
           if (chosen !== 'paper') {
@@ -48,6 +48,15 @@
           } else {
             document.documentElement.classList.remove('dark');
           }
+          var metaColor = {
+            paper: '#FAFAFA',
+            night: '#0E0E10',
+            cyan: '#030813',
+            magenta: '#090410',
+            lime: '#050A06',
+          };
+          var meta = document.querySelector('meta[name="theme-color"]');
+          if (meta && metaColor[chosen]) meta.setAttribute('content', metaColor[chosen]);
         } catch (e) {}
       })();
     </script>

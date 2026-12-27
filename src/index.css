@@ -23,21 +23,24 @@
 
   --color-boards: var(--accent-boards);
   --color-boards-soft: var(--accent-boards-soft);
+  --color-boards-ink: var(--accent-boards-ink);
   --color-jee: var(--accent-jee);
   --color-jee-soft: var(--accent-jee-soft);
   --color-alert: var(--accent-alert);
   --color-alert-soft: var(--accent-alert-soft);
+  --color-alert-ink: var(--accent-alert-ink);
   --color-recovery: var(--accent-recovery);
   --color-recovery-soft: var(--accent-recovery-soft);
+  --color-recovery-ink: var(--accent-recovery-ink);
 }
 
-/* Theme 1: Minimal Paper (Clean Light) */
+/* Theme 1: Minimal Paper (Clean Soft Light) */
 [data-theme="paper"] {
   color-scheme: light;
   --bg-canvas: #FAFAFA;
   --bg-surface: #FFFFFF;
   --bg-surface-muted: #F2F2F3;
-  --bg-input: #FFFFFF;
+  --bg-input: #FAFAFB;
   --border-subtle: #E5E5E7;
   --border-strong: #CCCCD0;
 
@@ -52,21 +55,37 @@
 
   --accent-boards: #8A5E16;
   --accent-boards-soft: #F7F2E8;
+  --accent-boards-ink: #FFFFFF;
 
   --accent-jee: #5E35B1;
   --accent-jee-soft: #EFEAFA;
 
   --accent-alert: #A4372E;
   --accent-alert-soft: #F9ECEA;
+  --accent-alert-ink: #FFFFFF;
 
   --accent-recovery: #2F7D6A;
   --accent-recovery-soft: #EBF5F2;
+  --accent-recovery-ink: #FFFFFF;
+
   --accent-glow: rgba(24, 24, 27, 0.08);
   --header-bg: rgba(250, 250, 250, 0.92);
   --footer-bg: #F4F4F5;
+
+  /* Adaptive geometry & typography: clean soft minimal */
+  --radius-panel: 14px;
+  --radius-card: 10px;
+  --radius-control: 8px;
+  --radius-pill: 9999px;
+  --font-heading: var(--font-sans);
+  --heading-transform: none;
+  --heading-tracking: -0.02em;
+  --panel-shadow: 0 1px 2px rgba(0, 0, 0, 0.04);
+  --header-backdrop: blur(10px);
+  --panel-backdrop: none;
 }
 
-/* Theme 2: Minimal Obsidian (Clean Dark) */
+/* Theme 2: Minimal Obsidian (Clean Soft Dark) */
 [data-theme="night"],
 .dark[data-theme="night"] {
   color-scheme: dark;
@@ -88,35 +107,51 @@
 
   --accent-boards: #D6B06C;
   --accent-boards-soft: #2A241A;
+  --accent-boards-ink: #111114;
 
   --accent-jee: #A78BFA;
   --accent-jee-soft: #211B33;
 
   --accent-alert: #E57D73;
   --accent-alert-soft: #2E1D1C;
+  --accent-alert-ink: #111114;
 
   --accent-recovery: #68B8A2;
   --accent-recovery-soft: #172622;
+  --accent-recovery-ink: #0E1A17;
+
   --accent-glow: rgba(228, 228, 232, 0.14);
   --header-bg: rgba(14, 14, 16, 0.92);
   --footer-bg: #0A0A0C;
+
+  /* Adaptive geometry & typography: clean soft minimal */
+  --radius-panel: 14px;
+  --radius-card: 10px;
+  --radius-control: 8px;
+  --radius-pill: 9999px;
+  --font-heading: var(--font-sans);
+  --heading-transform: none;
+  --heading-tracking: -0.02em;
+  --panel-shadow: 0 1px 2px rgba(0, 0, 0, 0.25);
+  --header-backdrop: blur(10px);
+  --panel-backdrop: none;
 }
 
-/* Theme 3: Neural Cyan — Variation 1 Robotic AI HUD (Default) */
+/* Theme 3: Neural Cyan — Sharp Glowing AI HUD (Default) */
 :root,
 [data-theme="cyan"],
 .dark[data-theme="cyan"] {
   color-scheme: dark;
   --bg-canvas: #030813;
-  --bg-surface: rgba(8, 24, 48, 0.72);
+  --bg-surface: rgba(8, 24, 48, 0.78);
   --bg-surface-muted: #0d1e38;
   --bg-input: #020b18;
   --border-subtle: rgba(0, 243, 255, 0.22);
   --border-strong: rgba(0, 243, 255, 0.65);
 
   --text-primary: #e2f1ff;
-  --text-secondary: #7da0c5;
-  --text-muted: #567aa6;
+  --text-secondary: #9cbde0;
+  --text-muted: #789dc8;
 
   --accent-primary: #00f3ff;
   --accent-primary-hover: #5ef8ff;
@@ -124,19 +159,35 @@
   --accent-primary-ink: #01060f;
 
   --accent-boards: #ffaa00;
-  --accent-boards-soft: rgba(255, 170, 0, 0.1);
+  --accent-boards-soft: rgba(255, 170, 0, 0.12);
+  --accent-boards-ink: #170e00;
 
-  --accent-jee: #9d4edd;
-  --accent-jee-soft: rgba(157, 78, 221, 0.15);
+  --accent-jee: #b070f5;
+  --accent-jee-soft: rgba(157, 78, 221, 0.16);
 
   --accent-alert: #ff2a6d;
-  --accent-alert-soft: rgba(255, 42, 109, 0.14);
+  --accent-alert-soft: rgba(255, 42, 109, 0.15);
+  --accent-alert-ink: #1a020a;
 
   --accent-recovery: #45b69c;
-  --accent-recovery-soft: rgba(4, 28, 30, 0.62);
+  --accent-recovery-soft: rgba(4, 28, 30, 0.68);
+  --accent-recovery-ink: #031412;
+
   --accent-glow: rgba(0, 243, 255, 0.35);
-  --header-bg: rgba(3, 10, 23, 0.88);
+  --header-bg: rgba(3, 10, 23, 0.9);
   --footer-bg: #020712;
+
+  /* Adaptive geometry & typography: sharp HUD */
+  --radius-panel: 4px;
+  --radius-card: 3px;
+  --radius-control: 2px;
+  --radius-pill: 2px;
+  --font-heading: var(--font-display);
+  --heading-transform: uppercase;
+  --heading-tracking: 0.04em;
+  --panel-shadow: none;
+  --header-backdrop: blur(12px);
+  --panel-backdrop: blur(8px);
 }
 
 /* Theme 4: Synthetic Pulse (Robotic Neon AI) */
@@ -144,15 +195,15 @@
 .dark[data-theme="magenta"] {
   color-scheme: dark;
   --bg-canvas: #090410;
-  --bg-surface: rgba(20, 11, 33, 0.78);
+  --bg-surface: rgba(20, 11, 33, 0.82);
   --bg-surface-muted: #201233;
   --bg-input: #07030d;
   --border-subtle: rgba(255, 43, 214, 0.25);
   --border-strong: rgba(255, 43, 214, 0.68);
 
   --text-primary: #FBEAFF;
-  --text-secondary: #D4A9EC;
-  --text-muted: #A473C4;
+  --text-secondary: #DFB9F2;
+  --text-muted: #BE96D9;
 
   --accent-primary: #FF2BD6;
   --accent-primary-hover: #FF6CE3;
@@ -160,19 +211,35 @@
   --accent-primary-ink: #1A0216;
 
   --accent-boards: #00E5FF;
-  --accent-boards-soft: rgba(0, 229, 255, 0.1);
+  --accent-boards-soft: rgba(0, 229, 255, 0.12);
+  --accent-boards-ink: #02181C;
 
-  --accent-jee: #9D5CFF;
-  --accent-jee-soft: rgba(157, 92, 255, 0.15);
+  --accent-jee: #B07CFF;
+  --accent-jee-soft: rgba(157, 92, 255, 0.16);
 
   --accent-alert: #FF4D6D;
-  --accent-alert-soft: rgba(255, 77, 109, 0.14);
+  --accent-alert-soft: rgba(255, 77, 109, 0.15);
+  --accent-alert-ink: #1A0208;
 
   --accent-recovery: #54E6B9;
-  --accent-recovery-soft: rgba(14, 34, 30, 0.62);
+  --accent-recovery-soft: rgba(14, 34, 30, 0.68);
+  --accent-recovery-ink: #041A13;
+
   --accent-glow: rgba(255, 43, 214, 0.35);
-  --header-bg: rgba(9, 4, 16, 0.9);
+  --header-bg: rgba(9, 4, 16, 0.92);
   --footer-bg: #050209;
+
+  /* Adaptive geometry & typography: sharp HUD */
+  --radius-panel: 4px;
+  --radius-card: 3px;
+  --radius-control: 2px;
+  --radius-pill: 2px;
+  --font-heading: var(--font-display);
+  --heading-transform: uppercase;
+  --heading-tracking: 0.04em;
+  --panel-shadow: none;
+  --header-backdrop: blur(12px);
+  --panel-backdrop: blur(8px);
 }
 
 /* Theme 5: Mecha Lime (Robotic Neon AI) */
@@ -180,15 +247,15 @@
 .dark[data-theme="lime"] {
   color-scheme: dark;
   --bg-canvas: #050A06;
-  --bg-surface: rgba(13, 23, 15, 0.78);
+  --bg-surface: rgba(13, 23, 15, 0.82);
   --bg-surface-muted: #142417;
   --bg-input: #030704;
   --border-subtle: rgba(182, 255, 0, 0.22);
   --border-strong: rgba(182, 255, 0, 0.62);
 
   --text-primary: #EEFFE6;
-  --text-secondary: #A9E09E;
-  --text-muted: #6FA968;
+  --text-secondary: #B4E6AA;
+  --text-muted: #7EC476;
 
   --accent-primary: #B6FF00;
   --accent-primary-hover: #CCFF4D;
@@ -196,19 +263,35 @@
   --accent-primary-ink: #091300;
 
   --accent-boards: #2CE6FF;
-  --accent-boards-soft: rgba(44, 230, 255, 0.1);
+  --accent-boards-soft: rgba(44, 230, 255, 0.12);
+  --accent-boards-ink: #02181C;
 
   --accent-jee: #00F5A0;
-  --accent-jee-soft: rgba(0, 245, 160, 0.14);
+  --accent-jee-soft: rgba(0, 245, 160, 0.15);
 
   --accent-alert: #FF4557;
-  --accent-alert-soft: rgba(255, 69, 87, 0.14);
+  --accent-alert-soft: rgba(255, 69, 87, 0.15);
+  --accent-alert-ink: #1A0206;
 
   --accent-recovery: #5CE69A;
-  --accent-recovery-soft: rgba(12, 32, 18, 0.62);
+  --accent-recovery-soft: rgba(12, 32, 18, 0.68);
+  --accent-recovery-ink: #04190D;
+
   --accent-glow: rgba(182, 255, 0, 0.3);
-  --header-bg: rgba(5, 10, 6, 0.9);
+  --header-bg: rgba(5, 10, 6, 0.92);
   --footer-bg: #030603;
+
+  /* Adaptive geometry & typography: sharp HUD */
+  --radius-panel: 4px;
+  --radius-card: 3px;
+  --radius-control: 2px;
+  --radius-pill: 2px;
+  --font-heading: var(--font-display);
+  --heading-transform: uppercase;
+  --heading-tracking: 0.04em;
+  --panel-shadow: none;
+  --header-backdrop: blur(12px);
+  --panel-backdrop: blur(8px);
 }
 
 @layer base {
@@ -222,9 +305,7 @@
   }
 
   h1,
-  h2,
-  .font-editorial {
-    font-family: var(--font-display);
+  h2 {
     text-wrap: balance;
   }
 
@@ -246,7 +327,7 @@
   }
 }
 
-/* Futuristic HUD atmosphere & glowing grid exclusively for AI-era neon themes */
+/* Futuristic HUD atmosphere exclusively for neon AI themes */
 :root body,
 [data-theme="cyan"] body,
 [data-theme="magenta"] body,
@@ -264,10 +345,83 @@
   background-image: none;
 }
 
-/* Top HUD bar surface & center laser hairline */
+/* Adaptive unified design-system primitives */
+.pr-panel {
+  border: 1px solid var(--border-subtle);
+  background-color: var(--bg-surface);
+  border-radius: var(--radius-panel);
+  box-shadow: var(--panel-shadow);
+  backdrop-filter: var(--panel-backdrop);
+}
+
+.pr-card {
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-card);
+  transition: border-color 150ms ease, background-color 150ms ease;
+}
+
+.pr-control {
+  background-color: var(--bg-input);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-control);
+  color: var(--text-primary);
+}
+
+.pr-pill {
+  border-radius: var(--radius-pill);
+}
+
+.pr-btn-radius {
+  border-radius: var(--radius-control);
+}
+
+.pr-brand {
+  font-family: var(--font-heading);
+  letter-spacing: var(--heading-tracking);
+  text-transform: var(--heading-transform);
+}
+
+.pr-heading {
+  font-family: var(--font-heading);
+  letter-spacing: var(--heading-tracking);
+  text-transform: var(--heading-transform);
+  text-wrap: balance;
+}
+
+.pr-heading-sm {
+  font-family: var(--font-sans);
+  letter-spacing: -0.01em;
+}
+
+[data-theme="cyan"] .pr-heading-sm,
+[data-theme="magenta"] .pr-heading-sm,
+[data-theme="lime"] .pr-heading-sm {
+  font-family: var(--font-mono);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.pr-progress-track {
+  border-radius: var(--radius-pill);
+  overflow: hidden;
+  background-color: color-mix(in srgb, var(--accent-primary) 12%, transparent);
+}
+
+/* Kept as alias for any existing references */
+.font-editorial {
+  font-family: var(--font-heading);
+  letter-spacing: var(--heading-tracking);
+}
+
+.hud-input {
+  background-color: var(--bg-input);
+  border-radius: var(--radius-control);
+}
+
+/* Top bar surface & center laser hairline (neon themes only) */
 .hud-header {
   background: var(--header-bg);
-  backdrop-filter: blur(12px);
+  backdrop-filter: var(--header-backdrop);
 }
 
 [data-theme="cyan"] .hud-header::after,
@@ -287,13 +441,7 @@
   background: var(--footer-bg);
 }
 
-/* Translucent glass HUD panels & subtle neon glow */
-[data-theme="cyan"] .bg-surface,
-[data-theme="magenta"] .bg-surface,
-[data-theme="lime"] .bg-surface {
-  backdrop-filter: blur(8px);
-}
-
+/* Subtle neon glow exclusively on neon themes */
 [data-theme="cyan"] .hud-glow-text,
 [data-theme="magenta"] .hud-glow-text,
 [data-theme="lime"] .hud-glow-text {
@@ -318,11 +466,7 @@
   box-shadow: 0 0 8px color-mix(in srgb, var(--accent-boards) 28%, transparent);
 }
 
-[data-theme="cyan"] .hud-peos-card::before,
-[data-theme="magenta"] .hud-peos-card::before,
-[data-theme="lime"] .hud-peos-card::before,
-[data-theme="paper"] .hud-peos-card::before,
-[data-theme="night"] .hud-peos-card::before {
+.hud-peos-card::before {
   content: "";
   position: absolute;
   top: 0;
@@ -338,9 +482,21 @@
   box-shadow: 0 0 8px var(--accent-primary);
 }
 
-/* Crisp recessed dark inputs for Variation 1 HUD */
-.hud-input {
-  background-color: var(--bg-input);
+/* Native <dialog> modal styling */
+dialog.pr-dialog {
+  margin: auto;
+  padding: 0;
+  background: transparent;
+  border: none;
+  max-width: min(94vw, 34rem);
+  width: 100%;
+  color: inherit;
+  overflow: visible;
+}
+
+dialog.pr-dialog::backdrop {
+  background: rgba(0, 0, 0, 0.55);
+  backdrop-filter: blur(3px);
 }
 
 .tabular-nums {

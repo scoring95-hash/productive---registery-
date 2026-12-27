@@ -156,22 +156,64 @@ export interface BlockTextConfig {
   peosLabel: string;
 }
 
+export interface NavTabLabels {
+  today: string;
+  syllabus: string;
+  tests: string;
+  grill: string;
+  customize: string;
+}
+
+export interface StatusLabels {
+  Done: string;
+  'Needs Practice': string;
+  'Priority Pending': string;
+  Backlog: string;
+}
+
+export interface FeatureToggles {
+  showPeosStrip: boolean;
+  showBudgetBar: boolean;
+  showRecoverySlot: boolean;
+  showSessionDesk: boolean;
+  showTechBudget: boolean;
+  showWeeklyTargets: boolean;
+  showSundayReset: boolean;
+  enableSessionCapGate: boolean;
+}
+
 export interface WorkspaceConfig {
   appName: string;
   subtitle: string;
+  profileTag?: string;
   primaryTrackLabel: string;
   secondaryTrackLabel: string;
   bonusTrackLabel: string;
   groupALabel: string;
   groupBLabel: string;
+  bridgeTagLabel: string;
+  highRoiTagLabel: string;
+  succeedLabel: string;
   sessionSingular: string;
   sessionPlural: string;
+  defaultSessionDurationMin: number;
   pairCheck1Label: string;
   pairCheck2Label: string;
   techLabel: string;
   itemPlural: string;
   milestoneLabel: string;
   errorLogTitle: string;
+  grillTitle: string;
+  grillSubtitle: string;
+  grillLevels: string[];
+  navLabels: NavTabLabels;
+  statusLabels: StatusLabels;
+  features: FeatureToggles;
+  blockTracks: {
+    block1: TrackCategory;
+    block2: TrackCategory;
+    block3: TrackCategory;
+  };
   subjects: string[];
   mistakeTypes: string[];
   testTypes: string[];
@@ -211,6 +253,7 @@ export interface StudySettings {
   testLockIntervalDays: number;
   maxPostponeDays: number;
   mvdFloorHours: number;
+  streakMinStudyMin: number;
   mvdTasks: MvdTaskItem[];
   examDates: {
     halfYearly: string;
