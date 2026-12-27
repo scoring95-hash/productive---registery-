@@ -13,10 +13,11 @@ import { TestsErrorLogView } from './components/TestsErrorLogView';
 import { GrillMeView } from './components/GrillMeView';
 import { CustomizeView } from './components/CustomizeView';
 import { QuickLogModal } from './components/QuickLogModal';
+import { JarvisModal } from './components/JarvisModal';
 import { Toast } from './components/Toast';
 
 function StudyShell() {
-  const { state, activeTab, storageWarning } = useStudy();
+  const { state, activeTab, storageWarning, jarvisConfig } = useStudy();
   const ws = state.settings.workspace;
   const appName = ws.appName || 'Productive Registry';
 
@@ -54,11 +55,15 @@ function StudyShell() {
             {ws.profileTag ? ` · ${ws.profileTag}` : ''}
             {ws.features.showPeosStrip ? ' · Discipline Active' : ''}
           </span>
-          <span>Stored locally in browser · Ctrl/Cmd + K for Quick Log</span>
+          <span>
+            Stored locally in browser · Ctrl/Cmd + K for Quick Log
+            {jarvisConfig.enabled ? ' · Ctrl/Cmd + J for OpenJarvis' : ''}
+          </span>
         </div>
       </footer>
 
       <QuickLogModal />
+      <JarvisModal />
       <Toast />
     </div>
   );

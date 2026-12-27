@@ -1,5 +1,15 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Check, Download, Plus, RotateCcw, Trash2, Upload } from 'lucide-react';
+import {
+  Check,
+  Download,
+  Loader2,
+  Plus,
+  RefreshCw,
+  RotateCcw,
+  Sparkles,
+  Trash2,
+  Upload,
+} from 'lucide-react';
 import {
   ChapterStatus,
   ClassLevel,
@@ -10,6 +20,7 @@ import {
 } from '../types/study';
 import { TimerSlotKey, useStudy } from '../context/StudyContext';
 import { exportStateAsJson, isSundayDate } from '../utils/storage';
+import { testOpenJarvisConnection } from '../utils/openJarvis';
 import { THEMES, normalizeThemeId } from '../data/themes';
 import { BlueprintCategory, WORKSPACE_BLUEPRINTS } from '../data/blueprints';
 import { BudgetBar24h } from './BudgetBar24h';
@@ -150,6 +161,9 @@ export function CustomizeView() {
     importJsonState,
     resetAllData,
     showToast,
+    jarvisConfig,
+    updateJarvisConfig,
+    setJarvisOpen,
   } = useStudy();
 
   const ws = state.settings.workspace;
@@ -160,6 +174,8 @@ export function CustomizeView() {
   const [pendingBlueprintId, setPendingBlueprintId] = useState<string | null>(null);
   const [blueprintCategory, setBlueprintCategory] = useState<'All' | BlueprintCategory>('All');
   const [importError, setImportError] = useState<string | null>(null);
+  const [jarvisTesting, setJarvisTesting] = useState(false);
+  const [jarvisStatus, setJarvisStatus] = useState<{ ok: boolean; text: string } | null>(null);
 
   // Add Roadmap Item form
   const [newSubject, setNewSubject] = useState<Subject>(ws.subjects[0] || 'General');
@@ -1368,6 +1384,136 @@ export function CustomizeView() {
               </label>
             ))}
           </div>
+        </div>
+
+        <div className="pr-panel p-4 space-y-4 sm:p-5">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <h2 className="pr-heading-sm inline-flex items-center gap-1.5 text-sm font-bold text-ink">
+                <Sparkles className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
+                OpenJarvis Local AI (Optional)
+              </h2>
+              <p className="mt-0.5 text-xs text-ink-secondary">
+                Connect your local OpenJarvis server (<code className="font-mono">http://localhost:8000</code>) for context-aware coaching and automatic <span className="font-medium text-ink">{ws.navLabels.grill}</span> card generation. Settings stay strictly on this browser and are excluded from JSON exports.
+              </p>
+            </div>
+            <label className="inline-flex items-center gap-2 text-xs font-medium text-ink cursor-pointer">
+              <input
+                type="checkbox"
+                checked={jarvisConfig.enabled}
+                onChange={(e) => {
+                  updateJarvisConfig({ enabled: e.target.checked });
+                  showToast(
+                    e.target.checked
+                      ? 'OpenJarvis enabled (Ctrl/Cmd + J).'
+                      : 'OpenJarvis hidden.',
+                    'info'
+                  );
+                }}
+                className="h-4 w-4 accent-primary"
+              />
+              Enable
+            </label>
+          </div>
+
+          {jarvisConfig.enabled && (
+            <div className="space-y-3 border-t border-line pt-3">
+              <div className="grid gap-3 sm:grid-cols-2">
+                <label className="block space-y-1">
+                  <span className="font-mono text-[10px] uppercase tracking-[0.06em] text-ink-muted">
+                    Server URL
+                  </span>
+                  <input
+                    type="url"
+                    value={jarvisConfig.endpoint}
+                    onChange={(e) => updateJarvisConfig({ endpoint: e.target.value })}
+                    placeholder="http://localhost:8000"
+                    className="pr-control w-full px-3 py-2 font-mono text-xs"
+                  />
+                </label>
+                <label className="block space-y-1">
+                  <span className="font-mono text-[10px] uppercase tracking-[0.06em] text-ink-muted">
+                    Model Override (optional)
+                  </span>
+                  <input
+                    type="text"
+                    value={jarvisConfig.model}
+                    onChange={(e) => updateJarvisConfig({ model: e.target.value })}
+                    placeholder="Server default"
+                    className="pr-control w-full px-3 py-2 font-mono text-xs"
+                  />
+                </label>
+              </div>
+              <label className="block space-y-1">
+                <span className="font-mono text-[10px] uppercase tracking-[0.06em] text-ink-muted">
+                  Bearer Token (optional, local only)
+                </span>
+                <input
+                  type="password"
+                  value={jarvisConfig.apiKey}
+                  onChange={(e) => updateJarvisConfig({ apiKey: e.target.value })}
+                  placeholder="Leave blank if local auth is disabled"
+                  className="pr-control w-full px-3 py-2 font-mono text-xs"
+                />
+              </label>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  disabled={jarvisTesting}
+                  onClick={async () => {
+                    setJarvisTesting(true);
+                    setJarvisStatus(null);
+                    const res = await testOpenJarvisConnection(jarvisConfig);
+                    setJarvisTesting(false);
+                    if (res.ok) {
+                      setJarvisStatus({
+                        ok: true,
+                        text: res.models.length
+                          ? `Connected · ${res.models.length} model${res.models.length === 1 ? '' : 's'}`
+                          : 'Connected',
+                      });
+                      if (!jarvisConfig.model && res.models[0]) {
+                        updateJarvisConfig({ model: res.models[0] });
+                      }
+                    } else {
+                      setJarvisStatus({ ok: false, text: res.error || 'Unreachable' });
+                    }
+                  }}
+                  className="pr-btn-radius inline-flex items-center gap-1.5 border border-line bg-canvas px-3 py-1.5 text-xs font-medium text-ink hover:bg-surface-muted disabled:opacity-50 cursor-pointer"
+                >
+                  {jarvisTesting ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <RefreshCw className="h-3.5 w-3.5" />
+                  )}
+                  Test Connection
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setJarvisOpen(true)}
+                  className="pr-btn-radius inline-flex items-center gap-1.5 bg-primary px-3 py-1.5 text-xs font-semibold text-primary-ink hover:bg-primary-hover cursor-pointer"
+                >
+                  <Sparkles className="h-3.5 w-3.5" />
+                  Open Jarvis Coach
+                </button>
+                {jarvisStatus && (
+                  <span
+                    className={`pr-pill px-2.5 py-1 text-[11px] font-medium ${
+                      jarvisStatus.ok
+                        ? 'bg-recovery-soft text-recovery'
+                        : 'bg-alert-soft text-alert'
+                    }`}
+                  >
+                    {jarvisStatus.text}
+                  </span>
+                )}
+              </div>
+              <p className="text-[11px] text-ink-muted">
+                Also includes an installable <code className="font-mono text-ink">skills/productive-registry</code> helper for using OpenJarvis CLI with exported JSON backups. On mobile over HTTPS, point Server URL to an HTTPS tunnel (Cloudflare Tunnel or Tailscale).
+              </p>
+            </div>
+          )}
         </div>
 
         <div className="pr-panel p-4 space-y-4 sm:p-5">

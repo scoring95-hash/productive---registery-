@@ -43,6 +43,11 @@ import {
   saveState,
   saveTimerState,
 } from '../utils/storage';
+import {
+  loadOpenJarvisConfig,
+  OpenJarvisConfig,
+  saveOpenJarvisConfig,
+} from '../utils/openJarvis';
 
 export type TimerSlotKey = 'block1' | 'block2' | 'gym' | 'block3';
 
@@ -70,6 +75,10 @@ interface StudyContextValue {
   setQuickLogOpen: (open: boolean) => void;
   quickLogMode: 'lecture' | 'error';
   openQuickLog: (mode?: 'lecture' | 'error') => void;
+  jarvisOpen: boolean;
+  setJarvisOpen: (open: boolean) => void;
+  jarvisConfig: OpenJarvisConfig;
+  updateJarvisConfig: (partial: Partial<OpenJarvisConfig>) => void;
   activeLog: DailyLog;
   toast: ToastMessage | null;
   showToast: (
@@ -178,6 +187,10 @@ export function StudyProvider({ children }: { children: React.ReactNode }) {
   const [sundayPreviewOverride, setSundayPreviewOverride] = useState<boolean | null>(null);
   const [quickLogOpen, setQuickLogOpen] = useState(false);
   const [quickLogMode, setQuickLogMode] = useState<'lecture' | 'error'>('lecture');
+  const [jarvisOpen, setJarvisOpen] = useState(false);
+  const [jarvisConfig, setJarvisConfig] = useState<OpenJarvisConfig>(() =>
+    loadOpenJarvisConfig()
+  );
   const [toast, setToast] = useState<ToastMessage | null>(null);
   const [storageWarning, setStorageWarning] = useState<string | null>(null);
 
@@ -260,17 +273,24 @@ export function StudyProvider({ children }: { children: React.ReactNode }) {
     return () => window.clearTimeout(id);
   }, [toast?.id]);
 
-  // Keyboard shortcut: Cmd/Ctrl + K opens Quick Log
+  // Keyboard shortcuts: Cmd/Ctrl + K (Quick Log), Cmd/Ctrl + J (OpenJarvis when enabled)
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
         setQuickLogMode('lecture');
         setQuickLogOpen((prev) => !prev);
+      } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'j' && jarvisConfig.enabled) {
+        e.preventDefault();
+        setJarvisOpen((prev) => !prev);
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
+  }, [jarvisConfig.enabled]);
+
+  const updateJarvisConfig = useCallback((partial: Partial<OpenJarvisConfig>) => {
+    setJarvisConfig(saveOpenJarvisConfig(partial));
   }, []);
 
   const showToast = useCallback(
@@ -1226,6 +1246,10 @@ export function StudyProvider({ children }: { children: React.ReactNode }) {
     setQuickLogOpen,
     quickLogMode,
     openQuickLog,
+    jarvisOpen,
+    setJarvisOpen,
+    jarvisConfig,
+    updateJarvisConfig,
     activeLog,
     toast,
     showToast,

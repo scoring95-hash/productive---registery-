@@ -1,5 +1,5 @@
 import React from 'react';
-import { Moon, Pause, Play, Plus, Sun } from 'lucide-react';
+import { Moon, Pause, Play, Plus, Sparkles, Sun } from 'lucide-react';
 import { NavTab } from '../types/study';
 import { useStudy } from '../context/StudyContext';
 import { isDarkTheme, normalizeThemeId } from '../data/themes';
@@ -21,6 +21,8 @@ export function TopBar() {
     setActiveTab,
     setSelectedDate,
     openQuickLog,
+    jarvisConfig,
+    setJarvisOpen,
     toggleTheme,
     timer,
     timerElapsedSec,
@@ -81,7 +83,7 @@ export function TopBar() {
           })}
         </nav>
 
-        {/* Zone 3: Live Timer Pill + Theme Toggle + Quick Log */}
+        {/* Zone 3: Live Timer Pill + Jarvis + Theme Toggle + Quick Log */}
         <div className="flex items-center gap-2 shrink-0">
           {timer && (
             <div className="pr-pill inline-flex items-center gap-1.5 border border-primary/50 bg-primary-soft px-2 py-1 text-[11px] font-mono text-primary">
@@ -112,6 +114,19 @@ export function TopBar() {
                 )}
               </button>
             </div>
+          )}
+
+          {jarvisConfig.enabled && (
+            <button
+              type="button"
+              onClick={() => setJarvisOpen(true)}
+              aria-label="Open OpenJarvis AI Coach"
+              title="OpenJarvis Local AI (Ctrl/Cmd + J)"
+              className="pr-btn-radius inline-flex h-8 items-center gap-1.5 border border-line bg-surface px-2.5 text-xs font-medium text-ink-secondary transition-colors hover:border-primary hover:text-primary cursor-pointer"
+            >
+              <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+              <span className="hidden md:inline">Jarvis</span>
+            </button>
           )}
 
           <button
