@@ -1,10 +1,13 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowRight,
+  AudioLines,
   BookOpen,
   Check,
   CheckCheck,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Copy,
   Cpu,
   Download,
@@ -23,6 +26,8 @@ import {
   Sparkles,
   Square,
   Trash2,
+  Volume2,
+  VolumeX,
   X,
 } from 'lucide-react';
 import { useStudy } from '../../context/StudyContext';
@@ -47,16 +52,26 @@ import {
   sendOpenJarvisChat,
 } from '../../utils/openJarvis';
 import {
+  isSpeechSynthesisSupported,
+  loadVoicePrefs,
+  saveVoicePrefs,
+  speakText,
+  stopSpeaking,
+  VoicePrefs,
+} from '../../utils/voiceChat';
+import {
   getWebEdgeSnapshot,
   streamWebEdgeChat,
   subscribeWebEdge,
 } from '../../utils/webEdgeAI';
 import { SimpleMarkdown } from '../SimpleMarkdown';
+import { VoiceChatPanel } from './VoiceChatPanel';
 import {
   downloadTextFile,
   getSpeechRecognitionCtor,
   SpeechRecognitionInstance,
   useCompactAiContext,
+  useServerCapabilities,
 } from './shared';
 
 const ASSISTANT_MODES: Array<{ id: AssistantMode; label: string; hint: string }> = [
@@ -99,11 +114,15 @@ const PROVIDER_META: Record<
 export function AiAssistantTab({
   briefingSignal,
   onBriefingConsumed,
+  voiceOpenSignal = 0,
+  onVoiceSignalConsumed,
   onOpenOpenJarvis,
   onOpenNotebookLM,
 }: {
   briefingSignal: number;
   onBriefingConsumed?: () => void;
+  voiceOpenSignal?: number;
+  onVoiceSignalConsumed?: () => void;
   onOpenOpenJarvis?: () => void;
   onOpenNotebookLM?: () => void;
 }) {
@@ -112,14 +131,16 @@ export function AiAssistantTab({
   const subjects = ws.subjects.length > 0 ? ws.subjects : ['General'];
   const youtubeSources = state.youtubeSources ?? [];
   const compactContext = useCompactAiContext();
+  const serverCaps = useServerCapabilities();
+  const geminiAvailable = serverCaps.geminiConfigured;
 
   const [threads, setThreads] = useState<AiChatThread[]>(() => loadAiThreads());
   const [activeThreadId, setActiveThreadId] = useState<string>(() => loadAiThreads()[0]?.id || 'default');
   const [showThreadsDrawer, setShowThreadsDrawer] = useState(false);
+  const [showMobileOptions, setShowMobileOptions] = useState(false);
 
   const [provider, setProvider] = useState<AiProviderId>(() => loadOpenJarvisConfig().provider);
   const [ojConfig, setOjConfig] = useState(() => loadOpenJarvisConfig());
-  const [geminiAvailable, setGeminiAvailable] = useState<boolean | null>(null);
   const [geminiModel, setGeminiModel] = useState<'gemini-helium' | 'gemini-4-hydrogen' | 'gemini-4-carbon'>('gemini-helium');
   const [webEdgeSnap, setWebEdgeSnap] = useState(() => getWebEdgeSnapshot());
 
@@ -142,6 +163,12 @@ export function AiAssistantTab({
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [lastPrompt, setLastPrompt] = useState<string | null>(null);
 
+  // Voice Chat & Read-Aloud state
+  const [voiceChatOpen, setVoiceChatOpen] = useState(false);
+  const [speakingMsgId, setSpeakingMsgId] = useState<string | null>(null);
+  const [voicePrefs, setVoicePrefs] = useState<VoicePrefs>(() => loadVoicePrefs());
+  const ttsSupported = isSpeechSynthesisSupported();
+
   // Claude-style Artifact Inspector Side Panel
   const [activeArtifact, setActiveArtifact] = useState<LocalArtifact | null>(null);
   const [artifactView, setArtifactView] = useState<'preview' | 'raw'>('preview');
@@ -150,6 +177,7 @@ export function AiAssistantTab({
   const recognitionRef = useRef<SpeechRecognitionInstance | null>(null);
   const chatEndRef = useRef<HTMLDivElement | null>(null);
   const lastBriefingRef = useRef<number>(0);
+  const lastVoiceRef = useRef<number>(0);
 
   const activeThread = useMemo(
     () => threads.find((t) => t.id === activeThreadId) || threads[0],
@@ -161,26 +189,16 @@ export function AiAssistantTab({
     saveAiThreads(threads);
   }, [threads]);
 
-  // Same-origin check whether server Gemini route has GEMINI_API_KEY configured
+  // If stale config selected cloud Gemini on a host without GEMINI_API_KEY, fall back to Local Coach cleanly
   useEffect(() => {
-    let active = true;
-    fetch('/api/health')
-      .then(async (r) => {
-        const ct = r.headers.get('content-type') || '';
-        if (!r.ok || !ct.includes('application/json')) return false;
-        const json = (await r.json()) as { geminiConfigured?: boolean };
-        return Boolean(json?.geminiConfigured);
-      })
-      .then((ok) => {
-        if (active) setGeminiAvailable(ok);
-      })
-      .catch(() => {
-        if (active) setGeminiAvailable(false);
-      });
-    return () => {
-      active = false;
-    };
-  }, []);
+    if (!geminiAvailable && provider === 'server-gemini') {
+      setProvider('local-coach');
+      const cfg = loadOpenJarvisConfig();
+      if (cfg.provider === 'server-gemini') {
+        saveOpenJarvisConfig({ ...cfg, provider: 'local-coach' });
+      }
+    }
+  }, [geminiAvailable, provider]);
 
   useEffect(() => {
     const onSync = () => {
@@ -192,13 +210,26 @@ export function AiAssistantTab({
       setOjConfig(cfg);
       setProvider(cfg.provider);
     };
+    const onVoicePrefs = () => setVoicePrefs(loadVoicePrefs());
     window.addEventListener('pr-ai-chat-updated', onSync);
     window.addEventListener('pr-openjarvis-config-updated', onOjSync);
+    window.addEventListener('pr-voice-prefs-updated', onVoicePrefs);
     return () => {
       window.removeEventListener('pr-ai-chat-updated', onSync);
       window.removeEventListener('pr-openjarvis-config-updated', onOjSync);
+      window.removeEventListener('pr-voice-prefs-updated', onVoicePrefs);
     };
   }, []);
+
+  useEffect(() => {
+    if (voiceOpenSignal > 0 && voiceOpenSignal !== lastVoiceRef.current) {
+      lastVoiceRef.current = voiceOpenSignal;
+      onVoiceSignalConsumed?.();
+      stopSpeaking();
+      setSpeakingMsgId(null);
+      setVoiceChatOpen(true);
+    }
+  }, [voiceOpenSignal, onVoiceSignalConsumed]);
 
   useEffect(() => {
     chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -207,6 +238,7 @@ export function AiAssistantTab({
   useEffect(() => {
     return () => {
       abortRef.current?.abort();
+      stopSpeaking();
       try {
         recognitionRef.current?.stop();
       } catch {
@@ -310,14 +342,48 @@ export function AiAssistantTab({
     };
   };
 
+  const maybeAutoSpeak = (msgId: string, text: string, fromVoiceModal: boolean) => {
+    if (fromVoiceModal || !voicePrefs.autoSpeak || !ttsSupported) return;
+    speakText({
+      text,
+      prefs: voicePrefs,
+      onStart: () => setSpeakingMsgId(msgId),
+      onEnd: () => setSpeakingMsgId((cur) => (cur === msgId ? null : cur)),
+      onError: () => setSpeakingMsgId((cur) => (cur === msgId ? null : cur)),
+    });
+  };
+
+  const toggleSpeakMessage = (msgId: string, text: string) => {
+    if (speakingMsgId === msgId) {
+      stopSpeaking();
+      setSpeakingMsgId(null);
+      return;
+    }
+    if (!ttsSupported) {
+      showToast('Read aloud is not supported in this browser.', 'warning');
+      return;
+    }
+    speakText({
+      text,
+      prefs: voicePrefs,
+      onStart: () => setSpeakingMsgId(msgId),
+      onEnd: () => setSpeakingMsgId((cur) => (cur === msgId ? null : cur)),
+      onError: () => {
+        setSpeakingMsgId(null);
+        showToast('Could not play audio reply here.', 'warning');
+      },
+    });
+  };
+
   const sendMessage = async (
     overrideText?: string,
     forceMode?: AssistantMode,
     isRetry = false,
-    forceProvider?: AiProviderId
-  ) => {
+    forceProvider?: AiProviderId,
+    fromVoiceModal = false
+  ): Promise<string | null> => {
     const prompt = (overrideText ?? chatInput).trim();
-    if (!prompt || chatBusy) return;
+    if (!prompt || chatBusy) return null;
 
     const chosenMode = forceMode ?? assistantMode;
     const chosenProvider = forceProvider ?? provider;
@@ -344,15 +410,22 @@ export function AiAssistantTab({
 
     try {
       if (chosenProvider === 'local-coach') {
+        const scopedState = {
+          ...state,
+          chapters: ctxFlags.roadmap ? state.chapters : [],
+          errorLog: ctxFlags.errors ? state.errorLog : [],
+          youtubeSources: ctxFlags.youtube ? state.youtubeSources : [],
+        };
         const localRes = runLocalCoach({
           prompt,
           mode: chosenMode,
-          state,
+          state: scopedState,
           selectedDate,
           localNotes: ctxFlags.notes ? loadLocalCustomNotes() : [],
         });
+        const msgId = `a-${Date.now()}`;
         const assistantMsg: AiChatMessage = {
-          id: `a-${Date.now()}`,
+          id: msgId,
           role: 'assistant',
           provider: 'local-coach',
           content: localRes.reply,
@@ -365,7 +438,8 @@ export function AiAssistantTab({
           setActiveArtifact(localRes.artifact);
           setArtifactView('preview');
         }
-        return;
+        maybeAutoSpeak(msgId, localRes.reply, fromVoiceModal);
+        return localRes.reply;
       }
 
       if (chosenProvider === 'browser-edge') {
@@ -379,7 +453,7 @@ export function AiAssistantTab({
         const sysPrompt = [
           `You are Gemma running privately on-device inside ${ws.appName}.`,
           modeNote[chosenMode],
-          `Keep responses compact and helpful.`,
+          fromVoiceModal ? 'The user is in voice chat. Keep your reply concise (2–4 short sentences) and natural to hear aloud.' : 'Keep responses compact and helpful.',
           `Context JSON: ${JSON.stringify(scopedCtx).slice(0, 2200)}`,
         ].join('\n\n');
 
@@ -454,7 +528,8 @@ export function AiAssistantTab({
           setActiveArtifact(artifact);
           setArtifactView('preview');
         }
-        return;
+        maybeAutoSpeak(msgId, edgeRes.reply, fromVoiceModal);
+        return edgeRes.reply;
       }
 
       if (chosenProvider === 'openjarvis') {
@@ -468,7 +543,7 @@ export function AiAssistantTab({
         const sysPrompt = [
           `You are OpenJarvis connected inside ${ws.appName}.`,
           modeNote[chosenMode],
-          `Use clean Markdown headings and bullet lists when helpful.`,
+          fromVoiceModal ? 'The user is talking via voice chat. Reply concisely in natural spoken English without tables or long lists.' : 'Use clean Markdown headings and bullet lists when helpful.',
           `Attached context JSON: ${JSON.stringify(scopedCtx).slice(0, 8000)}`,
         ].join('\n\n');
 
@@ -496,10 +571,11 @@ export function AiAssistantTab({
               }
             : undefined;
 
+        const msgId = `a-${Date.now()}`;
         updateActiveMessages((prev) => [
           ...prev,
           {
-            id: `a-${Date.now()}`,
+            id: msgId,
             role: 'assistant',
             provider: 'openjarvis',
             model: ojRes.modelUsed,
@@ -512,7 +588,8 @@ export function AiAssistantTab({
           setActiveArtifact(artifact);
           setArtifactView('preview');
         }
-        return;
+        maybeAutoSpeak(msgId, ojRes.reply, fromVoiceModal);
+        return ojRes.reply;
       }
 
       // Server Gemini
@@ -537,7 +614,7 @@ export function AiAssistantTab({
       if (!resp.ok || !data) {
         throw new Error(
           data?.error ||
-            'Server Gemini API is not active on this host. Switch to Local Coach (instant offline) or OpenJarvis (free local LLM) with one click below.'
+            'Server Gemini API is not active on this host. Switch to Local Coach (instant offline) or Tablet AI (free WebGPU) with one click below.'
         );
       }
 
@@ -555,10 +632,11 @@ export function AiAssistantTab({
             }
           : undefined;
 
+      const msgId = `a-${Date.now()}`;
       updateActiveMessages((prev) => [
         ...prev,
         {
-          id: `a-${Date.now()}`,
+          id: msgId,
           role: 'assistant',
           provider: 'server-gemini',
           content: replyText,
@@ -572,22 +650,27 @@ export function AiAssistantTab({
         setActiveArtifact(artifact);
         setArtifactView('preview');
       }
+      maybeAutoSpeak(msgId, replyText, fromVoiceModal);
+      return replyText;
     } catch (err) {
       if (err instanceof DOMException && err.name === 'AbortError') {
         showToast('Response stopped.', 'info');
-        return;
+        return null;
       }
+      const errMsg = err instanceof Error ? err.message : 'Something went wrong.';
       updateActiveMessages((prev) => [
         ...prev,
         {
           id: `e-${Date.now()}`,
           role: 'assistant',
           provider: chosenProvider,
-          content: err instanceof Error ? err.message : 'Something went wrong.',
+          content: errMsg,
           error: true,
           createdAt: new Date().toISOString(),
         },
       ]);
+      if (fromVoiceModal) throw err;
+      return null;
     } finally {
       if (abortRef.current === controller) abortRef.current = null;
       setChatBusy(false);
@@ -622,7 +705,7 @@ export function AiAssistantTab({
       return;
     }
     const rec = new SpeechRec();
-    rec.lang = 'en-US';
+    rec.lang = voicePrefs.lang;
     rec.interimResults = false;
     rec.maxAlternatives = 1;
     rec.onresult = (ev) => {
@@ -726,30 +809,47 @@ export function AiAssistantTab({
             </button>
             <button
               type="button"
+              onClick={() => setShowMobileOptions((v) => !v)}
+              aria-expanded={showMobileOptions}
+              className="pr-btn-radius lg:hidden inline-flex items-center gap-1 border border-line bg-surface px-2.5 py-2 text-[11px] font-medium text-ink-secondary cursor-pointer"
+            >
+              <Cpu className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
+              <span className="max-w-[96px] truncate">{PROVIDER_META[provider].short}</span>
+              {showMobileOptions ? (
+                <ChevronUp className="h-3 w-3" aria-hidden="true" />
+              ) : (
+                <ChevronDown className="h-3 w-3" aria-hidden="true" />
+              )}
+            </button>
+            <button
+              type="button"
               onClick={() => setShowThreadsDrawer((v) => !v)}
+              aria-expanded={showThreadsDrawer}
               className="pr-btn-radius lg:hidden inline-flex items-center border border-line bg-surface px-2.5 py-2 text-[11px] font-medium text-ink-secondary cursor-pointer"
             >
               {threads.length} chats
             </button>
           </div>
 
-          {/* Engine Selector Card */}
-          <div className="space-y-1.5 border-t border-line pt-2.5">
+          {/* Engine Selector Card (always visible on desktop, expandable on phone/tablet) */}
+          <div
+            className={`${
+              showMobileOptions ? 'block' : 'hidden'
+            } lg:block space-y-1.5 border-t border-line pt-2.5`}
+          >
             <p className="text-[10px] font-semibold uppercase tracking-[0.08em] text-ink-muted">
               AI Engine
             </p>
             <div className="space-y-1">
-              {(['local-coach', 'browser-edge', 'openjarvis', 'server-gemini'] as AiProviderId[]).map((pid) => {
+              {(['local-coach', 'browser-edge', 'openjarvis', ...(geminiAvailable ? ['server-gemini'] : [])] as AiProviderId[]).map((pid) => {
                 const meta = PROVIDER_META[pid];
                 const active = provider === pid;
                 const badgeText =
-                  pid === 'server-gemini' && geminiAvailable === false
-                    ? 'Key Off'
-                    : pid === 'browser-edge'
-                      ? webEdgeSnap.status === 'ready'
-                        ? 'Loaded'
-                        : 'Load in Tab'
-                      : meta.badge;
+                  pid === 'browser-edge'
+                    ? webEdgeSnap.status === 'ready'
+                      ? 'Loaded'
+                      : 'Load in Tab'
+                    : meta.badge;
                 return (
                   <button
                     key={pid}
@@ -872,7 +972,11 @@ export function AiAssistantTab({
           </div>
 
           {/* Knowledge Attachments (Claude Projects style) */}
-          <div className="space-y-2 border-t border-line pt-2.5">
+          <div
+            className={`${
+              showMobileOptions ? 'block' : 'hidden'
+            } lg:block space-y-2 border-t border-line pt-2.5`}
+          >
             <p className="text-[10px] font-semibold uppercase tracking-[0.08em] text-ink-muted">
               Attached Knowledge
             </p>
@@ -931,6 +1035,40 @@ export function AiAssistantTab({
           </div>
 
           <div className="flex flex-wrap items-center gap-1.5">
+            {ttsSupported && (
+              <button
+                type="button"
+                onClick={() => {
+                  const next = !voicePrefs.autoSpeak;
+                  const updated = { ...voicePrefs, autoSpeak: next };
+                  setVoicePrefs(updated);
+                  saveVoicePrefs(updated);
+                  if (!next) {
+                    stopSpeaking();
+                    setSpeakingMsgId(null);
+                  }
+                  showToast(
+                    next ? 'Auto-read ON — replies will be spoken aloud.' : 'Auto-read OFF.',
+                    'info'
+                  );
+                }}
+                aria-pressed={voicePrefs.autoSpeak}
+                title="Automatically read AI replies aloud"
+                className={`pr-pill inline-flex items-center gap-1 border px-2.5 py-1 text-[11px] font-medium transition-colors cursor-pointer ${
+                  voicePrefs.autoSpeak
+                    ? 'border-primary bg-primary-soft text-primary'
+                    : 'border-line bg-surface-muted/60 text-ink-secondary hover:text-ink'
+                }`}
+              >
+                {voicePrefs.autoSpeak ? (
+                  <Volume2 className="h-3.5 w-3.5" aria-hidden="true" />
+                ) : (
+                  <VolumeX className="h-3.5 w-3.5" aria-hidden="true" />
+                )}
+                <span className="hidden sm:inline">{voicePrefs.autoSpeak ? 'Auto-read On' : 'Auto-read'}</span>
+              </button>
+            )}
+
             <button
               type="button"
               onClick={() => setDryRun((v) => !v)}
@@ -1206,14 +1344,39 @@ export function AiAssistantTab({
                           </a>
                         ))}
                       </div>
-                      <button
-                        type="button"
-                        onClick={() => void copyText(`msg-${msg.id}`, msg.content, 'Reply copied.')}
-                        className="inline-flex items-center gap-1 hover:text-ink cursor-pointer"
-                      >
-                        <Copy className="h-3 w-3" />
-                        <span>{copiedKey === `msg-${msg.id}` ? 'Copied' : 'Copy'}</span>
-                      </button>
+                      <div className="flex items-center gap-3">
+                        {ttsSupported && (
+                          <button
+                            type="button"
+                            onClick={() => toggleSpeakMessage(msg.id, msg.content)}
+                            className={`inline-flex items-center gap-1 cursor-pointer ${
+                              speakingMsgId === msg.id
+                                ? 'text-primary font-semibold'
+                                : 'hover:text-ink'
+                            }`}
+                          >
+                            {speakingMsgId === msg.id ? (
+                              <>
+                                <Square className="h-3 w-3 fill-current" aria-hidden="true" />
+                                <span>Stop</span>
+                              </>
+                            ) : (
+                              <>
+                                <Volume2 className="h-3 w-3" aria-hidden="true" />
+                                <span>Listen</span>
+                              </>
+                            )}
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => void copyText(`msg-${msg.id}`, msg.content, 'Reply copied.')}
+                          className="inline-flex items-center gap-1 hover:text-ink cursor-pointer"
+                        >
+                          <Copy className="h-3 w-3" aria-hidden="true" />
+                          <span>{copiedKey === `msg-${msg.id}` ? 'Copied' : 'Copy'}</span>
+                        </button>
+                      </div>
                     </div>
                   )}
                 </div>
@@ -1262,6 +1425,7 @@ export function AiAssistantTab({
             <textarea
               rows={2}
               value={chatInput}
+              aria-label="Message AI assistant"
               onChange={(e) => setChatInput(e.target.value)}
               onKeyDown={(e) => {
                 if (e.key === 'Enter' && !e.shiftKey) {
@@ -1285,17 +1449,31 @@ export function AiAssistantTab({
                 onClick={stopGeneration}
                 className="pr-btn-radius inline-flex h-11 shrink-0 items-center gap-1.5 border border-alert bg-alert-soft px-3.5 text-xs font-semibold text-alert cursor-pointer"
               >
-                <Square className="h-3 w-3 fill-current" />
+                <Square className="h-3 w-3 fill-current" aria-hidden="true" />
                 <span className="hidden sm:inline">Stop</span>
+              </button>
+            ) : chatInput.trim() ? (
+              <button
+                type="submit"
+                className="pr-btn-radius inline-flex h-11 shrink-0 items-center gap-1.5 border border-primary bg-primary px-4 text-xs font-semibold text-primary-ink cursor-pointer"
+              >
+                <Send className="h-3.5 w-3.5" aria-hidden="true" />
+                <span className="hidden sm:inline">Send</span>
               </button>
             ) : (
               <button
-                type="submit"
-                disabled={!chatInput.trim()}
-                className="pr-btn-radius inline-flex h-11 shrink-0 items-center gap-1.5 border border-primary bg-primary px-4 text-xs font-semibold text-primary-ink disabled:opacity-50 cursor-pointer"
+                type="button"
+                onClick={() => {
+                  stopSpeaking();
+                  setSpeakingMsgId(null);
+                  setVoiceChatOpen(true);
+                }}
+                aria-label="Start hands-free voice chat"
+                title="Start Voice Chat"
+                className="pr-btn-radius inline-flex h-11 shrink-0 items-center gap-1.5 border border-primary bg-primary px-3.5 text-xs font-semibold text-primary-ink hover:opacity-90 cursor-pointer"
               >
-                <Send className="h-3.5 w-3.5" />
-                <span className="hidden sm:inline">Send</span>
+                <AudioLines className="h-4 w-4" aria-hidden="true" />
+                <span className="hidden sm:inline">Voice</span>
               </button>
             )}
           </div>
@@ -1404,6 +1582,22 @@ export function AiAssistantTab({
           </div>
         </aside>
       )}
+
+      <VoiceChatPanel
+        open={voiceChatOpen}
+        onClose={() => setVoiceChatOpen(false)}
+        engineLabel={PROVIDER_META[provider].label}
+        engineBadge={PROVIDER_META[provider].badge}
+        busy={chatBusy}
+        lastReply={
+          [...messages]
+            .reverse()
+            .find((m) => m.role === 'assistant' && !m.error)?.content || ''
+        }
+        onSendTurn={(spokenText) =>
+          sendMessage(spokenText, assistantMode, false, provider, true)
+        }
+      />
     </section>
   );
 }

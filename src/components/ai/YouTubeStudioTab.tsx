@@ -30,6 +30,7 @@ import {
   parseYouTubeUrl,
 } from '../../utils/youtube';
 import { SimpleMarkdown } from '../SimpleMarkdown';
+import { useServerCapabilities } from './shared';
 
 type WatchFilter = 'all' | 'unwatched' | 'watched';
 
@@ -61,6 +62,7 @@ export function YouTubeStudioTab({
     startTimer,
     setActiveTab,
   } = useStudy();
+  const serverCaps = useServerCapabilities();
 
   const ws = state.settings.workspace;
   const subjects = ws.subjects.length > 0 ? ws.subjects : ['General'];
@@ -138,8 +140,7 @@ export function YouTubeStudioTab({
       const data = ct.includes('application/json') ? await resp.json() : null;
       if (!resp.ok || !data) {
         throw new Error(
-          data?.error ||
-            'AI YouTube search requires a live server with GEMINI_API_KEY. Paste any YouTube URL below for 100% free distraction-free playback & local notes!'
+          data?.error || 'Could not reach YouTube search right now. Paste a video URL directly above.'
         );
       }
       const list = Array.isArray(data.results) ? data.results : [];
@@ -194,6 +195,9 @@ export function YouTubeStudioTab({
     }
 
     try {
+      if (!serverCaps.serverActive) {
+        throw new Error('fallback');
+      }
       const resp = await fetch('/api/youtube/oembed', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -512,38 +516,40 @@ export function YouTubeStudioTab({
             </button>
           </div>
 
-          {/* Optional AI Lecture Search tucked cleanly away */}
-          <details className="border-t border-line pt-2.5 group">
-            <summary className="cursor-pointer list-none text-[11px] font-medium text-ink-muted hover:text-ink">
-              ▸ Need to search by topic? (Optional cloud search)
-            </summary>
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                void handleSearch();
-              }}
-              className="mt-2 flex flex-col gap-2 sm:flex-row"
-            >
-              <input
-                value={ytSearchQuery}
-                onChange={(e) => setYtSearchQuery(e.target.value)}
-                placeholder={`Search e.g. "${subjects[0]} explained clearly"`}
-                className="pr-control flex-1 px-3 py-1.5 text-xs"
-              />
-              <button
-                type="submit"
-                disabled={ytSearching || ytSearchQuery.trim().length < 2}
-                className="pr-btn-radius inline-flex items-center justify-center gap-1.5 border border-line bg-canvas px-3.5 py-1.5 text-xs font-medium text-ink hover:border-primary disabled:opacity-50 cursor-pointer whitespace-nowrap"
+          {/* Optional AI Lecture Search (shown only when server Gemini API is active) */}
+          {serverCaps.geminiConfigured && (
+            <details className="border-t border-line pt-2.5 group">
+              <summary className="cursor-pointer list-none text-[11px] font-medium text-ink-muted hover:text-ink">
+                ▸ Search YouTube by topic
+              </summary>
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  void handleSearch();
+                }}
+                className="mt-2 flex flex-col gap-2 sm:flex-row"
               >
-                {ytSearching ? (
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                ) : (
-                  <Search className="h-3.5 w-3.5" />
-                )}
-                <span>Search</span>
-              </button>
-            </form>
-          </details>
+                <input
+                  value={ytSearchQuery}
+                  onChange={(e) => setYtSearchQuery(e.target.value)}
+                  placeholder={`Search e.g. "${subjects[0]} explained clearly"`}
+                  className="pr-control flex-1 px-3 py-1.5 text-xs"
+                />
+                <button
+                  type="submit"
+                  disabled={ytSearching || ytSearchQuery.trim().length < 2}
+                  className="pr-btn-radius inline-flex items-center justify-center gap-1.5 border border-line bg-canvas px-3.5 py-1.5 text-xs font-medium text-ink hover:border-primary disabled:opacity-50 cursor-pointer whitespace-nowrap"
+                >
+                  {ytSearching ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <Search className="h-3.5 w-3.5" />
+                  )}
+                  <span>Search</span>
+                </button>
+              </form>
+            </details>
+          )}
 
           {ytSearchNote && <p className="text-xs text-ink-muted">{ytSearchNote}</p>}
           {ytNotice && (
@@ -779,19 +785,21 @@ export function YouTubeStudioTab({
                   <Sparkles className="h-3.5 w-3.5" />
                   <span>Free Local Summary &amp; Cards</span>
                 </button>
-                <button
-                  type="button"
-                  onClick={() => void handleAnalyze()}
-                  disabled={ytAnalyzing}
-                  className="pr-btn-radius inline-flex items-center gap-1.5 border border-line bg-surface px-3 py-2 text-xs font-medium text-ink hover:border-primary disabled:opacity-50 cursor-pointer"
-                >
-                  {ytAnalyzing ? (
-                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                  ) : (
-                    <Sparkles className="h-3.5 w-3.5 text-primary" />
-                  )}
-                  <span>{ytAnalyzing ? 'Analyzing…' : 'Gemini Analyze (API)'}</span>
-                </button>
+                {serverCaps.geminiConfigured && (
+                  <button
+                    type="button"
+                    onClick={() => void handleAnalyze()}
+                    disabled={ytAnalyzing}
+                    className="pr-btn-radius inline-flex items-center gap-1.5 border border-line bg-surface px-3 py-2 text-xs font-medium text-ink hover:border-primary disabled:opacity-50 cursor-pointer"
+                  >
+                    {ytAnalyzing ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <Sparkles className="h-3.5 w-3.5 text-primary" />
+                    )}
+                    <span>{ytAnalyzing ? 'Analyzing…' : 'Gemini Analyze'}</span>
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={onOpenNotebookLM}
@@ -805,7 +813,7 @@ export function YouTubeStudioTab({
                     onClick={onOpenOpenJarvis}
                     className="pr-btn-radius inline-flex items-center gap-1.5 border border-line bg-surface px-3 py-2 text-xs text-ink-secondary hover:text-ink cursor-pointer"
                   >
-                    <Cpu className="h-3.5 w-3.5" /> OpenJarvis
+                    <Cpu className="h-3.5 w-3.5" /> Local AI
                   </button>
                 )}
                 <a
