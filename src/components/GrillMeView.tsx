@@ -1,33 +1,9 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import {
-  AudioLines,
-  Check,
-  Flame,
-  Mic,
-  MicOff,
-  Pencil,
-  Plus,
-  RotateCcw,
-  Square,
-  Trash2,
-  Volume2,
-  VolumeX,
-} from 'lucide-react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { Check, Flame, Pencil, Plus, RotateCcw, Trash2 } from 'lucide-react';
 import { MistakeType, Subject } from '../types/study';
 import { useStudy } from '../context/StudyContext';
 import { BUILTIN_GRILL_BANK, GrillQuestion } from '../data/grillBank';
 import { getTodayKey } from '../utils/storage';
-import {
-  describeSpeechError,
-  extractLatestTranscript,
-  getSpeechRecCtor,
-  isSpeechRecognitionSupported,
-  isSpeechSynthesisSupported,
-  loadVoicePrefs,
-  speakText,
-  SpeechRecInstance,
-  stopSpeaking,
-} from '../utils/voiceChat';
 
 type GrillSource = 'mixed' | 'errors' | 'bridge' | 'custom';
 
@@ -77,17 +53,6 @@ export function GrillMeView() {
   const [secondsPerCard, setSecondsPerCard] = useState<number>(60);
   const [includeBuiltinBank, setIncludeBuiltinBank] = useState<boolean>(defaultUseBuiltin);
 
-  // Voice Viva state
-  const recSupported = isSpeechRecognitionSupported();
-  const ttsSupported = isSpeechSynthesisSupported();
-  const [voiceMode, setVoiceMode] = useState(false);
-  const [voiceListening, setVoiceListening] = useState(false);
-  const [voiceSpeaking, setVoiceSpeaking] = useState(false);
-  const [voiceStatus, setVoiceStatus] = useState('');
-  const recRef = useRef<SpeechRecInstance | null>(null);
-  const transcriptRef = useRef('');
-  const voiceManualStopRef = useRef(false);
-
   // Session state
   const [sessionActive, setSessionActive] = useState(false);
   const [queue, setQueue] = useState<ActiveItem[]>([]);
@@ -119,30 +84,6 @@ export function GrillMeView() {
   useEffect(() => {
     setIncludeBuiltinBank(defaultUseBuiltin);
   }, [ws.profileTag, defaultUseBuiltin]);
-
-  const stopVoiceCapture = useCallback(() => {
-    voiceManualStopRef.current = true;
-    try {
-      recRef.current?.stop();
-    } catch {
-      // Ignore
-    }
-    recRef.current = null;
-    setVoiceListening(false);
-  }, []);
-
-  const stopAllVoice = useCallback(() => {
-    stopVoiceCapture();
-    stopSpeaking();
-    setVoiceSpeaking(false);
-    setVoiceStatus('');
-  }, [stopVoiceCapture]);
-
-  useEffect(() => {
-    return () => {
-      stopAllVoice();
-    };
-  }, [stopAllVoice]);
 
   const allQuestions: GrillQuestion[] = useMemo(() => {
     const customMapped: GrillQuestion[] = state.customGrillCards.map((c) => ({
@@ -240,7 +181,6 @@ export function GrillMeView() {
   const handleGrade = useCallback(
     (passed: boolean) => {
       if (!currentItem) return;
-      stopAllVoice();
       if (passed) {
         setGotItIds((prev) => [...prev, currentItem.id]);
         if (currentItem.kind === 'error' && currentItem.errorLogId && autoResolveError) {
@@ -259,172 +199,8 @@ export function GrillMeView() {
         setSecondsLeft(secondsPerCard);
       }
     },
-    [currentItem, autoResolveError, updateErrorLog, index, queue.length, secondsPerCard, stopAllVoice]
+    [currentItem, autoResolveError, updateErrorLog, index, queue.length, secondsPerCard]
   );
-
-  const speakCurrentText = useCallback(
-    (text: string, label: string, onDone?: () => void) => {
-      if (!ttsSupported) {
-        showToast('Read aloud is not supported in this browser.', 'warning');
-        return;
-      }
-      stopVoiceCapture();
-      setVoiceStatus(label);
-      speakText({
-        text,
-        prefs: loadVoicePrefs(),
-        onStart: () => setVoiceSpeaking(true),
-        onEnd: () => {
-          setVoiceSpeaking(false);
-          setVoiceStatus('');
-          onDone?.();
-        },
-        onError: () => {
-          setVoiceSpeaking(false);
-          setVoiceStatus('');
-        },
-      });
-    },
-    [showToast, stopVoiceCapture, ttsSupported]
-  );
-
-  const startVoiceAnswerRef = useRef<() => void>(() => undefined);
-
-  const startVoiceAnswer = useCallback(() => {
-    const SpeechRec = getSpeechRecCtor();
-    if (!SpeechRec) {
-      showToast('Voice input needs Chrome, Edge, or Safari. You can still type below.', 'warning');
-      return;
-    }
-    stopSpeaking();
-    setVoiceSpeaking(false);
-    voiceManualStopRef.current = false;
-    transcriptRef.current = '';
-
-    try {
-      recRef.current?.abort?.();
-    } catch {
-      // Ignore
-    }
-
-    const prefs = loadVoicePrefs();
-    const rec = new SpeechRec();
-    rec.lang = prefs.lang;
-    rec.continuous = false;
-    rec.interimResults = true;
-    rec.maxAlternatives = 1;
-
-    rec.onresult = (ev) => {
-      const { combined } = extractLatestTranscript(ev);
-      if (combined) {
-        transcriptRef.current = combined;
-        if (!revealed) setDraftAnswer(combined);
-        setVoiceStatus(`Heard: "${combined}"`);
-      }
-    };
-
-    rec.onerror = (ev) => {
-      const msg = describeSpeechError(ev.error);
-      if (msg) showToast(msg, 'warning');
-      setVoiceListening(false);
-      setVoiceStatus('');
-    };
-
-    rec.onend = () => {
-      recRef.current = null;
-      setVoiceListening(false);
-      const spoken = transcriptRef.current.trim();
-      transcriptRef.current = '';
-      if (!spoken || voiceManualStopRef.current || !currentItem) {
-        setVoiceStatus('');
-        return;
-      }
-
-      const cmd = spoken.toLowerCase().replace(/[.,!?]/g, '').trim();
-      if (/\b(repeat|say again|read again)\b/.test(cmd)) {
-        speakCurrentText(
-          revealed ? `${currentItem.answer}` : `${currentItem.prompt}`,
-          revealed ? 'Repeating answer…' : 'Repeating question…'
-        );
-        return;
-      }
-      if (!revealed) {
-        if (/\b(reveal|show answer|check answer|skip)\b/.test(cmd)) {
-          setRevealed(true);
-          return;
-        }
-        setDraftAnswer(spoken);
-        if (voiceMode) {
-          setRevealed(true);
-        } else {
-          setVoiceStatus('Answer captured. Tap Reveal Answer to check.');
-        }
-      } else {
-        if (/\b(got it|correct|nailed|right|next|pass)\b/.test(cmd)) {
-          handleGrade(true);
-        } else if (/\b(needs work|wrong|missed|retry|again|fail)\b/.test(cmd)) {
-          handleGrade(false);
-        } else {
-          setVoiceStatus('Say "Got it" or "Needs work", or tap a button below.');
-        }
-      }
-    };
-
-    recRef.current = rec;
-    try {
-      rec.start();
-      setVoiceListening(true);
-      setVoiceStatus(
-        revealed
-          ? 'Say "Got it", "Needs work", or "Repeat"…'
-          : 'Listening for your answer… (or say "Repeat" / "Reveal")'
-      );
-    } catch {
-      setVoiceListening(false);
-      setVoiceStatus('');
-    }
-  }, [currentItem, handleGrade, revealed, showToast, speakCurrentText, voiceMode]);
-
-  useEffect(() => {
-    startVoiceAnswerRef.current = startVoiceAnswer;
-  }, [startVoiceAnswer]);
-
-  // Auto-speak question when a new card starts in Voice Viva mode
-  useEffect(() => {
-    if (!sessionActive || sessionFinished || !voiceMode || !currentItem || revealed || !ttsSupported) {
-      return;
-    }
-    const timer = window.setTimeout(() => {
-      speakCurrentText(currentItem.prompt, 'Reading question…', () => {
-        if (recSupported && loadVoicePrefs().handsFree) {
-          startVoiceAnswerRef.current();
-        }
-      });
-    }, 220);
-    return () => window.clearTimeout(timer);
-  }, [sessionActive, sessionFinished, voiceMode, index, currentItem, revealed, ttsSupported, recSupported, speakCurrentText]);
-
-  // Auto-speak reference answer when revealed in Voice Viva mode
-  useEffect(() => {
-    if (!sessionActive || sessionFinished || !voiceMode || !currentItem || !revealed || !ttsSupported) {
-      return;
-    }
-    const fullAnswer = currentItem.formulaCue
-      ? `${currentItem.answer}. Cue: ${currentItem.formulaCue}`
-      : currentItem.answer;
-    const timer = window.setTimeout(() => {
-      speakCurrentText(
-        `Answer: ${fullAnswer}`,
-        'Reading reference answer…',
-        () => {
-          if (recSupported && loadVoicePrefs().handsFree) {
-            startVoiceAnswerRef.current();
-          }
-        }
-      );
-    }, 180);
-    return () => window.clearTimeout(timer);
-  }, [sessionActive, sessionFinished, voiceMode, currentItem, revealed, ttsSupported, recSupported, speakCurrentText]);
 
   // Keyboard shortcuts during active round (ignored when typing in inputs/textareas)
   useEffect(() => {
@@ -445,14 +221,12 @@ export function GrillMeView() {
     return () => window.removeEventListener('keydown', onKey);
   }, [sessionActive, sessionFinished, revealed, handleGrade]);
 
-  const startSession = (itemsToRun?: ActiveItem[], enableVoice?: boolean) => {
+  const startSession = (itemsToRun?: ActiveItem[]) => {
     const pool = itemsToRun ?? shuffle(availablePool).slice(0, 8);
     if (pool.length === 0) {
       showToast('No cards match this filter. Add a custom card or switch mode.', 'warning');
       return;
     }
-    stopAllVoice();
-    if (typeof enableVoice === 'boolean') setVoiceMode(enableVoice);
     setQueue(pool);
     setIndex(0);
     setDraftAnswer('');
@@ -646,26 +420,14 @@ export function GrillMeView() {
               </label>
             </div>
 
-            <div className="flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                disabled={availablePool.length === 0}
-                onClick={() => startSession(undefined, true)}
-                className="pr-btn-radius inline-flex items-center gap-2 border border-line-strong bg-surface px-4 py-2.5 text-xs font-semibold text-ink hover:border-primary hover:bg-primary-soft disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer"
-              >
-                <AudioLines className="h-4 w-4 text-primary" aria-hidden="true" />
-                Voice Viva ({Math.min(8, availablePool.length)})
-              </button>
-              <button
-                type="button"
-                disabled={availablePool.length === 0}
-                onClick={() => startSession(undefined, false)}
-                className="hud-glow-btn pr-btn-radius inline-flex items-center gap-2 bg-primary px-5 py-2.5 text-xs font-bold text-primary-ink transition-colors hover:bg-primary-hover disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer"
-              >
-                <Flame className="h-4 w-4" aria-hidden="true" />
-                Start Round ({Math.min(8, availablePool.length)})
-              </button>
-            </div>
+            <button
+              type="button"
+              onClick={() => startSession()}
+              className="hud-glow-btn pr-btn-radius inline-flex items-center gap-2 bg-primary px-5 py-2.5 text-xs font-bold text-primary-ink transition-colors hover:bg-primary-hover cursor-pointer"
+            >
+              <Flame className="h-4 w-4" aria-hidden="true" />
+              Start Round ({Math.min(8, availablePool.length)})
+            </button>
           </div>
         </section>
       )}
@@ -686,30 +448,7 @@ export function GrillMeView() {
               <span>{currentItem.badge}</span>
             </div>
 
-            <div className="flex flex-wrap items-center gap-2.5">
-              <button
-                type="button"
-                onClick={() => {
-                  const next = !voiceMode;
-                  setVoiceMode(next);
-                  if (!next) stopAllVoice();
-                  else showToast('Voice Viva ON — questions & answers read aloud.', 'info');
-                }}
-                aria-pressed={voiceMode}
-                className={`pr-pill inline-flex items-center gap-1 border px-2.5 py-1 text-[11px] font-semibold cursor-pointer transition-colors ${
-                  voiceMode
-                    ? 'border-primary bg-primary-soft text-primary'
-                    : 'border-line bg-canvas text-ink-secondary hover:text-ink'
-                }`}
-              >
-                {voiceMode ? (
-                  <Volume2 className="h-3.5 w-3.5" aria-hidden="true" />
-                ) : (
-                  <VolumeX className="h-3.5 w-3.5" aria-hidden="true" />
-                )}
-                <span>{voiceMode ? 'Voice On' : 'Voice Off'}</span>
-              </button>
-
+            <div className="flex items-center gap-3">
               {secondsPerCard > 0 && (
                 <span
                   className={`font-mono text-xs font-bold tabular-nums ${
@@ -729,10 +468,7 @@ export function GrillMeView() {
               )}
               <button
                 type="button"
-                onClick={() => {
-                  stopAllVoice();
-                  setSessionActive(false);
-                }}
+                onClick={() => setSessionActive(false)}
                 className="text-xs text-ink-muted hover:text-ink cursor-pointer"
               >
                 Exit Round
@@ -740,109 +476,31 @@ export function GrillMeView() {
             </div>
           </div>
 
-          {(voiceListening || voiceSpeaking || voiceStatus) && (
-            <div
-              aria-live="polite"
-              className={`pr-card flex flex-wrap items-center justify-between gap-2 px-3.5 py-2 text-xs ${
-                voiceListening
-                  ? 'border-alert/50 bg-alert-soft text-alert'
-                  : 'border-primary/40 bg-primary-soft/50 text-ink'
-              }`}
-            >
-              <span className="inline-flex items-center gap-2 font-medium">
-                {voiceListening ? (
-                  <Mic className="h-3.5 w-3.5 animate-pulse" aria-hidden="true" />
-                ) : (
-                  <Volume2 className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
-                )}
-                <span>{voiceStatus || (voiceListening ? 'Listening…' : 'Speaking…')}</span>
-              </span>
-              <button
-                type="button"
-                onClick={stopAllVoice}
-                className="pr-btn-radius inline-flex items-center gap-1 border border-line bg-surface px-2 py-0.5 text-[11px] font-medium text-ink cursor-pointer"
-              >
-                <Square className="h-2.5 w-2.5 fill-current" aria-hidden="true" /> Stop
-              </button>
-            </div>
-          )}
-
           <div className="space-y-4">
-            <div className="flex items-start justify-between gap-3">
-              <h2 className="pr-heading text-lg leading-snug text-ink sm:text-2xl">
-                {currentItem.prompt}
-              </h2>
-              {ttsSupported && (
-                <button
-                  type="button"
-                  onClick={() =>
-                    voiceSpeaking
-                      ? stopAllVoice()
-                      : speakCurrentText(currentItem.prompt, 'Reading question…')
-                  }
-                  aria-label={voiceSpeaking ? 'Stop reading question' : 'Read question aloud'}
-                  title={voiceSpeaking ? 'Stop reading' : 'Read question aloud'}
-                  className="pr-btn-radius inline-flex h-10 w-10 shrink-0 items-center justify-center border border-line bg-canvas text-ink-secondary hover:border-primary hover:text-primary cursor-pointer"
-                >
-                  {voiceSpeaking ? (
-                    <Square className="h-3.5 w-3.5 fill-current" aria-hidden="true" />
-                  ) : (
-                    <Volume2 className="h-4 w-4" aria-hidden="true" />
-                  )}
-                </button>
-              )}
-            </div>
+            <h2 className="pr-heading text-lg leading-snug text-ink sm:text-2xl">
+              {currentItem.prompt}
+            </h2>
 
             {!revealed ? (
               <div className="space-y-3">
                 <textarea
                   rows={3}
-                  aria-label="Your answer"
                   value={draftAnswer}
                   onChange={(e) => setDraftAnswer(e.target.value)}
-                  placeholder="Write or speak your answer, step, or key idea before revealing..."
+                  placeholder="Write your answer, step, or key idea before revealing..."
                   className="pr-control w-full px-4 py-3 text-sm placeholder:text-ink-muted"
                 />
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="font-mono text-[11px] text-ink-muted">
-                    {voiceMode
-                      ? 'Say your answer, or say "Repeat" / "Reveal"'
-                      : 'Tip: press Space (outside textbox) to reveal'}
+                    Tip: press Space (outside textbox) to reveal
                   </span>
-                  <div className="flex flex-wrap items-center gap-2">
-                    {recSupported && (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          voiceListening ? stopVoiceCapture() : startVoiceAnswer()
-                        }
-                        className={`pr-btn-radius inline-flex items-center gap-1.5 border px-4 py-2.5 text-xs font-semibold cursor-pointer ${
-                          voiceListening
-                            ? 'border-alert bg-alert text-alert-ink'
-                            : 'border-line-strong bg-surface text-ink hover:border-primary hover:bg-primary-soft'
-                        }`}
-                      >
-                        {voiceListening ? (
-                          <>
-                            <MicOff className="h-3.5 w-3.5" aria-hidden="true" />
-                            <span>Stop Mic</span>
-                          </>
-                        ) : (
-                          <>
-                            <Mic className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
-                            <span>Speak Answer</span>
-                          </>
-                        )}
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => setRevealed(true)}
-                      className="pr-btn-radius bg-primary px-5 py-2.5 text-xs font-bold text-primary-ink hover:bg-primary-hover cursor-pointer"
-                    >
-                      Reveal Answer & Check
-                    </button>
-                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setRevealed(true)}
+                    className="pr-btn-radius bg-primary px-5 py-2.5 text-xs font-bold text-primary-ink hover:bg-primary-hover cursor-pointer"
+                  >
+                    Reveal Answer & Check
+                  </button>
                 </div>
               </div>
             ) : (
@@ -854,28 +512,7 @@ export function GrillMeView() {
                 )}
 
                 <div className="pr-card border-primary/40 bg-primary-soft/45 px-4 py-4 space-y-2">
-                  <div className="flex items-center justify-between gap-2">
-                    <p className="text-xs font-bold text-primary">Reference Answer</p>
-                    {ttsSupported && (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          voiceSpeaking
-                            ? stopAllVoice()
-                            : speakCurrentText(
-                                currentItem.formulaCue
-                                  ? `${currentItem.answer}. Cue: ${currentItem.formulaCue}`
-                                  : currentItem.answer,
-                                'Reading answer…'
-                              )
-                        }
-                        className="inline-flex items-center gap-1 text-[11px] font-medium text-primary hover:underline cursor-pointer"
-                      >
-                        <Volume2 className="h-3.5 w-3.5" aria-hidden="true" />
-                        <span>{voiceSpeaking ? 'Stop' : 'Read Answer'}</span>
-                      </button>
-                    )}
-                  </div>
+                  <p className="text-xs font-bold text-primary">Reference Answer</p>
                   <p className="text-sm leading-relaxed text-ink">{currentItem.answer}</p>
                   {currentItem.formulaCue && (
                     <p className="font-mono text-xs text-ink-secondary pt-1">
@@ -886,28 +523,9 @@ export function GrillMeView() {
 
                 <div className="flex flex-wrap items-center justify-between gap-2 pt-2">
                   <span className="font-mono text-[11px] text-ink-muted">
-                    {voiceMode
-                      ? 'Say "Got it" or "Needs work" · Keys: [1] · [2]'
-                      : 'Shortcuts: [1] Needs Work · [2] Got It'}
+                    Shortcuts: [1] Needs Work · [2] Got It
                   </span>
-                  <div className="flex flex-wrap items-center gap-2">
-                    {recSupported && (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          voiceListening ? stopVoiceCapture() : startVoiceAnswer()
-                        }
-                        aria-label={voiceListening ? 'Stop voice grading' : 'Grade by voice'}
-                        className={`pr-btn-radius inline-flex items-center gap-1 border px-3 py-2 text-xs font-medium cursor-pointer ${
-                          voiceListening
-                            ? 'border-alert bg-alert text-alert-ink'
-                            : 'border-line bg-surface text-ink-secondary hover:border-primary hover:text-ink'
-                        }`}
-                      >
-                        <Mic className="h-3.5 w-3.5" aria-hidden="true" />
-                        <span>{voiceListening ? 'Listening…' : 'Say Grade'}</span>
-                      </button>
-                    )}
+                  <div className="flex items-center gap-2">
                     <button
                       type="button"
                       onClick={() => handleGrade(false)}

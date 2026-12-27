@@ -1,48 +1,5 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo } from 'react';
 import { useStudy } from '../../context/StudyContext';
-
-export interface ServerCapabilities {
-  serverActive: boolean;
-  geminiConfigured: boolean;
-}
-
-let cachedCapsPromise: Promise<ServerCapabilities> | null = null;
-
-export function getServerCapabilities(): Promise<ServerCapabilities> {
-  if (!cachedCapsPromise) {
-    cachedCapsPromise = fetch('/api/health')
-      .then(async (r) => {
-        const ct = r.headers.get('content-type') || '';
-        if (!r.ok || !ct.includes('application/json')) {
-          return { serverActive: false, geminiConfigured: false };
-        }
-        const json = (await r.json()) as { geminiConfigured?: boolean };
-        return {
-          serverActive: true,
-          geminiConfigured: Boolean(json?.geminiConfigured),
-        };
-      })
-      .catch(() => ({ serverActive: false, geminiConfigured: false }));
-  }
-  return cachedCapsPromise;
-}
-
-export function useServerCapabilities(): ServerCapabilities {
-  const [caps, setCaps] = useState<ServerCapabilities>({
-    serverActive: false,
-    geminiConfigured: false,
-  });
-  useEffect(() => {
-    let active = true;
-    void getServerCapabilities().then((res) => {
-      if (active) setCaps(res);
-    });
-    return () => {
-      active = false;
-    };
-  }, []);
-  return caps;
-}
 
 export interface SpeechRecognitionInstance {
   lang: string;
