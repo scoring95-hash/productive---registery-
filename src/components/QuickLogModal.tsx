@@ -1,7 +1,8 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { AlertTriangle, X } from 'lucide-react';
 import { MistakeType, Subject, TrackCategory } from '../types/study';
 import { useStudy } from '../context/StudyContext';
+import { NumberInput } from './NumberInput';
 
 export function QuickLogModal() {
   const {
@@ -16,43 +17,58 @@ export function QuickLogModal() {
     addErrorLog,
   } = useStudy();
 
+  const dialogRef = useRef<HTMLDialogElement | null>(null);
   const ws = state.settings.workspace;
   const subjects = ws.subjects;
   const mistakeTypes = ws.mistakeTypes;
 
   const [mode, setMode] = useState<'lecture' | 'error'>(quickLogMode);
 
-  // Session / Lecture form
+  // Session form
   const [lecSubject, setLecSubject] = useState<Subject>(subjects[0] || 'General');
   const [lecChapter, setLecChapter] = useState('');
   const [lecTopic, setLecTopic] = useState('');
-  const [lecDuration, setLecDuration] = useState(90);
+  const [lecDuration, setLecDuration] = useState(ws.defaultSessionDurationMin || 60);
   const [lecTrack, setLecTrack] = useState<TrackCategory>('main12');
   const [overrideGate, setOverrideGate] = useState(false);
 
-  // Error Log form
+  // Error / Lessons form
   const [errSubject, setErrSubject] = useState<Subject>(subjects[0] || 'General');
   const [errChapter, setErrChapter] = useState('');
   const [errSummary, setErrSummary] = useState('');
-  const [errType, setErrType] = useState<MistakeType>(mistakeTypes[0] || 'Conceptual');
+  const [errType, setErrType] = useState<MistakeType>(mistakeTypes[0] || 'Lesson');
   const [errTakeaway, setErrTakeaway] = useState('');
+
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    if (!dialog) return;
+    if (quickLogOpen && !dialog.open) {
+      dialog.showModal();
+    } else if (!quickLogOpen && dialog.open) {
+      dialog.close();
+    }
+  }, [quickLogOpen]);
 
   useEffect(() => {
     if (quickLogOpen) {
       setMode(quickLogMode);
       setOverrideGate(false);
+      setLecDuration(ws.defaultSessionDurationMin || 60);
       if (!subjects.includes(lecSubject) && subjects[0]) setLecSubject(subjects[0]);
       if (!subjects.includes(errSubject) && subjects[0]) setErrSubject(subjects[0]);
       if (!mistakeTypes.includes(errType) && mistakeTypes[0]) setErrType(mistakeTypes[0]);
     }
-  }, [quickLogOpen, quickLogMode, subjects, mistakeTypes]);
+  }, [quickLogOpen, quickLogMode, subjects, mistakeTypes, ws.defaultSessionDurationMin]);
 
   if (!quickLogOpen) return null;
 
   const unfinishedDppLectures = activeLog.pwLectures.filter((l) => !l.dppSolved);
   const overSoftCap = activeLog.pwLectures.length >= state.settings.pwLectureCap;
-  const showDppWarning =
-    mode === 'lecture' && overSoftCap && unfinishedDppLectures.length > 0;
+  const showGateWarning =
+    ws.features.enableSessionCapGate &&
+    mode === 'lecture' &&
+    overSoftCap &&
+    unfinishedDppLectures.length > 0;
 
   const chapterSuggestions = state.chapters
     .filter((c) => c.subject === (mode === 'lecture' ? lecSubject : errSubject))
@@ -61,19 +77,16 @@ export function QuickLogModal() {
   const handleLectureSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!lecChapter.trim()) return;
-    if (showDppWarning && !overrideGate) {
+    if (showGateWarning && !overrideGate) {
       setOverrideGate(true);
       return;
     }
     addPwLecture(selectedDate, {
       subject: lecSubject,
       chapter: lecChapter.trim(),
-      topic: lecTopic.trim() || 'PW Lecture',
-      durationMin: Math.max(15, Number(lecDuration) || 90),
-      track:
-        lecSubject === 'English' || lecSubject === 'Physical Education'
-          ? 'langPe'
-          : lecTrack,
+      topic: lecTopic.trim() || ws.sessionSingular,
+      durationMin: Math.max(5, Number(lecDuration) || ws.defaultSessionDurationMin || 60),
+      track: lecTrack,
       notesRevised: false,
       dppSolved: false,
     });
@@ -92,7 +105,7 @@ export function QuickLogModal() {
       chapter: errChapter.trim() || 'General',
       summary: errSummary.trim(),
       mistakeType: errType,
-      takeaway: errTakeaway.trim() || 'Review concept & re-attempt similar PYQ.',
+      takeaway: errTakeaway.trim() || 'Review key point and apply next time.',
       status: 'Revisit',
     });
     setErrChapter('');
@@ -102,29 +115,33 @@ export function QuickLogModal() {
   };
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4 backdrop-blur-[2px]"
-      role="dialog"
-      aria-modal="true"
+    <dialog
+      ref={dialogRef}
+      className="pr-dialog"
       aria-label="Quick Log"
-      onClick={() => setQuickLogOpen(false)}
+      onCancel={(e) => {
+        e.preventDefault();
+        setQuickLogOpen(false);
+      }}
+      onClick={(e) => {
+        if (e.target === dialogRef.current) {
+          setQuickLogOpen(false);
+        }
+      }}
     >
-      <div
-        className="animate-soft-in w-full max-w-lg rounded-xl border border-line bg-surface shadow-xl"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div className="flex items-center justify-between border-b border-line px-5 py-4">
-          <div className="flex items-center gap-1 rounded-lg bg-surface-muted p-1">
+      <div className="pr-panel animate-soft-in shadow-xl overflow-hidden">
+        <div className="flex items-center justify-between border-b border-line px-5 py-3.5">
+          <div className="pr-card flex items-center gap-1 bg-surface-muted p-1">
             <button
               type="button"
               onClick={() => {
                 setMode('lecture');
                 setOverrideGate(false);
               }}
-              className={`rounded-md px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer ${
+              className={`pr-btn-radius px-3 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
                 mode === 'lecture'
-                  ? 'bg-surface text-ink shadow-xs'
-                  : 'text-ink-muted hover:text-ink'
+                  ? 'bg-primary text-primary-ink'
+                  : 'text-ink-secondary hover:text-ink'
               }`}
             >
               {ws.sessionSingular}
@@ -132,10 +149,10 @@ export function QuickLogModal() {
             <button
               type="button"
               onClick={() => setMode('error')}
-              className={`rounded-md px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer ${
+              className={`pr-btn-radius px-3 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
                 mode === 'error'
-                  ? 'bg-surface text-ink shadow-xs'
-                  : 'text-ink-muted hover:text-ink'
+                  ? 'bg-primary text-primary-ink'
+                  : 'text-ink-secondary hover:text-ink'
               }`}
             >
               {ws.errorLogTitle}
@@ -144,7 +161,7 @@ export function QuickLogModal() {
           <button
             type="button"
             onClick={() => setQuickLogOpen(false)}
-            className="rounded-lg p-1.5 text-ink-muted hover:bg-surface-muted hover:text-ink cursor-pointer"
+            className="pr-btn-radius p-1.5 text-ink-secondary hover:bg-surface-muted hover:text-ink cursor-pointer"
             aria-label="Close quick log"
           >
             <X className="h-4 w-4" />
@@ -157,13 +174,16 @@ export function QuickLogModal() {
               <span>
                 Logging for <span className="font-mono text-ink">{selectedDate}</span>
               </span>
-              <span className="font-mono tabular-nums">
-                {activeLog.pwLectures.length} / {state.settings.pwLectureCap} lecture cap
-              </span>
+              {ws.features.enableSessionCapGate && (
+                <span className="font-mono tabular-nums">
+                  {activeLog.pwLectures.length} / {state.settings.pwLectureCap}{' '}
+                  {ws.sessionPlural.toLowerCase()}
+                </span>
+              )}
             </div>
 
-            {showDppWarning && (
-              <div className="space-y-2.5 rounded-lg border border-boards/40 bg-boards-soft p-3.5 text-xs text-ink">
+            {showGateWarning && (
+              <div className="pr-card space-y-2.5 border-boards/45 bg-boards-soft p-3.5 text-xs text-ink">
                 <div className="flex items-start gap-2">
                   <AlertTriangle
                     className="mt-0.5 h-4 w-4 shrink-0 text-boards"
@@ -171,12 +191,12 @@ export function QuickLogModal() {
                   />
                   <div>
                     <p className="font-semibold text-boards">
-                      Same-Day DPP Gate — earlier DPP still pending
+                      {ws.pairCheck2Label} Gate — earlier {ws.sessionSingular.toLowerCase()} pending
                     </p>
                     <p className="mt-0.5 text-ink-secondary">
-                      You have already logged {activeLog.pwLectures.length} lectures today (cap:{' '}
-                      {state.settings.pwLectureCap}). Finish the DPP below before stacking another
-                      lecture to prevent backlog buildup.
+                      You have already logged {activeLog.pwLectures.length}{' '}
+                      {ws.sessionPlural.toLowerCase()} today (cap: {state.settings.pwLectureCap}).
+                      Complete the pending check below before stacking another.
                     </p>
                   </div>
                 </div>
@@ -193,7 +213,7 @@ export function QuickLogModal() {
                         className="h-3.5 w-3.5 accent-primary"
                       />
                       <span>
-                        Mark DPP done: <strong>{l.chapter}</strong> ({l.subject})
+                        Mark done: <strong>{l.chapter}</strong> ({l.subject})
                       </span>
                     </label>
                   ))}
@@ -203,14 +223,14 @@ export function QuickLogModal() {
 
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <label className="space-y-1 text-xs font-medium text-ink-secondary">
-                <span>Subject</span>
+                <span>Category</span>
                 <select
                   value={lecSubject}
                   onChange={(e) => setLecSubject(e.target.value as Subject)}
-                  className="w-full rounded-lg border border-line bg-canvas px-3 py-2 text-sm text-ink"
+                  className="pr-control w-full px-3 py-2 text-sm"
                 >
                   {subjects.map((s) => (
-                    <option key={s} value={s}>
+                    <option key={s} value={s} className="bg-surface text-ink">
                       {s}
                     </option>
                   ))}
@@ -219,27 +239,27 @@ export function QuickLogModal() {
 
               <label className="space-y-1 text-xs font-medium text-ink-secondary">
                 <span>Duration (minutes)</span>
-                <input
-                  type="number"
-                  min={15}
-                  max={240}
+                <NumberInput
+                  min={5}
+                  max={360}
                   step={5}
                   value={lecDuration}
-                  onChange={(e) => setLecDuration(Number(e.target.value))}
-                  className="w-full rounded-lg border border-line bg-canvas px-3 py-2 font-mono text-sm tabular-nums text-ink"
+                  fallback={ws.defaultSessionDurationMin || 60}
+                  onCommit={setLecDuration}
+                  className="pr-control w-full px-3 py-2 font-mono text-sm tabular-nums"
                 />
               </label>
             </div>
 
             <label className="block space-y-1 text-xs font-medium text-ink-secondary">
-              <span>Topic / Item</span>
+              <span>Topic / {ws.itemPlural}</span>
               <input
                 list="quick-chapter-suggestions"
                 required
                 placeholder="Select or type..."
                 value={lecChapter}
                 onChange={(e) => setLecChapter(e.target.value)}
-                className="w-full rounded-lg border border-line bg-canvas px-3 py-2 text-sm text-ink"
+                className="pr-control w-full px-3 py-2 text-sm placeholder:text-ink-muted"
               />
               <datalist id="quick-chapter-suggestions">
                 {chapterSuggestions.map((title) => (
@@ -251,20 +271,20 @@ export function QuickLogModal() {
             <label className="block space-y-1 text-xs font-medium text-ink-secondary">
               <span>Session detail / note</span>
               <input
-                placeholder="e.g. Lec 04 or feature milestone"
+                placeholder="e.g. Part 02, practice drill, or milestone"
                 value={lecTopic}
                 onChange={(e) => setLecTopic(e.target.value)}
-                className="w-full rounded-lg border border-line bg-canvas px-3 py-2 text-sm text-ink"
+                className="pr-control w-full px-3 py-2 text-sm placeholder:text-ink-muted"
               />
             </label>
 
             <div className="space-y-1 text-xs font-medium text-ink-secondary">
-              <span>Split Track Classification</span>
+              <span>Track Bucket</span>
               <div className="grid grid-cols-3 gap-1.5">
                 <button
                   type="button"
                   onClick={() => setLecTrack('main12')}
-                  className={`rounded-lg border px-2.5 py-2 text-[11px] font-medium transition-colors cursor-pointer ${
+                  className={`pr-btn-radius border px-2 py-2 text-[11px] font-medium leading-tight transition-colors cursor-pointer ${
                     lecTrack === 'main12'
                       ? 'border-primary bg-primary-soft text-primary'
                       : 'border-line bg-canvas text-ink-secondary hover:text-ink'
@@ -275,7 +295,7 @@ export function QuickLogModal() {
                 <button
                   type="button"
                   onClick={() => setLecTrack('bridgeOrBacklog')}
-                  className={`rounded-lg border px-2.5 py-2 text-[11px] font-medium transition-colors cursor-pointer ${
+                  className={`pr-btn-radius border px-2 py-2 text-[11px] font-medium leading-tight transition-colors cursor-pointer ${
                     lecTrack === 'bridgeOrBacklog'
                       ? 'border-jee bg-jee-soft text-jee'
                       : 'border-line bg-canvas text-ink-secondary hover:text-ink'
@@ -286,7 +306,7 @@ export function QuickLogModal() {
                 <button
                   type="button"
                   onClick={() => setLecTrack('langPe')}
-                  className={`rounded-lg border px-2.5 py-2 text-[11px] font-medium transition-colors cursor-pointer ${
+                  className={`pr-btn-radius border px-2 py-2 text-[11px] font-medium leading-tight transition-colors cursor-pointer ${
                     lecTrack === 'langPe'
                       ? 'border-boards bg-boards-soft text-boards'
                       : 'border-line bg-canvas text-ink-secondary hover:text-ink'
@@ -301,23 +321,23 @@ export function QuickLogModal() {
               <button
                 type="button"
                 onClick={() => setQuickLogOpen(false)}
-                className="rounded-lg border border-line px-4 py-2 text-xs font-medium text-ink-secondary hover:bg-surface-muted hover:text-ink cursor-pointer"
+                className="pr-btn-radius border border-line px-4 py-2 text-xs font-medium text-ink-secondary hover:bg-surface-muted hover:text-ink cursor-pointer"
               >
                 Cancel
               </button>
               <button
                 type="submit"
-                className={`rounded-lg px-4 py-2 text-xs font-medium transition-colors cursor-pointer ${
-                  showDppWarning && overrideGate
-                    ? 'bg-boards text-white hover:opacity-90'
+                className={`pr-btn-radius px-4 py-2 text-xs font-semibold transition-colors cursor-pointer ${
+                  showGateWarning && overrideGate
+                    ? 'bg-boards text-boards-ink hover:opacity-90'
                     : 'bg-primary text-primary-ink hover:bg-primary-hover'
                 }`}
               >
-                {showDppWarning
+                {showGateWarning
                   ? overrideGate
-                    ? 'Confirm Log Anyway'
-                    : 'Log Lecture Anyway'
-                  : 'Save Lecture'}
+                    ? `Confirm Log Anyway`
+                    : `Log ${ws.sessionSingular} Anyway`
+                  : `Save ${ws.sessionSingular}`}
               </button>
             </div>
           </form>
@@ -325,14 +345,14 @@ export function QuickLogModal() {
           <form onSubmit={handleErrorSubmit} className="space-y-4 p-5">
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <label className="space-y-1 text-xs font-medium text-ink-secondary">
-                <span>Subject</span>
+                <span>Category</span>
                 <select
                   value={errSubject}
                   onChange={(e) => setErrSubject(e.target.value as Subject)}
-                  className="w-full rounded-lg border border-line bg-canvas px-3 py-2 text-sm text-ink"
+                  className="pr-control w-full px-3 py-2 text-sm"
                 >
                   {subjects.map((s) => (
-                    <option key={s} value={s}>
+                    <option key={s} value={s} className="bg-surface text-ink">
                       {s}
                     </option>
                   ))}
@@ -344,10 +364,10 @@ export function QuickLogModal() {
                 <select
                   value={errType}
                   onChange={(e) => setErrType(e.target.value as MistakeType)}
-                  className="w-full rounded-lg border border-line bg-canvas px-3 py-2 text-sm text-ink"
+                  className="pr-control w-full px-3 py-2 text-sm"
                 >
                   {mistakeTypes.map((t) => (
-                    <option key={t} value={t}>
+                    <option key={t} value={t} className="bg-surface text-ink">
                       {t}
                     </option>
                   ))}
@@ -356,13 +376,13 @@ export function QuickLogModal() {
             </div>
 
             <label className="block space-y-1 text-xs font-medium text-ink-secondary">
-              <span>Chapter</span>
+              <span>Topic / Area</span>
               <input
                 list="quick-err-chapter-suggestions"
-                placeholder="e.g. GOC"
+                placeholder="e.g. Chapter, skill, or workflow"
                 value={errChapter}
                 onChange={(e) => setErrChapter(e.target.value)}
-                className="w-full rounded-lg border border-line bg-canvas px-3 py-2 text-sm text-ink"
+                className="pr-control w-full px-3 py-2 text-sm placeholder:text-ink-muted"
               />
               <datalist id="quick-err-chapter-suggestions">
                 {chapterSuggestions.map((title) => (
@@ -372,24 +392,24 @@ export function QuickLogModal() {
             </label>
 
             <label className="block space-y-1 text-xs font-medium text-ink-secondary">
-              <span>What went wrong / skipped question</span>
+              <span>What went wrong / blocker / lesson?</span>
               <textarea
                 required
                 rows={2}
-                placeholder="Briefly describe the question or error..."
+                placeholder="Describe briefly..."
                 value={errSummary}
                 onChange={(e) => setErrSummary(e.target.value)}
-                className="w-full rounded-lg border border-line bg-canvas px-3 py-2 text-sm text-ink"
+                className="pr-control w-full px-3 py-2 text-sm placeholder:text-ink-muted"
               />
             </label>
 
             <label className="block space-y-1 text-xs font-medium text-ink-secondary">
               <span>Fix / Key takeaway</span>
               <input
-                placeholder="e.g. Check hyperconjugation count before inductive effect"
+                placeholder="What will you do differently next time?"
                 value={errTakeaway}
                 onChange={(e) => setErrTakeaway(e.target.value)}
-                className="w-full rounded-lg border border-line bg-canvas px-3 py-2 text-sm text-ink"
+                className="pr-control w-full px-3 py-2 text-sm placeholder:text-ink-muted"
               />
             </label>
 
@@ -397,20 +417,20 @@ export function QuickLogModal() {
               <button
                 type="button"
                 onClick={() => setQuickLogOpen(false)}
-                className="rounded-lg border border-line px-4 py-2 text-xs font-medium text-ink-secondary hover:bg-surface-muted hover:text-ink cursor-pointer"
+                className="pr-btn-radius border border-line px-4 py-2 text-xs font-medium text-ink-secondary hover:bg-surface-muted hover:text-ink cursor-pointer"
               >
                 Cancel
               </button>
               <button
                 type="submit"
-                className="rounded-lg bg-primary px-4 py-2 text-xs font-medium text-primary-ink hover:bg-primary-hover cursor-pointer"
+                className="pr-btn-radius bg-primary px-4 py-2 text-xs font-semibold text-primary-ink hover:bg-primary-hover cursor-pointer"
               >
-                Add to Error Log
+                Add to {ws.errorLogTitle}
               </button>
             </div>
           </form>
         )}
       </div>
-    </div>
+    </dialog>
   );
 }

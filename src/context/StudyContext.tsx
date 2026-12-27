@@ -1,4 +1,12 @@
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import React, {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import {
   BlockLog,
   BlockTextConfig,
@@ -8,39 +16,46 @@ import {
   DailyLog,
   ErrorLogEntry,
   ExamCardConfig,
+  FeatureToggles,
+  MvdTaskItem,
   NavTab,
+  NavTabLabels,
   PhaseCardConfig,
   PWLectureLog,
   ScheduledTest,
+  StatusLabels,
   StudyOSState,
   StudySettings,
+  TrackCategory,
   WorkspaceConfig,
 } from '../types/study';
 import { createDefaultState } from '../data/defaults';
-import { isDarkTheme, normalizeThemeId, ThemeId } from '../data/themes';
+import { getThemeMeta, isDarkTheme, normalizeThemeId, ThemeId } from '../data/themes';
 import { WORKSPACE_BLUEPRINTS } from '../data/blueprints';
 import {
   getOrCreateDailyLog,
   getTodayKey,
   isValidState,
   loadState,
+  loadTimerState,
+  normalizeState,
+  PersistedTimerState,
   saveState,
+  saveTimerState,
 } from '../utils/storage';
 
 export type TimerSlotKey = 'block1' | 'block2' | 'gym' | 'block3';
 
-interface ActiveTimerState {
-  dateKey: string;
-  slot: TimerSlotKey;
-  running: boolean;
-  accumulatedSec: number;
-  startedAtMs: number | null;
+export interface ToastAction {
+  label: string;
+  onClick: () => void;
 }
 
 interface ToastMessage {
   id: string;
   text: string;
   tone: 'info' | 'warning' | 'success';
+  action?: ToastAction;
 }
 
 interface StudyContextValue {
@@ -57,11 +72,16 @@ interface StudyContextValue {
   openQuickLog: (mode?: 'lecture' | 'error') => void;
   activeLog: DailyLog;
   toast: ToastMessage | null;
-  showToast: (text: string, tone?: 'info' | 'warning' | 'success') => void;
+  showToast: (
+    text: string,
+    tone?: 'info' | 'warning' | 'success',
+    action?: ToastAction
+  ) => void;
   dismissToast: () => void;
+  storageWarning: string | null;
 
   // Timer
-  timer: ActiveTimerState | null;
+  timer: PersistedTimerState | null;
   timerElapsedSec: number;
   startTimer: (slot: TimerSlotKey) => void;
   pauseTimer: () => void;
@@ -71,6 +91,10 @@ interface StudyContextValue {
   // Settings & Workspace
   updateSettings: (partial: Partial<StudySettings>) => void;
   updateWorkspace: (partial: Partial<WorkspaceConfig>) => void;
+  updateFeatures: (partial: Partial<FeatureToggles>) => void;
+  updateNavLabels: (partial: Partial<NavTabLabels>) => void;
+  updateStatusLabels: (partial: Partial<StatusLabels>) => void;
+  updateBlockTrack: (slot: 'block1' | 'block2' | 'block3', track: TrackCategory) => void;
   updateBlockConfig: (slot: TimerSlotKey, partial: Partial<BlockTextConfig>) => void;
   setTheme: (theme: ThemeId) => void;
   toggleTheme: () => void;
@@ -80,6 +104,7 @@ interface StudyContextValue {
   updateBlock: (dateKey: string, slot: TimerSlotKey, partial: Partial<BlockLog>) => void;
   toggleMvdMode: (dateKey: string) => void;
   toggleMvdCheck: (dateKey: string, taskId: string) => void;
+  updateMvdTask: (id: string, partial: Partial<MvdTaskItem>) => void;
   toggleSundayCheck: (dateKey: string, key: keyof DailyLog['sundayChecks']) => void;
   adjustTechMinutes: (dateKey: string, deltaOrExact: number, exact?: boolean) => void;
   addExtraStudyMinutes: (
@@ -88,7 +113,7 @@ interface StudyContextValue {
     deltaMinutes: number
   ) => void;
 
-  // PW Lectures
+  // Sessions / Lectures
   addPwLecture: (dateKey: string, entry: Omit<PWLectureLog, 'id' | 'createdAt'>) => void;
   togglePwLectureCheck: (
     dateKey: string,
@@ -97,7 +122,7 @@ interface StudyContextValue {
   ) => void;
   deletePwLecture: (dateKey: string, lectureId: string) => void;
 
-  // Chapters / Syllabus
+  // Chapters / Roadmap Items
   addChapter: (entry: Omit<ChapterItem, 'id'>) => void;
   updateChapter: (id: string, partial: Partial<ChapterItem>) => void;
   setChapterStatus: (id: string, status: ChapterStatus) => void;
@@ -110,18 +135,18 @@ interface StudyContextValue {
   addPhase3Milestone: (label: string, group: string) => void;
   deletePhase3Milestone: (id: string) => void;
 
-  // Tests
+  // Tests / Checkpoints
   addTest: (entry: Omit<ScheduledTest, 'id' | 'originalDate' | 'rescheduleCount'>) => void;
   updateTest: (id: string, partial: Partial<ScheduledTest>) => void;
   rescheduleTest: (id: string, newDate: string) => void;
   deleteTest: (id: string) => void;
 
-  // Error Log
+  // Error / Lessons Log
   addErrorLog: (entry: Omit<ErrorLogEntry, 'id'>) => void;
   updateErrorLog: (id: string, partial: Partial<ErrorLogEntry>) => void;
   deleteErrorLog: (id: string) => void;
 
-  // Customizable Phase & Exam cards
+  // Customizable Phase & Countdown cards
   updatePhaseCard: (phase: 1 | 2 | 3, partial: Partial<PhaseCardConfig>) => void;
   resetPhaseCards: () => void;
   updateExamCard: (
@@ -130,8 +155,9 @@ interface StudyContextValue {
   ) => void;
   resetExamCards: () => void;
 
-  // Grill Me custom cards
+  // Grill Me / Recall custom cards
   addGrillCard: (entry: Omit<CustomGrillCard, 'id'>) => void;
+  updateGrillCard: (id: string, partial: Partial<CustomGrillCard>) => void;
   deleteGrillCard: (id: string) => void;
 
   // Backup / Reset
@@ -148,34 +174,74 @@ function makeId(prefix: string): string {
 export function StudyProvider({ children }: { children: React.ReactNode }) {
   const [state, setState] = useState<StudyOSState>(() => loadState());
   const [activeTab, setActiveTab] = useState<NavTab>('today');
-  const [selectedDate, setSelectedDate] = useState<string>(() => getTodayKey());
+  const [selectedDate, setSelectedDateRaw] = useState<string>(() => getTodayKey());
   const [sundayPreviewOverride, setSundayPreviewOverride] = useState<boolean | null>(null);
   const [quickLogOpen, setQuickLogOpen] = useState(false);
   const [quickLogMode, setQuickLogMode] = useState<'lecture' | 'error'>('lecture');
   const [toast, setToast] = useState<ToastMessage | null>(null);
+  const [storageWarning, setStorageWarning] = useState<string | null>(null);
 
-  const [timer, setTimer] = useState<ActiveTimerState | null>(null);
+  const [timer, setTimer] = useState<PersistedTimerState | null>(() => loadTimerState());
   const [nowTick, setNowTick] = useState<number>(() => Date.now());
 
-  // Sync data-theme & dark mode class on <html>
+  const latestStateRef = useRef<StudyOSState>(state);
+  latestStateRef.current = state;
+
+  // Clear Sunday preview override when switching dates so weekday caps aren't skewed
+  const setSelectedDate = useCallback((dateKey: string) => {
+    setSelectedDateRaw(dateKey);
+    setSundayPreviewOverride(null);
+  }, []);
+
+  // Sync data-theme, dark mode class, and theme-color meta on <html>
   useEffect(() => {
     const root = document.documentElement;
     const themeId = normalizeThemeId(state.settings.theme);
+    const meta = getThemeMeta(themeId);
     root.setAttribute('data-theme', themeId);
     if (isDarkTheme(themeId)) {
       root.classList.add('dark');
     } else {
       root.classList.remove('dark');
     }
+    const metaTag = document.querySelector('meta[name="theme-color"]');
+    if (metaTag) {
+      metaTag.setAttribute('content', meta.themeColor);
+    }
   }, [state.settings.theme]);
 
-  // Persist to localStorage with brief debounce
+  // Keep browser document.title synced with custom app name & subtitle
+  useEffect(() => {
+    const appName = state.settings.workspace.appName || 'Productive Registry';
+    const sub = state.settings.workspace.subtitle;
+    document.title = sub ? `${appName} — ${sub}` : appName;
+  }, [state.settings.workspace.appName, state.settings.workspace.subtitle]);
+
+  // Persist state to localStorage with brief debounce + flush on pagehide
   useEffect(() => {
     const timeout = window.setTimeout(() => {
-      saveState(state);
+      const res = saveState(state);
+      if (!res.ok) {
+        setStorageWarning(res.error || 'Could not save changes to browser storage.');
+      } else {
+        setStorageWarning(null);
+      }
     }, 150);
     return () => window.clearTimeout(timeout);
   }, [state]);
+
+  useEffect(() => {
+    const flush = () => {
+      saveState(latestStateRef.current);
+    };
+    window.addEventListener('pagehide', flush);
+    return () => window.removeEventListener('pagehide', flush);
+  }, []);
+
+  // Persist active timer state across reloads
+  useEffect(() => {
+    saveTimerState(timer);
+  }, [timer]);
 
   // Date.now()-anchored timer tick
   useEffect(() => {
@@ -186,10 +252,11 @@ export function StudyProvider({ children }: { children: React.ReactNode }) {
     return () => window.clearInterval(id);
   }, [timer?.running, timer?.slot, timer?.dateKey]);
 
-  // Auto-dismiss toast
+  // Auto-dismiss toast (longer when an Undo action is present)
   useEffect(() => {
     if (!toast) return;
-    const id = window.setTimeout(() => setToast(null), 3200);
+    const duration = toast.action ? 5200 : 3200;
+    const id = window.setTimeout(() => setToast(null), duration);
     return () => window.clearTimeout(id);
   }, [toast?.id]);
 
@@ -200,17 +267,19 @@ export function StudyProvider({ children }: { children: React.ReactNode }) {
         e.preventDefault();
         setQuickLogMode('lecture');
         setQuickLogOpen((prev) => !prev);
-      } else if (e.key === 'Escape' && quickLogOpen) {
-        setQuickLogOpen(false);
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [quickLogOpen]);
+  }, []);
 
   const showToast = useCallback(
-    (text: string, tone: 'info' | 'warning' | 'success' = 'info') => {
-      setToast({ id: makeId('toast'), text, tone });
+    (
+      text: string,
+      tone: 'info' | 'warning' | 'success' = 'info',
+      action?: ToastAction
+    ) => {
+      setToast({ id: makeId('toast'), text, tone, action });
     },
     []
   );
@@ -243,6 +312,37 @@ export function StudyProvider({ children }: { children: React.ReactNode }) {
         if (prev && prev.slot === slot && prev.dateKey === selectedDate) {
           return { ...prev, running: true, startedAtMs: now };
         }
+        if (prev) {
+          const prevSec =
+            prev.accumulatedSec +
+            (prev.running && prev.startedAtMs !== null
+              ? Math.max(0, Math.floor((now - prev.startedAtMs) / 1000))
+              : 0);
+          if (prevSec >= 30) {
+            const savedMin = Math.max(1, Math.round(prevSec / 60));
+            setState((cur) => {
+              const log = getOrCreateDailyLog(cur.dailyLogs, prev.dateKey);
+              const existing = log.blocks[prev.slot];
+              return {
+                ...cur,
+                dailyLogs: {
+                  ...cur.dailyLogs,
+                  [prev.dateKey]: {
+                    ...log,
+                    blocks: {
+                      ...log.blocks,
+                      [prev.slot]: {
+                        ...existing,
+                        minutesLogged: existing.minutesLogged + savedMin,
+                      },
+                    },
+                  },
+                },
+              };
+            });
+            showToast(`Auto-saved ${savedMin} min from previous timer.`, 'info');
+          }
+        }
         return {
           dateKey: selectedDate,
           slot,
@@ -252,7 +352,7 @@ export function StudyProvider({ children }: { children: React.ReactNode }) {
         };
       });
     },
-    [selectedDate]
+    [selectedDate, showToast]
   );
 
   const pauseTimer = useCallback(() => {
@@ -272,6 +372,46 @@ export function StudyProvider({ children }: { children: React.ReactNode }) {
   const resetTimer = useCallback(() => {
     setTimer(null);
   }, []);
+
+  const saveTimerToBlock = useCallback(() => {
+    if (!timer) return;
+    const now = Date.now();
+    const totalSec =
+      timer.accumulatedSec +
+      (timer.running && timer.startedAtMs !== null
+        ? Math.max(0, Math.floor((now - timer.startedAtMs) / 1000))
+        : 0);
+    if (totalSec < 10) {
+      setTimer(null);
+      showToast('Timer was under 10 seconds — nothing logged.', 'info');
+      return;
+    }
+    const addedMin = Math.max(1, Math.round(totalSec / 60));
+    const slotLabel =
+      latestStateRef.current.settings.workspace.blocks[timer.slot]?.title || timer.slot;
+    setState((prev) => {
+      const log = getOrCreateDailyLog(prev.dailyLogs, timer.dateKey);
+      const existing = log.blocks[timer.slot];
+      return {
+        ...prev,
+        dailyLogs: {
+          ...prev.dailyLogs,
+          [timer.dateKey]: {
+            ...log,
+            blocks: {
+              ...log.blocks,
+              [timer.slot]: {
+                ...existing,
+                minutesLogged: existing.minutesLogged + addedMin,
+              },
+            },
+          },
+        },
+      };
+    });
+    setTimer(null);
+    showToast(`Logged ${addedMin} min to ${slotLabel}.`, 'success');
+  }, [timer, showToast]);
 
   const updateSettings = useCallback((partial: Partial<StudySettings>) => {
     setState((prev) => ({
@@ -294,13 +434,16 @@ export function StudyProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const toggleTheme = useCallback(() => {
-    setState((prev) => ({
-      ...prev,
-      settings: {
-        ...prev.settings,
-        theme: isDarkTheme(normalizeThemeId(prev.settings.theme)) ? 'paper' : 'night',
-      },
-    }));
+    setState((prev) => {
+      const cur = normalizeThemeId(prev.settings.theme);
+      return {
+        ...prev,
+        settings: {
+          ...prev.settings,
+          theme: isDarkTheme(cur) ? 'paper' : 'cyan',
+        },
+      };
+    });
   }, []);
 
   const updateWorkspace = useCallback((partial: Partial<WorkspaceConfig>) => {
@@ -315,6 +458,73 @@ export function StudyProvider({ children }: { children: React.ReactNode }) {
       },
     }));
   }, []);
+
+  const updateFeatures = useCallback((partial: Partial<FeatureToggles>) => {
+    setState((prev) => ({
+      ...prev,
+      settings: {
+        ...prev.settings,
+        workspace: {
+          ...prev.settings.workspace,
+          features: {
+            ...prev.settings.workspace.features,
+            ...partial,
+          },
+        },
+      },
+    }));
+  }, []);
+
+  const updateNavLabels = useCallback((partial: Partial<NavTabLabels>) => {
+    setState((prev) => ({
+      ...prev,
+      settings: {
+        ...prev.settings,
+        workspace: {
+          ...prev.settings.workspace,
+          navLabels: {
+            ...prev.settings.workspace.navLabels,
+            ...partial,
+          },
+        },
+      },
+    }));
+  }, []);
+
+  const updateStatusLabels = useCallback((partial: Partial<StatusLabels>) => {
+    setState((prev) => ({
+      ...prev,
+      settings: {
+        ...prev.settings,
+        workspace: {
+          ...prev.settings.workspace,
+          statusLabels: {
+            ...prev.settings.workspace.statusLabels,
+            ...partial,
+          },
+        },
+      },
+    }));
+  }, []);
+
+  const updateBlockTrack = useCallback(
+    (slot: 'block1' | 'block2' | 'block3', track: TrackCategory) => {
+      setState((prev) => ({
+        ...prev,
+        settings: {
+          ...prev.settings,
+          workspace: {
+            ...prev.settings.workspace,
+            blockTracks: {
+              ...prev.settings.workspace.blockTracks,
+              [slot]: track,
+            },
+          },
+        },
+      }));
+    },
+    []
+  );
 
   const updateBlockConfig = useCallback(
     (slot: TimerSlotKey, partial: Partial<BlockTextConfig>) => {
@@ -342,18 +552,19 @@ export function StudyProvider({ children }: { children: React.ReactNode }) {
     (blueprintId: string) => {
       const bp = WORKSPACE_BLUEPRINTS.find((b) => b.id === blueprintId);
       if (!bp) return;
-      const next = bp.build();
+      const next = normalizeState(bp.build());
       setState((prev) => ({
         ...next,
         settings: {
           ...next.settings,
           theme: normalizeThemeId(prev.settings.theme),
+          studentName: prev.settings.studentName || next.settings.studentName,
         },
       }));
-      setSelectedDate(getTodayKey());
+      setSelectedDateRaw(getTodayKey());
       setSundayPreviewOverride(null);
       setTimer(null);
-      showToast(`Loaded blueprint: ${bp.name}`, 'success');
+      showToast(`Loaded profile: ${bp.name}`, 'success');
     },
     [showToast]
   );
@@ -383,50 +594,16 @@ export function StudyProvider({ children }: { children: React.ReactNode }) {
     []
   );
 
-  const saveTimerToBlock = useCallback(() => {
-    if (!timer) return;
-    const now = Date.now();
-    const totalSec =
-      timer.accumulatedSec +
-      (timer.running && timer.startedAtMs !== null
-        ? Math.max(0, Math.floor((now - timer.startedAtMs) / 1000))
-        : 0);
-    const addedMin = Math.max(1, Math.round(totalSec / 60));
-    setState((prev) => {
-      const log = getOrCreateDailyLog(prev.dailyLogs, timer.dateKey);
-      const existing = log.blocks[timer.slot];
-      return {
-        ...prev,
-        dailyLogs: {
-          ...prev.dailyLogs,
-          [timer.dateKey]: {
-            ...log,
-            blocks: {
-              ...log.blocks,
-              [timer.slot]: {
-                ...existing,
-                minutesLogged: existing.minutesLogged + addedMin,
-              },
-            },
-          },
-        },
-      };
-    });
-    setTimer(null);
-    showToast(`Logged ${addedMin} min to session.`, 'success');
-  }, [timer, showToast]);
-
   const toggleMvdMode = useCallback((dateKey: string) => {
     setState((prev) => {
       const log = getOrCreateDailyLog(prev.dailyLogs, dateKey);
-      const nextActive = !log.mvdActive;
       return {
         ...prev,
         dailyLogs: {
           ...prev.dailyLogs,
           [dateKey]: {
             ...log,
-            mvdActive: nextActive,
+            mvdActive: !log.mvdActive,
           },
         },
       };
@@ -450,6 +627,18 @@ export function StudyProvider({ children }: { children: React.ReactNode }) {
         },
       };
     });
+  }, []);
+
+  const updateMvdTask = useCallback((id: string, partial: Partial<MvdTaskItem>) => {
+    setState((prev) => ({
+      ...prev,
+      settings: {
+        ...prev.settings,
+        mvdTasks: prev.settings.mvdTasks.map((t) =>
+          t.id === id ? { ...t, ...partial } : t
+        ),
+      },
+    }));
   }, []);
 
   const toggleSundayCheck = useCallback(
@@ -522,11 +711,12 @@ export function StudyProvider({ children }: { children: React.ReactNode }) {
 
   const addPwLecture = useCallback(
     (dateKey: string, entry: Omit<PWLectureLog, 'id' | 'createdAt'>) => {
+      const singular = latestStateRef.current.settings.workspace.sessionSingular;
       setState((prev) => {
         const log = getOrCreateDailyLog(prev.dailyLogs, dateKey);
         const lecture: PWLectureLog = {
           ...entry,
-          id: makeId('lec'),
+          id: makeId('ses'),
           createdAt: new Date().toISOString(),
         };
         return {
@@ -540,7 +730,7 @@ export function StudyProvider({ children }: { children: React.ReactNode }) {
           },
         };
       });
-      showToast('PW lecture added to today’s desk.', 'success');
+      showToast(`${singular} logged to today’s desk.`, 'success');
     },
     [showToast]
   );
@@ -566,29 +756,63 @@ export function StudyProvider({ children }: { children: React.ReactNode }) {
     []
   );
 
-  const deletePwLecture = useCallback((dateKey: string, lectureId: string) => {
-    setState((prev) => {
-      const log = getOrCreateDailyLog(prev.dailyLogs, dateKey);
-      return {
-        ...prev,
-        dailyLogs: {
-          ...prev.dailyLogs,
-          [dateKey]: {
-            ...log,
-            pwLectures: log.pwLectures.filter((l) => l.id !== lectureId),
+  const deletePwLecture = useCallback(
+    (dateKey: string, lectureId: string) => {
+      const existing = latestStateRef.current.dailyLogs[dateKey]?.pwLectures.find(
+        (l) => l.id === lectureId
+      );
+      setState((prev) => {
+        const log = getOrCreateDailyLog(prev.dailyLogs, dateKey);
+        return {
+          ...prev,
+          dailyLogs: {
+            ...prev.dailyLogs,
+            [dateKey]: {
+              ...log,
+              pwLectures: log.pwLectures.filter((l) => l.id !== lectureId),
+            },
           },
-        },
-      };
-    });
-  }, []);
+        };
+      });
+      if (existing) {
+        showToast(`Removed "${existing.chapter}".`, 'info', {
+          label: 'Undo',
+          onClick: () => {
+            setState((prev) => {
+              const log = getOrCreateDailyLog(prev.dailyLogs, dateKey);
+              if (log.pwLectures.some((l) => l.id === existing.id)) return prev;
+              return {
+                ...prev,
+                dailyLogs: {
+                  ...prev.dailyLogs,
+                  [dateKey]: {
+                    ...log,
+                    pwLectures: [...log.pwLectures, existing],
+                  },
+                },
+              };
+            });
+          },
+        });
+      }
+    },
+    [showToast]
+  );
 
   const addChapter = useCallback(
     (entry: Omit<ChapterItem, 'id'>) => {
       setState((prev) => ({
         ...prev,
-        chapters: [...prev.chapters, { ...entry, id: makeId('ch') }],
+        chapters: [
+          ...prev.chapters,
+          {
+            ...entry,
+            isBridge: entry.classLevel === 11 ? Boolean(entry.isBridge) : false,
+            id: makeId('item'),
+          },
+        ],
       }));
-      showToast('Chapter added to syllabus.', 'success');
+      showToast('Item added to roadmap.', 'success');
     },
     [showToast]
   );
@@ -596,7 +820,16 @@ export function StudyProvider({ children }: { children: React.ReactNode }) {
   const updateChapter = useCallback((id: string, partial: Partial<ChapterItem>) => {
     setState((prev) => ({
       ...prev,
-      chapters: prev.chapters.map((ch) => (ch.id === id ? { ...ch, ...partial } : ch)),
+      chapters: prev.chapters.map((ch) => {
+        if (ch.id !== id) return ch;
+        const nextLevel = partial.classLevel ?? ch.classLevel;
+        return {
+          ...ch,
+          ...partial,
+          isBridge:
+            nextLevel === 11 ? (partial.isBridge ?? ch.isBridge) : false,
+        };
+      }),
     }));
   }, []);
 
@@ -626,7 +859,7 @@ export function StudyProvider({ children }: { children: React.ReactNode }) {
               ? {
                   ...ch,
                   timeBox: {
-                    daysBudget: Math.max(1, Math.min(30, budget)),
+                    daysBudget: Math.max(1, Math.min(60, budget)),
                     startDate: getTodayKey(),
                   },
                 }
@@ -634,7 +867,7 @@ export function StudyProvider({ children }: { children: React.ReactNode }) {
           ),
         };
       });
-      showToast('Chapter time-box started.', 'success');
+      showToast('Time-box started.', 'success');
     },
     [showToast]
   );
@@ -648,12 +881,30 @@ export function StudyProvider({ children }: { children: React.ReactNode }) {
     }));
   }, []);
 
-  const deleteChapter = useCallback((id: string) => {
-    setState((prev) => ({
-      ...prev,
-      chapters: prev.chapters.filter((ch) => ch.id !== id),
-    }));
-  }, []);
+  const deleteChapter = useCallback(
+    (id: string) => {
+      const idx = latestStateRef.current.chapters.findIndex((c) => c.id === id);
+      const removed = idx >= 0 ? latestStateRef.current.chapters[idx] : undefined;
+      setState((prev) => ({
+        ...prev,
+        chapters: prev.chapters.filter((ch) => ch.id !== id),
+      }));
+      if (removed) {
+        showToast(`Deleted "${removed.title}".`, 'info', {
+          label: 'Undo',
+          onClick: () => {
+            setState((prev) => {
+              if (prev.chapters.some((c) => c.id === removed.id)) return prev;
+              const copy = [...prev.chapters];
+              copy.splice(Math.min(idx, copy.length), 0, removed);
+              return { ...prev, chapters: copy };
+            });
+          },
+        });
+      }
+    },
+    [showToast]
+  );
 
   const togglePhase3Milestone = useCallback((id: string) => {
     setState((prev) => ({
@@ -678,15 +929,34 @@ export function StudyProvider({ children }: { children: React.ReactNode }) {
     [showToast]
   );
 
-  const deletePhase3Milestone = useCallback((id: string) => {
-    setState((prev) => ({
-      ...prev,
-      phase3Milestones: prev.phase3Milestones.filter((m) => m.id !== id),
-    }));
-  }, []);
+  const deletePhase3Milestone = useCallback(
+    (id: string) => {
+      const removed = latestStateRef.current.phase3Milestones.find((m) => m.id === id);
+      setState((prev) => ({
+        ...prev,
+        phase3Milestones: prev.phase3Milestones.filter((m) => m.id !== id),
+      }));
+      if (removed) {
+        showToast(`Removed "${removed.label}".`, 'info', {
+          label: 'Undo',
+          onClick: () => {
+            setState((prev) => {
+              if (prev.phase3Milestones.some((m) => m.id === removed.id)) return prev;
+              return {
+                ...prev,
+                phase3Milestones: [...prev.phase3Milestones, removed],
+              };
+            });
+          },
+        });
+      }
+    },
+    [showToast]
+  );
 
   const addTest = useCallback(
     (entry: Omit<ScheduledTest, 'id' | 'originalDate' | 'rescheduleCount'>) => {
+      const label = latestStateRef.current.settings.workspace.milestoneLabel;
       setState((prev) => ({
         ...prev,
         tests: [
@@ -699,7 +969,7 @@ export function StudyProvider({ children }: { children: React.ReactNode }) {
           },
         ],
       }));
-      showToast('Test scheduled.', 'success');
+      showToast(`${label} scheduled.`, 'success');
     },
     [showToast]
   );
@@ -725,25 +995,41 @@ export function StudyProvider({ children }: { children: React.ReactNode }) {
             : t
         ),
       }));
-      showToast('Test date updated.', 'info');
+      showToast('Date updated.', 'info');
     },
     [showToast]
   );
 
-  const deleteTest = useCallback((id: string) => {
-    setState((prev) => ({
-      ...prev,
-      tests: prev.tests.filter((t) => t.id !== id),
-    }));
-  }, []);
+  const deleteTest = useCallback(
+    (id: string) => {
+      const removed = latestStateRef.current.tests.find((t) => t.id === id);
+      setState((prev) => ({
+        ...prev,
+        tests: prev.tests.filter((t) => t.id !== id),
+      }));
+      if (removed) {
+        showToast(`Deleted "${removed.title}".`, 'info', {
+          label: 'Undo',
+          onClick: () => {
+            setState((prev) => {
+              if (prev.tests.some((t) => t.id === removed.id)) return prev;
+              return { ...prev, tests: [...prev.tests, removed] };
+            });
+          },
+        });
+      }
+    },
+    [showToast]
+  );
 
   const addErrorLog = useCallback(
     (entry: Omit<ErrorLogEntry, 'id'>) => {
+      const logName = latestStateRef.current.settings.workspace.errorLogTitle;
       setState((prev) => ({
         ...prev,
         errorLog: [{ ...entry, id: makeId('err') }, ...prev.errorLog],
       }));
-      showToast('Mistake added to Error Log.', 'success');
+      showToast(`Added to ${logName}.`, 'success');
     },
     [showToast]
   );
@@ -755,12 +1041,30 @@ export function StudyProvider({ children }: { children: React.ReactNode }) {
     }));
   }, []);
 
-  const deleteErrorLog = useCallback((id: string) => {
-    setState((prev) => ({
-      ...prev,
-      errorLog: prev.errorLog.filter((e) => e.id !== id),
-    }));
-  }, []);
+  const deleteErrorLog = useCallback(
+    (id: string) => {
+      const idx = latestStateRef.current.errorLog.findIndex((e) => e.id === id);
+      const removed = idx >= 0 ? latestStateRef.current.errorLog[idx] : undefined;
+      setState((prev) => ({
+        ...prev,
+        errorLog: prev.errorLog.filter((e) => e.id !== id),
+      }));
+      if (removed) {
+        showToast('Entry removed.', 'info', {
+          label: 'Undo',
+          onClick: () => {
+            setState((prev) => {
+              if (prev.errorLog.some((e) => e.id === removed.id)) return prev;
+              const copy = [...prev.errorLog];
+              copy.splice(Math.min(idx, copy.length), 0, removed);
+              return { ...prev, errorLog: copy };
+            });
+          },
+        });
+      }
+    },
+    [showToast]
+  );
 
   const updatePhaseCard = useCallback(
     (phase: 1 | 2 | 3, partial: Partial<PhaseCardConfig>) => {
@@ -800,15 +1104,16 @@ export function StudyProvider({ children }: { children: React.ReactNode }) {
         ...prev,
         settings: {
           ...prev.settings,
-          examDates: date
-            ? { ...prev.settings.examDates, [id]: date }
-            : prev.settings.examDates,
+          examDates:
+            date !== undefined
+              ? { ...prev.settings.examDates, [id]: date }
+              : prev.settings.examDates,
           examCards: prev.settings.examCards.map((card) =>
             card.id === id ? { ...card, ...cardFields } : card
           ),
         },
       }));
-      showToast('Exam countdown card updated.', 'success');
+      showToast('Countdown card updated.', 'success');
     },
     [showToast]
   );
@@ -822,7 +1127,7 @@ export function StudyProvider({ children }: { children: React.ReactNode }) {
         examCards: def.settings.examCards,
       },
     }));
-    showToast('Exam cards reset to defaults.', 'info');
+    showToast('Countdown cards reset to defaults.', 'info');
   }, [showToast]);
 
   const addGrillCard = useCallback(
@@ -834,17 +1139,48 @@ export function StudyProvider({ children }: { children: React.ReactNode }) {
           ...prev.customGrillCards,
         ],
       }));
-      showToast('Custom Grill card saved.', 'success');
+      showToast('Custom recall card saved.', 'success');
     },
     [showToast]
   );
 
-  const deleteGrillCard = useCallback((id: string) => {
-    setState((prev) => ({
-      ...prev,
-      customGrillCards: prev.customGrillCards.filter((c) => c.id !== id),
-    }));
-  }, []);
+  const updateGrillCard = useCallback(
+    (id: string, partial: Partial<CustomGrillCard>) => {
+      setState((prev) => ({
+        ...prev,
+        customGrillCards: prev.customGrillCards.map((c) =>
+          c.id === id ? { ...c, ...partial } : c
+        ),
+      }));
+      showToast('Card updated.', 'success');
+    },
+    [showToast]
+  );
+
+  const deleteGrillCard = useCallback(
+    (id: string) => {
+      const idx = latestStateRef.current.customGrillCards.findIndex((c) => c.id === id);
+      const removed = idx >= 0 ? latestStateRef.current.customGrillCards[idx] : undefined;
+      setState((prev) => ({
+        ...prev,
+        customGrillCards: prev.customGrillCards.filter((c) => c.id !== id),
+      }));
+      if (removed) {
+        showToast('Custom card deleted.', 'info', {
+          label: 'Undo',
+          onClick: () => {
+            setState((prev) => {
+              if (prev.customGrillCards.some((c) => c.id === removed.id)) return prev;
+              const copy = [...prev.customGrillCards];
+              copy.splice(Math.min(idx, copy.length), 0, removed);
+              return { ...prev, customGrillCards: copy };
+            });
+          },
+        });
+      }
+    },
+    [showToast]
+  );
 
   const importJsonState = useCallback(
     (rawText: string): { ok: boolean; error?: string } => {
@@ -853,70 +1189,13 @@ export function StudyProvider({ children }: { children: React.ReactNode }) {
         if (!isValidState(parsed)) {
           return {
             ok: false,
-            error: 'Invalid backup file. Expected Sthira Desk JSON export.',
+            error: 'Invalid backup file. Expected a Productive Registry JSON export.',
           };
         }
-        const def = createDefaultState();
-        const parsedWs = parsed.settings?.workspace;
-        setState({
-          ...def,
-          ...parsed,
-          settings: {
-            ...def.settings,
-            ...parsed.settings,
-            theme: normalizeThemeId(parsed.settings?.theme),
-            examDates: {
-              ...def.settings.examDates,
-              ...(parsed.settings?.examDates || {}),
-            },
-            mvdTasks:
-              Array.isArray(parsed.settings?.mvdTasks) &&
-              parsed.settings.mvdTasks.length > 0
-                ? parsed.settings.mvdTasks
-                : def.settings.mvdTasks,
-            phaseCards:
-              Array.isArray(parsed.settings?.phaseCards) &&
-              parsed.settings.phaseCards.length === 3
-                ? parsed.settings.phaseCards
-                : def.settings.phaseCards,
-            examCards:
-              Array.isArray(parsed.settings?.examCards) &&
-              parsed.settings.examCards.length === 3
-                ? parsed.settings.examCards
-                : def.settings.examCards,
-            workspace: {
-              ...def.settings.workspace,
-              ...(parsedWs || {}),
-              subjects:
-                Array.isArray(parsedWs?.subjects) && parsedWs.subjects.length > 0
-                  ? parsedWs.subjects
-                  : def.settings.workspace.subjects,
-              mistakeTypes:
-                Array.isArray(parsedWs?.mistakeTypes) && parsedWs.mistakeTypes.length > 0
-                  ? parsedWs.mistakeTypes
-                  : def.settings.workspace.mistakeTypes,
-              testTypes:
-                Array.isArray(parsedWs?.testTypes) && parsedWs.testTypes.length > 0
-                  ? parsedWs.testTypes
-                  : def.settings.workspace.testTypes,
-              blocks: {
-                ...def.settings.workspace.blocks,
-                ...(parsedWs?.blocks || {}),
-              },
-              sundayTasks: {
-                ...def.settings.workspace.sundayTasks,
-                ...(parsedWs?.sundayTasks || {}),
-              },
-            },
-          },
-          phase3Milestones:
-            Array.isArray(parsed.phase3Milestones) && parsed.phase3Milestones.length > 0
-              ? parsed.phase3Milestones
-              : def.phase3Milestones,
-          customGrillCards: Array.isArray(parsed.customGrillCards)
-            ? parsed.customGrillCards
-            : [],
-        });
+        setState(normalizeState(parsed));
+        setSelectedDateRaw(getTodayKey());
+        setSundayPreviewOverride(null);
+        setTimer(null);
         showToast('Backup restored successfully.', 'success');
         return { ok: true };
       } catch {
@@ -929,10 +1208,10 @@ export function StudyProvider({ children }: { children: React.ReactNode }) {
   const resetAllData = useCallback(() => {
     const fresh = createDefaultState();
     setState(fresh);
-    setSelectedDate(getTodayKey());
+    setSelectedDateRaw(getTodayKey());
     setSundayPreviewOverride(null);
     setTimer(null);
-    showToast('Workspace reset to default syllabus and settings.', 'info');
+    showToast('Workspace reset to defaults.', 'info');
   }, [showToast]);
 
   const value: StudyContextValue = {
@@ -951,6 +1230,7 @@ export function StudyProvider({ children }: { children: React.ReactNode }) {
     toast,
     showToast,
     dismissToast,
+    storageWarning,
     timer,
     timerElapsedSec,
     startTimer,
@@ -959,6 +1239,10 @@ export function StudyProvider({ children }: { children: React.ReactNode }) {
     saveTimerToBlock,
     updateSettings,
     updateWorkspace,
+    updateFeatures,
+    updateNavLabels,
+    updateStatusLabels,
+    updateBlockTrack,
     updateBlockConfig,
     setTheme,
     toggleTheme,
@@ -966,6 +1250,7 @@ export function StudyProvider({ children }: { children: React.ReactNode }) {
     updateBlock,
     toggleMvdMode,
     toggleMvdCheck,
+    updateMvdTask,
     toggleSundayCheck,
     adjustTechMinutes,
     addExtraStudyMinutes,
@@ -993,6 +1278,7 @@ export function StudyProvider({ children }: { children: React.ReactNode }) {
     updateExamCard,
     resetExamCards,
     addGrillCard,
+    updateGrillCard,
     deleteGrillCard,
     importJsonState,
     resetAllData,

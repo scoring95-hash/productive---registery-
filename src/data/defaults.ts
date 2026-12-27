@@ -1,7 +1,9 @@
 import { StudyOSState } from '../types/study';
 
-export const STATE_VERSION = 1;
-export const STORAGE_KEY = 'sthira_desk_state_v1';
+export const STATE_VERSION = 2;
+export const STORAGE_KEY = 'productive_registry_state_v1';
+export const LEGACY_STORAGE_KEY = 'sthira_desk_state_v1';
+export const TIMER_STORAGE_KEY = 'productive_registry_timer_v1';
 
 function formatLocalDate(date: Date): string {
   const y = date.getFullYear();
@@ -25,7 +27,7 @@ export function createDefaultState(): StudyOSState {
     settings: {
       studentName: 'Independent Learner',
       theme: 'cyan',
-      designPreset: 'hud-v1',
+      designPreset: 'adaptive-v2',
       sleepHours: 8.5,
       gymWindow: 'evening',
       gymTimeLabel: '4:00–6:00 PM',
@@ -42,6 +44,7 @@ export function createDefaultState(): StudyOSState {
       testLockIntervalDays: 14,
       maxPostponeDays: 7,
       mvdFloorHours: 2,
+      streakMinStudyMin: 120,
       mvdTasks: [
         { id: 'mvd-1', label: 'Solve 20 mixed JEE Main / Board PYQs', minutes: 70 },
         { id: 'mvd-2', label: 'Revise formula sheet & key derivations', minutes: 35 },
@@ -99,21 +102,57 @@ export function createDefaultState(): StudyOSState {
         },
       ],
       workspace: {
-        appName: 'My own Registery',
+        appName: 'Productive Registry',
         subtitle: 'JEE Main + Class 12 CBSE · Physics Wallah',
+        profileTag: 'Class 11–12',
         primaryTrackLabel: 'Class 12 Main',
         secondaryTrackLabel: 'Class 11 Bridge / Backlog',
         bonusTrackLabel: 'English & PE',
         groupALabel: 'Class 11',
         groupBLabel: 'Class 12',
+        bridgeTagLabel: 'Bridge',
+        highRoiTagLabel: 'High-ROI',
+        succeedLabel: 'Succeed',
         sessionSingular: 'PW Lecture',
         sessionPlural: 'PW Lectures',
+        defaultSessionDurationMin: 90,
         pairCheck1Label: 'Notes Revision (15–20m)',
         pairCheck2Label: 'Same-Day DPP Solved',
         techLabel: 'Tech News & AI Budget',
         itemPlural: 'chapters',
         milestoneLabel: 'Test-Lock',
         errorLogTitle: 'Mistake / Error Log',
+        grillTitle: 'Grill Me',
+        grillSubtitle: 'Active Recall Viva · Error Log Interrogation · Timed Pressure Drills',
+        grillLevels: ['Board', 'JEE Main'],
+        navLabels: {
+          today: 'Today (3-Block)',
+          syllabus: 'Syllabus & Roadmap',
+          tests: 'Tests & Error Log',
+          grill: 'Grill Me',
+          customize: 'Customize',
+        },
+        statusLabels: {
+          Done: 'Done',
+          'Needs Practice': 'Needs Practice',
+          'Priority Pending': 'Priority Pending',
+          Backlog: 'Backlog',
+        },
+        features: {
+          showPeosStrip: true,
+          showBudgetBar: true,
+          showRecoverySlot: true,
+          showSessionDesk: true,
+          showTechBudget: true,
+          showWeeklyTargets: true,
+          showSundayReset: true,
+          enableSessionCapGate: true,
+        },
+        blockTracks: {
+          block1: 'main12',
+          block2: 'main12',
+          block3: 'bridgeOrBacklog',
+        },
         subjects: ['Physics', 'Chemistry', 'Mathematics', 'English', 'Physical Education'],
         mistakeTypes: ['Conceptual', 'Formula', 'Silly/Calculation', 'Time Pressure'],
         testTypes: ['PW Milestone', 'JEE Mock', 'School Test'],
@@ -496,6 +535,7 @@ export function createDefaultState(): StudyOSState {
         scheduledDate: addDaysFromToday(6),
         rescheduleCount: 0,
         status: 'Upcoming',
+        maxScore: 300,
         notes: '14-day Test-Lock cycle target',
       },
       {
@@ -507,6 +547,7 @@ export function createDefaultState(): StudyOSState {
         scheduledDate: addDaysFromToday(13),
         rescheduleCount: 0,
         status: 'Upcoming',
+        maxScore: 70,
         notes: 'Focus on crisp CBSE step-marking presentation',
       },
     ],

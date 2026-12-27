@@ -8,9 +8,9 @@ export function Toast() {
 
   const toneStyle =
     toast.tone === 'warning'
-      ? 'border-boards/40 bg-boards-soft text-ink'
+      ? 'border-boards/55 bg-boards-soft text-ink'
       : toast.tone === 'success'
-        ? 'border-primary/35 bg-primary-soft text-ink'
+        ? 'border-primary/45 bg-primary-soft text-ink'
         : 'border-line-strong bg-surface text-ink';
 
   return (
@@ -20,14 +20,26 @@ export function Toast() {
       aria-live="polite"
     >
       <div
-        className={`flex items-center gap-3 rounded-lg border px-4 py-3 text-xs font-medium shadow-md ${toneStyle}`}
+        className={`pr-card flex items-center gap-3 border px-4 py-3 text-xs font-medium shadow-lg backdrop-blur-md ${toneStyle}`}
       >
-        <span>{toast.text}</span>
+        <span className="leading-snug">{toast.text}</span>
+        {toast.action && (
+          <button
+            type="button"
+            onClick={() => {
+              toast.action?.onClick();
+              dismissToast();
+            }}
+            className="pr-btn-radius shrink-0 border border-primary/50 bg-primary px-2.5 py-1 text-[11px] font-bold text-primary-ink hover:bg-primary-hover cursor-pointer"
+          >
+            {toast.action.label}
+          </button>
+        )}
         <button
           type="button"
           onClick={dismissToast}
           aria-label="Dismiss notification"
-          className="text-ink-muted hover:text-ink cursor-pointer"
+          className="shrink-0 text-ink-secondary hover:text-ink cursor-pointer"
         >
           <X className="h-3.5 w-3.5" />
         </button>

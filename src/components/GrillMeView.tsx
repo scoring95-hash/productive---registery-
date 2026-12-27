@@ -1,18 +1,11 @@
-import React, { useEffect, useMemo, useState } from 'react';
-import {
-  Check,
-  Flame,
-  Plus,
-  RotateCcw,
-  Trash2,
-} from 'lucide-react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { Check, Flame, Pencil, Plus, RotateCcw, Trash2 } from 'lucide-react';
 import { MistakeType, Subject } from '../types/study';
 import { useStudy } from '../context/StudyContext';
 import { BUILTIN_GRILL_BANK, GrillQuestion } from '../data/grillBank';
 import { getTodayKey } from '../utils/storage';
 
 type GrillSource = 'mixed' | 'errors' | 'bridge' | 'custom';
-type GrillLevel = 'All' | 'Board' | 'JEE Main';
 
 interface ActiveItem {
   id: string;
@@ -42,6 +35,7 @@ export function GrillMeView() {
     updateErrorLog,
     addErrorLog,
     addGrillCard,
+    updateGrillCard,
     deleteGrillCard,
     showToast,
   } = useStudy();
@@ -50,10 +44,14 @@ export function GrillMeView() {
   const subjects = ws.subjects;
   const subjectFilters = useMemo(() => ['All', ...subjects], [subjects]);
 
+  const defaultUseBuiltin =
+    ws.profileTag === 'Class 11–12' || ws.profileTag === 'NEET UG' || !ws.profileTag;
+
   const [source, setSource] = useState<GrillSource>('mixed');
   const [subjectFilter, setSubjectFilter] = useState<'All' | Subject>('All');
-  const [levelFilter, setLevelFilter] = useState<GrillLevel>('All');
-  const [secondsPerCard, setSecondsPerCard] = useState<number>(60); // 0 = untimed
+  const [levelFilter, setLevelFilter] = useState<string>('All');
+  const [secondsPerCard, setSecondsPerCard] = useState<number>(60);
+  const [includeBuiltinBank, setIncludeBuiltinBank] = useState<boolean>(defaultUseBuiltin);
 
   // Session state
   const [sessionActive, setSessionActive] = useState(false);
@@ -64,14 +62,16 @@ export function GrillMeView() {
   const [secondsLeft, setSecondsLeft] = useState(0);
   const [gotItIds, setGotItIds] = useState<string[]>([]);
   const [missedItems, setMissedItems] = useState<ActiveItem[]>([]);
+  const [sentErrorIds, setSentErrorIds] = useState<string[]>([]);
   const [sessionFinished, setSessionFinished] = useState(false);
   const [autoResolveError, setAutoResolveError] = useState(true);
 
-  // Add custom card state
+  // Add/Edit custom card state
   const [showAddCard, setShowAddCard] = useState(false);
+  const [editingCardId, setEditingCardId] = useState<string | null>(null);
   const [newSubject, setNewSubject] = useState<Subject>(subjects[0] || 'General');
   const [newChapter, setNewChapter] = useState('');
-  const [newLevel, setNewLevel] = useState<string>('Board');
+  const [newLevel, setNewLevel] = useState<string>(ws.grillLevels[0] || 'Core');
   const [newQuestion, setNewQuestion] = useState('');
   const [newAnswer, setNewAnswer] = useState('');
   const [newFormula, setNewFormula] = useState('');
@@ -81,27 +81,44 @@ export function GrillMeView() {
     if (subjectFilter !== 'All' && !subjects.includes(subjectFilter)) setSubjectFilter('All');
   }, [subjects, newSubject, subjectFilter]);
 
+  useEffect(() => {
+    setIncludeBuiltinBank(defaultUseBuiltin);
+  }, [ws.profileTag, defaultUseBuiltin]);
+
   const allQuestions: GrillQuestion[] = useMemo(() => {
     const customMapped: GrillQuestion[] = state.customGrillCards.map((c) => ({
       ...c,
       isCustom: true,
     }));
+    if (!includeBuiltinBank) return customMapped;
     const activeSubjectsSet = new Set(subjects);
     const matchingBuiltin = BUILTIN_GRILL_BANK.filter((q) =>
       activeSubjectsSet.has(q.subject)
     );
     return [...customMapped, ...matchingBuiltin];
-  }, [state.customGrillCards, subjects]);
+  }, [state.customGrillCards, subjects, includeBuiltinBank]);
+
+  const availableLevels = useMemo(() => {
+    const set = new Set<string>(ws.grillLevels);
+    allQuestions.forEach((q) => {
+      if (q.level.trim()) set.add(q.level.trim());
+    });
+    return ['All', ...Array.from(set)];
+  }, [ws.grillLevels, allQuestions]);
 
   const bridgeTitles = useMemo(() => {
     return new Set(
       state.chapters
-        .filter((c) => (c.isBridge || c.status === 'Priority Pending' || c.status === 'Backlog') && c.status !== 'Done')
+        .filter(
+          (c) =>
+            (c.isBridge || c.status === 'Priority Pending' || c.status === 'Backlog') &&
+            c.status !== 'Done'
+        )
         .map((c) => c.title.toLowerCase())
     );
   }, [state.chapters]);
 
-  const buildPool = (): ActiveItem[] => {
+  const availablePool = useMemo(() => {
     const items: ActiveItem[] = [];
 
     if (source === 'errors' || source === 'mixed') {
@@ -116,8 +133,8 @@ export function GrillMeView() {
           kind: 'error',
           subject: e.subject,
           chapter: e.chapter,
-          badge: `Error Log · ${e.mistakeType}`,
-          prompt: `Your past mistake: "${e.summary}". Explain the exact rule/fix so you never repeat it.`,
+          badge: `${ws.errorLogTitle} · ${e.mistakeType}`,
+          prompt: `Past entry: "${e.summary}". Recall the exact rule, fix, or takeaway.`,
           answer: e.takeaway,
           errorLogId: e.id,
           mistakeType: e.mistakeType,
@@ -148,14 +165,9 @@ export function GrillMeView() {
     }
 
     return items;
-  };
+  }, [source, subjectFilter, levelFilter, state.errorLog, allQuestions, bridgeTitles, ws.errorLogTitle]);
 
-  const availablePool = useMemo(
-    () => buildPool(),
-    [source, subjectFilter, levelFilter, state.errorLog, allQuestions, bridgeTitles]
-  );
-
-  // Per-question countdown timer when active & not revealed
+  // Countdown timer
   useEffect(() => {
     if (!sessionActive || sessionFinished || revealed || secondsPerCard <= 0) return;
     const id = window.setInterval(() => {
@@ -164,10 +176,55 @@ export function GrillMeView() {
     return () => window.clearInterval(id);
   }, [sessionActive, sessionFinished, revealed, secondsPerCard, index]);
 
+  const currentItem = queue[index];
+
+  const handleGrade = useCallback(
+    (passed: boolean) => {
+      if (!currentItem) return;
+      if (passed) {
+        setGotItIds((prev) => [...prev, currentItem.id]);
+        if (currentItem.kind === 'error' && currentItem.errorLogId && autoResolveError) {
+          updateErrorLog(currentItem.errorLogId, { status: 'Resolved' });
+        }
+      } else {
+        setMissedItems((prev) => [...prev, currentItem]);
+      }
+
+      if (index + 1 >= queue.length) {
+        setSessionFinished(true);
+      } else {
+        setIndex((i) => i + 1);
+        setDraftAnswer('');
+        setRevealed(false);
+        setSecondsLeft(secondsPerCard);
+      }
+    },
+    [currentItem, autoResolveError, updateErrorLog, index, queue.length, secondsPerCard]
+  );
+
+  // Keyboard shortcuts during active round (ignored when typing in inputs/textareas)
+  useEffect(() => {
+    if (!sessionActive || sessionFinished) return;
+    const onKey = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      if (!revealed && (e.code === 'Space' || e.key === 'Enter')) {
+        e.preventDefault();
+        setRevealed(true);
+      } else if (revealed && e.key === '1') {
+        handleGrade(false);
+      } else if (revealed && e.key === '2') {
+        handleGrade(true);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [sessionActive, sessionFinished, revealed, handleGrade]);
+
   const startSession = (itemsToRun?: ActiveItem[]) => {
     const pool = itemsToRun ?? shuffle(availablePool).slice(0, 8);
     if (pool.length === 0) {
-      showToast('No questions match your current filter. Add a custom card or switch mode.', 'warning');
+      showToast('No cards match this filter. Add a custom card or switch mode.', 'warning');
       return;
     }
     setQueue(pool);
@@ -177,64 +234,55 @@ export function GrillMeView() {
     setSecondsLeft(secondsPerCard);
     setGotItIds([]);
     setMissedItems([]);
+    setSentErrorIds([]);
     setSessionFinished(false);
     setSessionActive(true);
   };
 
-  const currentItem = queue[index];
-
-  const handleGrade = (passed: boolean) => {
-    if (!currentItem) return;
-    if (passed) {
-      setGotItIds((prev) => [...prev, currentItem.id]);
-      if (currentItem.kind === 'error' && currentItem.errorLogId && autoResolveError) {
-        updateErrorLog(currentItem.errorLogId, { status: 'Resolved' });
-      }
-    } else {
-      setMissedItems((prev) => [...prev, currentItem]);
-    }
-
-    if (index + 1 >= queue.length) {
-      setSessionFinished(true);
-    } else {
-      setIndex((i) => i + 1);
-      setDraftAnswer('');
-      setRevealed(false);
-      setSecondsLeft(secondsPerCard);
-    }
-  };
-
   const sendMissedToErrorLog = (item: ActiveItem) => {
     if (item.kind === 'error') {
-      showToast('Already tracked in Error Log.', 'info');
+      showToast(`Already in ${ws.errorLogTitle}.`, 'info');
       return;
     }
+    if (sentErrorIds.includes(item.id)) return;
     addErrorLog({
       date: getTodayKey(),
       subject: item.subject,
       chapter: item.chapter,
-      summary: `Grill Me recall miss: ${item.prompt}`,
-      mistakeType: ws.mistakeTypes[0] || 'Conceptual',
+      summary: `${ws.grillTitle} miss: ${item.prompt}`,
+      mistakeType: ws.mistakeTypes[0] || 'Lesson',
       takeaway: item.answer,
       status: 'Revisit',
     });
+    setSentErrorIds((prev) => [...prev, item.id]);
   };
 
-  const handleAddCustomCard = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!newQuestion.trim() || !newAnswer.trim()) return;
-    addGrillCard({
-      subject: newSubject,
-      chapter: newChapter.trim() || 'General',
-      level: newLevel,
-      question: newQuestion.trim(),
-      answer: newAnswer.trim(),
-      formulaCue: newFormula.trim() || undefined,
-    });
+  const resetCardForm = () => {
+    setEditingCardId(null);
     setNewChapter('');
+    setNewLevel(ws.grillLevels[0] || 'Core');
     setNewQuestion('');
     setNewAnswer('');
     setNewFormula('');
+  };
+
+  const handleSaveCard = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newQuestion.trim() || !newAnswer.trim()) return;
+    const payload = {
+      subject: newSubject,
+      chapter: newChapter.trim() || 'General',
+      level: newLevel.trim() || 'Core',
+      question: newQuestion.trim(),
+      answer: newAnswer.trim(),
+      formulaCue: newFormula.trim() || undefined,
+    };
+    if (editingCardId) {
+      updateGrillCard(editingCardId, payload);
+    } else {
+      addGrillCard(payload);
+    }
+    resetCardForm();
     setShowAddCard(false);
   };
 
@@ -242,120 +290,143 @@ export function GrillMeView() {
     queue.length > 0 ? Math.round((gotItIds.length / queue.length) * 100) : 0;
 
   return (
-    <div className="space-y-6 animate-soft-in">
-      <section className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+    <div className="space-y-4 animate-soft-in">
+      <section className="flex flex-col gap-3 border-l-2 border-primary pl-3.5 sm:flex-row sm:items-end sm:justify-between">
         <div>
-          <p className="text-xs text-ink-muted">
-            Active Recall Viva · Error Log Interrogation · Timed Pressure Drills
+          <p className="font-mono text-[11px] uppercase tracking-[0.1em] text-primary">
+            Active Recall · {ws.errorLogTitle} · Timed Drills
           </p>
-          <h1 className="font-editorial text-2xl font-semibold tracking-tight text-ink sm:text-3xl">
-            Grill Me
+          <h1 className="pr-heading text-xl font-bold text-ink sm:text-2xl">
+            {ws.grillTitle}
           </h1>
         </div>
         <button
           type="button"
-          onClick={() => setShowAddCard((v) => !v)}
-          className="inline-flex items-center gap-1.5 rounded-lg border border-line bg-surface px-3.5 py-2 text-xs font-medium text-ink hover:bg-surface-muted whitespace-nowrap shrink-0 cursor-pointer"
+          onClick={() => {
+            resetCardForm();
+            setShowAddCard((v) => !v);
+          }}
+          className="pr-btn-radius inline-flex items-center gap-1.5 border border-line bg-surface px-3.5 py-2 text-xs font-semibold text-ink hover:border-line-strong hover:bg-surface-muted whitespace-nowrap shrink-0 cursor-pointer"
         >
           <Plus className="h-3.5 w-3.5" />
           Add Custom Card
         </button>
       </section>
 
-      {/* Setup / Launcher Card */}
+      {/* Setup Card */}
       {!sessionActive && (
-        <section className="rounded-xl border border-line bg-surface p-5 space-y-5">
+        <section className="pr-panel p-4 space-y-4 sm:p-5">
           <div className="flex flex-wrap items-baseline justify-between gap-2">
             <div>
-              <h2 className="font-editorial text-lg font-semibold text-ink">
-                Configure Your Recall Round
+              <h2 className="pr-heading-sm text-sm font-bold text-ink">
+                Configure Recall Round
               </h2>
-              <p className="text-xs text-ink-muted">
-                Pulls live from your Error Log, pending bridge/backlog chapters, built-in CBSE/JEE bank, and custom cards.
-              </p>
+              <p className="text-xs text-ink-secondary">{ws.grillSubtitle}</p>
             </div>
-            <span className="font-mono text-xs tabular-nums text-primary">
+            <span className="font-mono text-xs font-bold tabular-nums text-primary">
               {availablePool.length} cards ready
             </span>
           </div>
 
-          <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-4">
-            <label className="space-y-1.5 text-xs font-medium text-ink-secondary">
-              <span>Grill Mode</span>
+          <div className="grid grid-cols-1 gap-3 md:grid-cols-2 lg:grid-cols-4">
+            <label className="space-y-1 text-xs font-medium text-ink-secondary">
+              <span>Source</span>
               <select
                 value={source}
                 onChange={(e) => setSource(e.target.value as GrillSource)}
-                className="w-full rounded-lg border border-line bg-canvas px-3 py-2 text-xs text-ink"
+                className="pr-control w-full px-3 py-2 text-xs"
               >
-                <option value="mixed">Mixed (Error Log + Syllabus)</option>
-                <option value="errors">Error Log Only ({state.errorLog.filter((e) => e.status === 'Revisit').length} open)</option>
-                <option value="bridge">Pending Bridge & Backlog Chapters</option>
-                <option value="custom">My Custom Cards ({state.customGrillCards.length})</option>
+                <option value="mixed" className="bg-surface text-ink">
+                  Mixed ({ws.errorLogTitle} + Cards)
+                </option>
+                <option value="errors" className="bg-surface text-ink">
+                  {ws.errorLogTitle} Only ({state.errorLog.filter((e) => e.status === 'Revisit').length} open)
+                </option>
+                <option value="bridge" className="bg-surface text-ink">
+                  Pending {ws.bridgeTagLabel} / Priority
+                </option>
+                <option value="custom" className="bg-surface text-ink">
+                  My Custom Cards ({state.customGrillCards.length})
+                </option>
               </select>
             </label>
 
-            <label className="space-y-1.5 text-xs font-medium text-ink-secondary">
-              <span>Category Focus</span>
+            <label className="space-y-1 text-xs font-medium text-ink-secondary">
+              <span>Category</span>
               <select
                 value={subjectFilter}
                 onChange={(e) => setSubjectFilter(e.target.value as 'All' | Subject)}
-                className="w-full rounded-lg border border-line bg-canvas px-3 py-2 text-xs text-ink"
+                className="pr-control w-full px-3 py-2 text-xs"
               >
                 {subjectFilters.map((s) => (
-                  <option key={s} value={s}>
+                  <option key={s} value={s} className="bg-surface text-ink">
                     {s}
                   </option>
                 ))}
               </select>
             </label>
 
-            <label className="space-y-1.5 text-xs font-medium text-ink-secondary">
-              <span>Level</span>
+            <label className="space-y-1 text-xs font-medium text-ink-secondary">
+              <span>Level / Tag</span>
               <select
                 value={levelFilter}
-                onChange={(e) => setLevelFilter(e.target.value as GrillLevel)}
+                onChange={(e) => setLevelFilter(e.target.value)}
                 disabled={source === 'errors'}
-                className="w-full rounded-lg border border-line bg-canvas px-3 py-2 text-xs text-ink disabled:opacity-50"
+                className="pr-control w-full px-3 py-2 text-xs disabled:opacity-50"
               >
-                <option value="All">Board + JEE Main</option>
-                <option value="Board">Class 12 Board</option>
-                <option value="JEE Main">JEE Main</option>
+                {availableLevels.map((lvl) => (
+                  <option key={lvl} value={lvl} className="bg-surface text-ink">
+                    {lvl === 'All' ? 'All Levels' : lvl}
+                  </option>
+                ))}
               </select>
             </label>
 
-            <label className="space-y-1.5 text-xs font-medium text-ink-secondary">
-              <span>Pressure Timer</span>
+            <label className="space-y-1 text-xs font-medium text-ink-secondary">
+              <span>Timer per Card</span>
               <select
                 value={secondsPerCard}
                 onChange={(e) => setSecondsPerCard(Number(e.target.value))}
-                className="w-full rounded-lg border border-line bg-canvas px-3 py-2 font-mono text-xs text-ink"
+                className="pr-control w-full px-3 py-2 font-mono text-xs"
               >
-                <option value={45}>45s / question</option>
-                <option value={60}>60s / question</option>
-                <option value={90}>90s / question</option>
-                <option value={0}>Untimed (deep recall)</option>
+                <option value={30} className="bg-surface text-ink">30s / card</option>
+                <option value={45} className="bg-surface text-ink">45s / card</option>
+                <option value={60} className="bg-surface text-ink">60s / card</option>
+                <option value={90} className="bg-surface text-ink">90s / card</option>
+                <option value={0} className="bg-surface text-ink">Untimed</option>
               </select>
             </label>
           </div>
 
           <div className="flex flex-wrap items-center justify-between gap-3 border-t border-line pt-4">
-            <label className="inline-flex items-center gap-2 text-xs text-ink-secondary cursor-pointer">
-              <input
-                type="checkbox"
-                checked={autoResolveError}
-                onChange={(e) => setAutoResolveError(e.target.checked)}
-                className="h-3.5 w-3.5 accent-primary"
-              />
-              Auto-mark Error Log entries as Resolved when I nail them
-            </label>
+            <div className="flex flex-wrap items-center gap-4 text-xs text-ink-secondary">
+              <label className="inline-flex items-center gap-2 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={autoResolveError}
+                  onChange={(e) => setAutoResolveError(e.target.checked)}
+                  className="h-3.5 w-3.5 accent-primary"
+                />
+                Auto-resolve {ws.errorLogTitle} items when nailed
+              </label>
+              <label className="inline-flex items-center gap-2 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={includeBuiltinBank}
+                  onChange={(e) => setIncludeBuiltinBank(e.target.checked)}
+                  className="h-3.5 w-3.5 accent-primary"
+                />
+                Include built-in Class 12 / JEE bank
+              </label>
+            </div>
 
             <button
               type="button"
               onClick={() => startSession()}
-              className="inline-flex items-center gap-2 rounded-lg bg-primary px-5 py-2.5 text-xs font-medium text-primary-ink transition-colors hover:bg-primary-hover cursor-pointer"
+              className="hud-glow-btn pr-btn-radius inline-flex items-center gap-2 bg-primary px-5 py-2.5 text-xs font-bold text-primary-ink transition-colors hover:bg-primary-hover cursor-pointer"
             >
               <Flame className="h-4 w-4" aria-hidden="true" />
-              Start Grill Session ({Math.min(8, availablePool.length)})
+              Start Round ({Math.min(8, availablePool.length)})
             </button>
           </div>
         </section>
@@ -363,11 +434,11 @@ export function GrillMeView() {
 
       {/* Active Drill Card */}
       {sessionActive && !sessionFinished && currentItem && (
-        <section className="rounded-xl border border-line bg-surface p-6 space-y-5">
-          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line pb-4">
+        <section className="pr-panel p-5 space-y-5 sm:p-6">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line pb-3.5">
             <div className="flex flex-wrap items-baseline gap-2 text-xs text-ink-muted">
-              <span className="font-mono font-semibold tabular-nums text-ink">
-                Question {index + 1} / {queue.length}
+              <span className="font-mono font-bold tabular-nums text-primary">
+                Card {index + 1} / {queue.length}
               </span>
               <span>·</span>
               <span className="font-medium text-ink">{currentItem.subject}</span>
@@ -380,11 +451,19 @@ export function GrillMeView() {
             <div className="flex items-center gap-3">
               {secondsPerCard > 0 && (
                 <span
-                  className={`font-mono text-xs font-semibold tabular-nums ${
-                    secondsLeft <= 10 && !revealed ? 'text-alert' : 'text-ink-secondary'
+                  className={`font-mono text-xs font-bold tabular-nums ${
+                    !revealed && secondsLeft === 0
+                      ? 'text-alert'
+                      : !revealed && secondsLeft <= 10
+                        ? 'text-boards'
+                        : 'text-ink-secondary'
                   }`}
                 >
-                  {revealed ? 'Revealed' : `${secondsLeft}s left`}
+                  {revealed
+                    ? 'Revealed'
+                    : secondsLeft === 0
+                      ? 'Time’s up!'
+                      : `${secondsLeft}s left`}
                 </span>
               )}
               <button
@@ -398,7 +477,7 @@ export function GrillMeView() {
           </div>
 
           <div className="space-y-4">
-            <h2 className="font-editorial text-xl leading-snug text-ink sm:text-2xl">
+            <h2 className="pr-heading text-lg leading-snug text-ink sm:text-2xl">
               {currentItem.prompt}
             </h2>
 
@@ -408,14 +487,17 @@ export function GrillMeView() {
                   rows={3}
                   value={draftAnswer}
                   onChange={(e) => setDraftAnswer(e.target.value)}
-                  placeholder="Write your recall answer, formula, or key reasoning step before revealing..."
-                  className="w-full rounded-lg border border-line bg-canvas px-4 py-3 text-sm text-ink placeholder:text-ink-muted"
+                  placeholder="Write your answer, step, or key idea before revealing..."
+                  className="pr-control w-full px-4 py-3 text-sm placeholder:text-ink-muted"
                 />
-                <div className="flex justify-end">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="font-mono text-[11px] text-ink-muted">
+                    Tip: press Space (outside textbox) to reveal
+                  </span>
                   <button
                     type="button"
                     onClick={() => setRevealed(true)}
-                    className="rounded-lg bg-primary px-5 py-2.5 text-xs font-medium text-primary-ink hover:bg-primary-hover cursor-pointer"
+                    className="pr-btn-radius bg-primary px-5 py-2.5 text-xs font-bold text-primary-ink hover:bg-primary-hover cursor-pointer"
                   >
                     Reveal Answer & Check
                   </button>
@@ -424,13 +506,13 @@ export function GrillMeView() {
             ) : (
               <div className="space-y-4">
                 {draftAnswer.trim() && (
-                  <div className="rounded-lg border border-line bg-canvas px-4 py-3 text-xs text-ink-secondary">
+                  <div className="pr-card bg-canvas/70 px-4 py-3 text-xs text-ink-secondary">
                     <span className="font-semibold text-ink">Your recall:</span> {draftAnswer}
                   </div>
                 )}
 
-                <div className="rounded-lg border border-primary/30 bg-primary-soft/50 px-4 py-4 space-y-2">
-                  <p className="text-xs font-semibold text-primary">Reference Answer</p>
+                <div className="pr-card border-primary/40 bg-primary-soft/45 px-4 py-4 space-y-2">
+                  <p className="text-xs font-bold text-primary">Reference Answer</p>
                   <p className="text-sm leading-relaxed text-ink">{currentItem.answer}</p>
                   {currentItem.formulaCue && (
                     <p className="font-mono text-xs text-ink-secondary pt-1">
@@ -440,24 +522,24 @@ export function GrillMeView() {
                 </div>
 
                 <div className="flex flex-wrap items-center justify-between gap-2 pt-2">
-                  <span className="text-xs text-ink-muted">
-                    Be honest — grade your recall to update mastery:
+                  <span className="font-mono text-[11px] text-ink-muted">
+                    Shortcuts: [1] Needs Work · [2] Got It
                   </span>
                   <div className="flex items-center gap-2">
                     <button
                       type="button"
                       onClick={() => handleGrade(false)}
-                      className="rounded-lg border border-alert/35 bg-alert-soft px-4 py-2 text-xs font-medium text-alert hover:opacity-90 cursor-pointer"
+                      className="pr-btn-radius border border-alert/40 bg-alert-soft px-4 py-2 text-xs font-semibold text-alert hover:opacity-90 cursor-pointer"
                     >
-                      Needs Work
+                      Needs Work (1)
                     </button>
                     <button
                       type="button"
                       onClick={() => handleGrade(true)}
-                      className="inline-flex items-center gap-1.5 rounded-lg bg-primary px-4 py-2 text-xs font-medium text-primary-ink hover:bg-primary-hover cursor-pointer"
+                      className="pr-btn-radius inline-flex items-center gap-1.5 bg-primary px-4 py-2 text-xs font-bold text-primary-ink hover:bg-primary-hover cursor-pointer"
                     >
                       <Check className="h-3.5 w-3.5" />
-                      Got It
+                      Got It (2)
                     </button>
                   </div>
                 </div>
@@ -469,11 +551,11 @@ export function GrillMeView() {
 
       {/* Session Summary */}
       {sessionActive && sessionFinished && (
-        <section className="rounded-xl border border-line bg-surface p-6 space-y-5">
+        <section className="pr-panel p-5 space-y-5 sm:p-6">
           <div className="flex flex-wrap items-end justify-between gap-4 border-b border-line pb-4">
             <div>
               <p className="text-xs text-ink-muted">Round Complete</p>
-              <h2 className="font-editorial text-2xl font-semibold text-ink">
+              <h2 className="pr-heading text-2xl font-bold text-ink">
                 {accuracyPct}% Recall Accuracy
               </h2>
             </div>
@@ -484,30 +566,38 @@ export function GrillMeView() {
 
           {missedItems.length > 0 && (
             <div className="space-y-2">
-              <p className="text-xs font-semibold text-ink">Questions to reinforce</p>
-              <div className="divide-y divide-line rounded-lg border border-line">
-                {missedItems.map((item) => (
-                  <div
-                    key={item.id}
-                    className="flex flex-col gap-2 px-4 py-3 sm:flex-row sm:items-center sm:justify-between"
-                  >
-                    <div>
-                      <p className="text-xs text-ink-muted">
-                        {item.subject} · {item.chapter}
-                      </p>
-                      <p className="text-sm font-medium text-ink">{item.prompt}</p>
+              <p className="text-xs font-semibold text-ink">Cards to reinforce</p>
+              <div className="pr-card divide-y divide-line">
+                {missedItems.map((item) => {
+                  const alreadySent = sentErrorIds.includes(item.id);
+                  return (
+                    <div
+                      key={item.id}
+                      className="flex flex-col gap-2 px-4 py-3 sm:flex-row sm:items-center sm:justify-between"
+                    >
+                      <div>
+                        <p className="text-xs text-ink-muted">
+                          {item.subject} · {item.chapter}
+                        </p>
+                        <p className="text-sm font-medium text-ink">{item.prompt}</p>
+                      </div>
+                      {item.kind !== 'error' && (
+                        <button
+                          type="button"
+                          disabled={alreadySent}
+                          onClick={() => sendMissedToErrorLog(item)}
+                          className={`pr-btn-radius shrink-0 border px-3 py-1.5 text-xs font-medium transition-colors ${
+                            alreadySent
+                              ? 'border-primary/35 bg-primary-soft text-primary cursor-default'
+                              : 'border-line bg-canvas text-ink hover:bg-surface-muted cursor-pointer'
+                          }`}
+                        >
+                          {alreadySent ? `Sent to ${ws.errorLogTitle}` : `Send to ${ws.errorLogTitle}`}
+                        </button>
+                      )}
                     </div>
-                    {item.kind !== 'error' && (
-                      <button
-                        type="button"
-                        onClick={() => sendMissedToErrorLog(item)}
-                        className="shrink-0 rounded-md border border-line bg-canvas px-3 py-1.5 text-xs font-medium text-ink hover:bg-surface-muted cursor-pointer"
-                      >
-                        Send to Error Log
-                      </button>
-                    )}
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             </div>
           )}
@@ -517,16 +607,16 @@ export function GrillMeView() {
               <button
                 type="button"
                 onClick={() => startSession(missedItems)}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-primary px-4 py-2 text-xs font-medium text-primary-ink hover:bg-primary-hover cursor-pointer"
+                className="pr-btn-radius inline-flex items-center gap-1.5 bg-primary px-4 py-2 text-xs font-bold text-primary-ink hover:bg-primary-hover cursor-pointer"
               >
                 <RotateCcw className="h-3.5 w-3.5" />
-                Re-Grill Missed ({missedItems.length})
+                Retry Missed ({missedItems.length})
               </button>
             )}
             <button
               type="button"
               onClick={() => startSession()}
-              className="rounded-lg border border-line bg-canvas px-4 py-2 text-xs font-medium text-ink hover:bg-surface-muted cursor-pointer"
+              className="pr-btn-radius border border-line bg-canvas px-4 py-2 text-xs font-medium text-ink hover:bg-surface-muted cursor-pointer"
             >
               New Round
             </button>
@@ -541,63 +631,81 @@ export function GrillMeView() {
         </section>
       )}
 
-      {/* Custom Card Creator */}
+      {/* Custom Card Creator / Editor */}
       {showAddCard && (
-        <section className="rounded-xl border border-line bg-surface p-5 space-y-4">
-          <h2 className="font-editorial text-base font-semibold text-ink">
-            Add Custom Grill Card
-          </h2>
-          <form onSubmit={handleAddCustomCard} className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+        <section className="pr-panel p-4 space-y-4 sm:p-5">
+          <div className="flex items-center justify-between">
+            <h2 className="pr-heading-sm text-sm font-bold text-ink">
+              {editingCardId ? 'Edit Custom Card' : 'Add Custom Card'}
+            </h2>
+            <button
+              type="button"
+              onClick={() => {
+                resetCardForm();
+                setShowAddCard(false);
+              }}
+              className="text-xs text-ink-muted hover:text-ink cursor-pointer"
+            >
+              Cancel
+            </button>
+          </div>
+          <form onSubmit={handleSaveCard} className="grid grid-cols-1 gap-3 sm:grid-cols-3">
             <select
               value={newSubject}
               onChange={(e) => setNewSubject(e.target.value as Subject)}
-              className="rounded-lg border border-line bg-canvas px-3 py-2 text-xs text-ink"
+              className="pr-control px-3 py-2 text-xs"
             >
               {subjects.map((s) => (
-                <option key={s} value={s}>
+                <option key={s} value={s} className="bg-surface text-ink">
                   {s}
                 </option>
               ))}
             </select>
             <input
-              placeholder="Topic / chapter"
+              placeholder="Topic / area"
               value={newChapter}
               onChange={(e) => setNewChapter(e.target.value)}
-              className="rounded-lg border border-line bg-canvas px-3 py-2 text-xs text-ink"
+              className="pr-control px-3 py-2 text-xs"
             />
             <input
-              placeholder="Level / Tag (e.g. Board, Core)"
+              list="grill-level-suggestions"
+              placeholder="Level / Tag"
               value={newLevel}
               onChange={(e) => setNewLevel(e.target.value)}
-              className="rounded-lg border border-line bg-canvas px-3 py-2 text-xs text-ink"
+              className="pr-control px-3 py-2 text-xs"
             />
+            <datalist id="grill-level-suggestions">
+              {ws.grillLevels.map((lvl) => (
+                <option key={lvl} value={lvl} />
+              ))}
+            </datalist>
             <textarea
               required
               rows={2}
-              placeholder="Question or viva prompt..."
+              placeholder="Question, scenario, or prompt..."
               value={newQuestion}
               onChange={(e) => setNewQuestion(e.target.value)}
-              className="rounded-lg border border-line bg-canvas px-3 py-2 text-xs text-ink sm:col-span-3"
+              className="pr-control px-3 py-2 text-xs sm:col-span-3"
             />
             <textarea
               required
               rows={2}
-              placeholder="Reference answer / key derivation steps..."
+              placeholder="Reference answer / key steps..."
               value={newAnswer}
               onChange={(e) => setNewAnswer(e.target.value)}
-              className="rounded-lg border border-line bg-canvas px-3 py-2 text-xs text-ink sm:col-span-3"
+              className="pr-control px-3 py-2 text-xs sm:col-span-3"
             />
             <input
-              placeholder="Optional formula cue"
+              placeholder="Optional cue / formula / hint"
               value={newFormula}
               onChange={(e) => setNewFormula(e.target.value)}
-              className="rounded-lg border border-line bg-canvas px-3 py-2 font-mono text-xs text-ink sm:col-span-2"
+              className="pr-control px-3 py-2 font-mono text-xs sm:col-span-2"
             />
             <button
               type="submit"
-              className="rounded-lg bg-primary px-4 py-2 text-xs font-medium text-primary-ink hover:bg-primary-hover cursor-pointer"
+              className="pr-btn-radius bg-primary px-4 py-2 text-xs font-bold text-primary-ink hover:bg-primary-hover cursor-pointer"
             >
-              Save Card
+              {editingCardId ? 'Update Card' : 'Save Card'}
             </button>
           </form>
         </section>
@@ -605,12 +713,12 @@ export function GrillMeView() {
 
       {/* Custom Cards Deck */}
       {state.customGrillCards.length > 0 && (
-        <section className="rounded-xl border border-line bg-surface p-5 space-y-3">
+        <section className="pr-panel p-4 space-y-3 sm:p-5">
           <div className="flex items-baseline justify-between">
-            <h2 className="font-editorial text-base font-semibold text-ink">
-              Your Custom Grill Cards
+            <h2 className="pr-heading-sm text-sm font-bold text-ink">
+              Your Custom Cards
             </h2>
-            <span className="font-mono text-xs tabular-nums text-ink-muted">
+            <span className="font-mono text-xs tabular-nums text-primary">
               {state.customGrillCards.length} saved
             </span>
           </div>
@@ -627,14 +735,33 @@ export function GrillMeView() {
                   <p className="text-sm font-medium text-ink">{card.question}</p>
                   <p className="text-xs text-ink-secondary">{card.answer}</p>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => deleteGrillCard(card.id)}
-                  aria-label="Delete custom grill card"
-                  className="rounded p-1.5 text-ink-muted hover:text-alert cursor-pointer"
-                >
-                  <Trash2 className="h-3.5 w-3.5" />
-                </button>
+                <div className="flex shrink-0 items-center gap-1">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEditingCardId(card.id);
+                      setNewSubject(card.subject);
+                      setNewChapter(card.chapter);
+                      setNewLevel(card.level);
+                      setNewQuestion(card.question);
+                      setNewAnswer(card.answer);
+                      setNewFormula(card.formulaCue || '');
+                      setShowAddCard(true);
+                    }}
+                    aria-label="Edit custom card"
+                    className="pr-btn-radius p-1.5 text-ink-muted hover:text-ink cursor-pointer"
+                  >
+                    <Pencil className="h-3.5 w-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => deleteGrillCard(card.id)}
+                    aria-label="Delete custom card"
+                    className="pr-btn-radius p-1.5 text-ink-muted hover:text-alert cursor-pointer"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
+                </div>
               </div>
             ))}
           </div>
