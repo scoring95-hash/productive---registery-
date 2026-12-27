@@ -2,7 +2,7 @@ import React, { useCallback, useState } from 'react';
 import {
   BookOpen,
   Bot,
-  Laptop,
+  Cpu,
   Sparkles,
   Youtube,
 } from 'lucide-react';
@@ -12,7 +12,7 @@ import { YouTubeStudioTab } from './ai/YouTubeStudioTab';
 import { NotebookLMTab } from './ai/NotebookLMTab';
 import { DesktopAppTab } from './ai/DesktopAppTab';
 
-type HubMode = 'chat' | 'youtube' | 'notebooklm' | 'desktop';
+type HubMode = 'chat' | 'youtube' | 'notebooklm' | 'openjarvis';
 
 export function FreefallAIView() {
   const { state } = useStudy();
@@ -41,7 +41,7 @@ export function FreefallAIView() {
     { id: 'chat', label: 'Assistant', icon: Bot },
     { id: 'youtube', label: 'YouTube', icon: Youtube, count: youtubeCount },
     { id: 'notebooklm', label: 'NotebookLM', icon: BookOpen },
-    { id: 'desktop', label: 'Desktop App', icon: Laptop },
+    { id: 'openjarvis', label: 'OpenJarvis', icon: Cpu },
   ];
 
   return (
@@ -53,7 +53,7 @@ export function FreefallAIView() {
               {aiLabel}
             </h1>
             <p className="mt-0.5 text-xs text-ink-secondary">
-              Plan your day, study with YouTube videos, and prepare NotebookLM study packs.
+              Unified free-first workspace combining YouTube Focus, local NotebookLM studio, and OpenJarvis.
             </p>
           </div>
           <button
@@ -68,7 +68,7 @@ export function FreefallAIView() {
 
         <nav
           aria-label="AI workspace tabs"
-          className="flex flex-wrap items-center gap-1.5 border-t border-line pt-3"
+          className="flex items-center gap-1.5 overflow-x-auto border-t border-line pt-3 pb-0.5"
         >
           {tabs.map(({ id, label, icon: Icon, count }) => {
             const active = mode === id;
@@ -78,7 +78,7 @@ export function FreefallAIView() {
                 type="button"
                 onClick={() => setMode(id)}
                 aria-current={active ? 'page' : undefined}
-                className={`pr-btn-radius inline-flex items-center gap-1.5 border px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer ${
+                className={`pr-btn-radius shrink-0 inline-flex items-center gap-1.5 border px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer ${
                   active
                     ? 'border-primary bg-primary-soft text-ink font-semibold'
                     : 'border-line bg-surface text-ink-secondary hover:bg-surface-muted/60 hover:text-ink'
@@ -101,13 +101,22 @@ export function FreefallAIView() {
         <AiAssistantTab
           briefingSignal={briefingSignal}
           onBriefingConsumed={handleBriefingConsumed}
+          onOpenOpenJarvis={() => setMode('openjarvis')}
+          onOpenNotebookLM={() => setMode('notebooklm')}
         />
       )}
       {mode === 'youtube' && (
-        <YouTubeStudioTab onOpenNotebookLM={() => setMode('notebooklm')} />
+        <YouTubeStudioTab
+          onOpenNotebookLM={() => setMode('notebooklm')}
+          onOpenOpenJarvis={() => setMode('openjarvis')}
+        />
       )}
-      {mode === 'notebooklm' && <NotebookLMTab />}
-      {mode === 'desktop' && <DesktopAppTab />}
+      {mode === 'notebooklm' && (
+        <NotebookLMTab onOpenOpenJarvis={() => setMode('openjarvis')} />
+      )}
+      {mode === 'openjarvis' && (
+        <DesktopAppTab onOpenAssistant={() => setMode('chat')} />
+      )}
     </div>
   );
 }

@@ -14,9 +14,12 @@ import { useStudy } from '../context/StudyContext';
 import { AiProposedAction } from '../types/study';
 import {
   getActionDestination,
-  loadAiChat,
-  saveAiChat,
+  loadAiThreads,
+  saveAiThreads,
 } from '../utils/aiChatStorage';
+import { loadOpenJarvisConfig, sendOpenJarvisChat } from '../utils/openJarvis';
+import { runLocalCoach } from '../utils/localCoach';
+import { loadLocalCustomNotes } from '../utils/notebookEngine';
 import { SimpleMarkdown } from './SimpleMarkdown';
 import {
   getSpeechRecognitionCtor,
@@ -32,6 +35,7 @@ interface FreefallQuickModalProps {
 export function FreefallQuickModal({ open, onClose }: FreefallQuickModalProps) {
   const {
     state,
+    selectedDate,
     setActiveTab,
     applyProposedAction,
     showToast,
@@ -128,43 +132,92 @@ export function FreefallQuickModal({ open, onClose }: FreefallQuickModalProps) {
     abortRef.current = controller;
 
     try {
-      const history = loadAiChat().slice(-8);
-      const resp = await fetch('/api/ai/chat', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        signal: controller.signal,
-        body: JSON.stringify({
-          message: text,
-          mode: 'general',
-          history: history.map((m) => ({ role: m.role, content: m.content })),
-          workspaceContext,
-          dryRun: false,
-        }),
-      });
-      const data = await resp.json();
-      if (!resp.ok) throw new Error(data?.error || 'Could not reach AI.');
+      const threads = loadAiThreads();
+      const activeThread = threads[0];
+      const history = (activeThread?.messages ?? []).slice(-8);
+      const ojConfig = loadOpenJarvisConfig();
+      let replyText = 'Done.';
+      let proposed: AiProposedAction[] = [];
+      let sources: Array<{ url: string; title?: string }> = [];
 
-      const proposed: AiProposedAction[] = Array.isArray(data.proposedActions)
-        ? data.proposedActions.map((a: AiProposedAction) => ({ ...a, status: 'pending' }))
-        : [];
-      const replyText = data.reply || 'Done.';
+      if (ojConfig.provider === 'local-coach') {
+        const res = runLocalCoach({
+          prompt: text,
+          mode: 'general',
+          state,
+          selectedDate,
+          localNotes: loadLocalCustomNotes(),
+        });
+        replyText = res.reply;
+        proposed = res.actions;
+      } else if (ojConfig.provider === 'openjarvis') {
+        const res = await sendOpenJarvisChat({
+          baseUrl: ojConfig.baseUrl,
+          model: ojConfig.model,
+          systemPrompt: `You are OpenJarvis, a local-first assistant inside Productive Registry. Be concise and practical. Workspace context JSON: ${JSON.stringify(workspaceContext).slice(0, 6000)}`,
+          messages: [
+            ...history.map((m) => ({ role: m.role, content: m.content })),
+            { role: 'user', content: text },
+          ],
+          signal: controller.signal,
+        });
+        replyText = res.reply;
+      } else {
+        const resp = await fetch('/api/ai/chat', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          signal: controller.signal,
+          body: JSON.stringify({
+            message: text,
+            assistantMode: 'general',
+            history: history.map((m) => ({ role: m.role, content: m.content })),
+            workspaceContext,
+            dryRun: false,
+          }),
+        });
+        const contentType = resp.headers.get('content-type') || '';
+        const data = contentType.includes('application/json') ? await resp.json() : null;
+        if (!resp.ok || !data) {
+          throw new Error(
+            data?.error ||
+              'Cloud Gemini is not set up on this host. Switch to Local Coach (instant & free) inside the AI tab.'
+          );
+        }
+
+        proposed = Array.isArray(data.proposedActions)
+          ? data.proposedActions.map((a: AiProposedAction) => ({ ...a, status: 'pending' }))
+          : [];
+        replyText = data.reply || 'Done.';
+        sources = Array.isArray(data.sources) ? data.sources : [];
+      }
+
       setReply(replyText);
       setActions(proposed);
       setPrompt('');
 
       const now = new Date().toISOString();
-      saveAiChat([
-        ...loadAiChat(),
-        { id: `u-${Date.now()}`, role: 'user', content: text, createdAt: now },
-        {
-          id: `a-${Date.now() + 1}`,
-          role: 'assistant',
-          content: replyText,
-          actions: proposed,
-          sources: Array.isArray(data.sources) ? data.sources : [],
-          createdAt: now,
-        },
-      ]);
+      const updatedThreads = threads.map((t, i) =>
+        i !== 0
+          ? t
+          : {
+              ...t,
+              updatedAt: now,
+              messages: [
+                ...t.messages,
+                { id: `u-${Date.now()}`, role: 'user' as const, content: text, createdAt: now },
+                {
+                  id: `a-${Date.now() + 1}`,
+                  role: 'assistant' as const,
+                  provider: ojConfig.provider,
+                  content: replyText,
+                  actions: proposed,
+                  sources,
+                  createdAt: now,
+                },
+              ],
+            }
+      );
+      saveAiThreads(updatedThreads);
       window.dispatchEvent(new Event('pr-ai-chat-updated'));
     } catch (err) {
       if (err instanceof DOMException && err.name === 'AbortError') return;

@@ -13,6 +13,11 @@ const PORT = Number(process.env.PORT) || 3000;
 const IS_PROD = process.env.NODE_ENV === 'production';
 
 const MODEL_FAST = 'gemini-helium';
+const ALLOWED_GEMINI_MODELS = new Set([
+  'gemini-helium',
+  'gemini-4-hydrogen',
+  'gemini-4-carbon',
+]);
 
 function getGeminiClient(): GoogleGenAI {
   const apiKey = process.env.GEMINI_API_KEY?.trim();
@@ -354,11 +359,16 @@ async function startServer() {
   // 1. AI Assistant Chat + Safe Function-Calling Action Proposals
   app.post('/api/ai/chat', async (req: Request, res: Response) => {
     try {
-      const { message, history, workspaceContext, dryRun, assistantMode } = req.body ?? {};
+      const { message, history, workspaceContext, dryRun, assistantMode, geminiModel } = req.body ?? {};
       if (typeof message !== 'string' || !message.trim()) {
         res.status(400).json({ error: 'Please enter a message or voice command.' });
         return;
       }
+
+      const selectedModel =
+        typeof geminiModel === 'string' && ALLOWED_GEMINI_MODELS.has(geminiModel)
+          ? geminiModel
+          : MODEL_FAST;
 
       const ai = getGeminiClient();
       const contextStr =
@@ -415,12 +425,17 @@ async function startServer() {
         : message.trim();
 
       const interaction = await ai.interactions.create({
-        model: MODEL_FAST,
+        model: selectedModel,
         input: composedInput,
         system_instruction: systemInstruction,
         tools: WORKSPACE_TOOLS,
         generation_config: {
-          thinking_level: selectedMode === 'coach' ? 'medium' : 'low',
+          thinking_level:
+            selectedModel === 'gemini-4-carbon'
+              ? 'high'
+              : selectedMode === 'coach'
+                ? 'medium'
+                : 'low',
         },
         store: false,
       });
