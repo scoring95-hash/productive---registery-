@@ -22,6 +22,7 @@ export interface OpenJarvisProbeResult {
 export const OPENJARVIS_CONFIG_KEY = 'productive_registry_openjarvis_v1';
 export const DEFAULT_OPENJARVIS_URL = 'http://127.0.0.1:8000';
 export const DEFAULT_OLLAMA_URL = 'http://127.0.0.1:11434';
+export const DEFAULT_LITERT_LM_URL = 'http://127.0.0.1:9379';
 
 export function loadOpenJarvisConfig(): OpenJarvisConfig {
   try {
@@ -183,7 +184,11 @@ export async function probeOpenJarvis(rawBaseUrl: string): Promise<OpenJarvisPro
   const timer = window.setTimeout(() => controller.abort(), 5000);
 
   try {
-    let serviceName = baseUrl.includes(':11434') ? 'Ollama' : 'OpenJarvis';
+    let serviceName = baseUrl.includes(':11434')
+      ? 'Ollama'
+      : baseUrl.includes(':9379')
+        ? 'Google AI Edge (LiteRT-LM)'
+        : 'OpenJarvis';
     let healthOk = false;
 
     try {

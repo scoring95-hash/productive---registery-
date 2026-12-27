@@ -19,6 +19,7 @@ import { useStudy } from '../../context/StudyContext';
 import { loadLocalCustomNotes } from '../../utils/notebookEngine';
 import {
   buildShellSafeJarvisAskCommand,
+  DEFAULT_LITERT_LM_URL,
   DEFAULT_OLLAMA_URL,
   DEFAULT_OPENJARVIS_URL,
   detectAddressSpace,
@@ -35,6 +36,7 @@ const OJ_INSTALL_MAC_LINUX =
   'curl -fsSL https://open-jarvis.github.io/OpenJarvis/install.sh | bash';
 const OJ_INSTALL_WIN =
   'irm https://open-jarvis.github.io/OpenJarvis/install.ps1 | iex';
+const LITERT_SERVE_CMD = 'pip install litert-lm && litert-lm serve';
 const OJ_COMMANDS = [
   { label: 'Verify setup & local models', cmd: 'jarvis doctor' },
   { label: 'Launch OpenJarvis Desktop GUI', cmd: 'jarvis gui' },
@@ -342,6 +344,20 @@ export function DesktopAppTab({
             >
               Ollama App
             </button>
+            <button
+              type="button"
+              onClick={() => {
+                setBaseUrl(DEFAULT_LITERT_LM_URL);
+                persistConfig(DEFAULT_LITERT_LM_URL, selectedModel, isDefaultProvider);
+              }}
+              className={`pr-pill border px-2.5 py-1 text-[11px] font-medium cursor-pointer ${
+                baseUrl === DEFAULT_LITERT_LM_URL
+                  ? 'border-primary bg-primary text-primary-ink'
+                  : 'border-line bg-canvas text-ink-secondary'
+              }`}
+            >
+              Google AI Edge (LiteRT-LM)
+            </button>
           </div>
 
           <div className="flex flex-col gap-2 sm:flex-row">
@@ -525,6 +541,27 @@ export function DesktopAppTab({
             <pre className="pr-control overflow-x-auto px-3 py-2 font-mono text-[11px] text-ink">
               {OJ_INSTALL_WIN}
             </pre>
+          </div>
+
+          <div className="space-y-2">
+            <div className="flex items-center justify-between">
+              <p className="text-xs font-semibold text-ink">Google AI Edge Gallery Models (LiteRT-LM)</p>
+              <button
+                type="button"
+                onClick={() =>
+                  void copyText('litert-cmd', LITERT_SERVE_CMD, 'LiteRT-LM command copied.')
+                }
+                className="inline-flex items-center gap-1 text-[11px] font-medium text-primary cursor-pointer"
+              >
+                <Copy className="h-3 w-3" /> {copiedKey === 'litert-cmd' ? 'Copied' : 'Copy'}
+              </button>
+            </div>
+            <pre className="pr-control overflow-x-auto px-3 py-2 font-mono text-[11px] text-ink">
+              {LITERT_SERVE_CMD}
+            </pre>
+            <p className="text-[10px] leading-snug text-ink-muted">
+              Runs the same <code className="font-mono">.litertlm</code> / Gemma models used by AI Edge Gallery locally on port <code className="font-mono">9379</code>.
+            </p>
           </div>
 
           <div className="pr-card bg-canvas p-3 space-y-1 text-xs">
