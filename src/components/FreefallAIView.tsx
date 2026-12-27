@@ -1,5 +1,6 @@
 import React, { useCallback, useState } from 'react';
 import {
+  AudioLines,
   BookOpen,
   Bot,
   Cpu,
@@ -18,6 +19,7 @@ export function FreefallAIView() {
   const { state } = useStudy();
   const [mode, setMode] = useState<HubMode>('chat');
   const [briefingSignal, setBriefingSignal] = useState(0);
+  const [voiceSignal, setVoiceSignal] = useState(0);
 
   const ws = state.settings.workspace;
   const aiLabel = ws.navLabels.ai || 'AI';
@@ -32,6 +34,15 @@ export function FreefallAIView() {
     setBriefingSignal(0);
   }, []);
 
+  const handleOpenVoiceChat = useCallback(() => {
+    setMode('chat');
+    setVoiceSignal(Date.now());
+  }, []);
+
+  const handleVoiceConsumed = useCallback(() => {
+    setVoiceSignal(0);
+  }, []);
+
   const tabs: Array<{
     id: HubMode;
     label: string;
@@ -41,7 +52,7 @@ export function FreefallAIView() {
     { id: 'chat', label: 'Assistant', icon: Bot },
     { id: 'youtube', label: 'YouTube', icon: Youtube, count: youtubeCount },
     { id: 'notebooklm', label: 'NotebookLM', icon: BookOpen },
-    { id: 'openjarvis', label: 'OpenJarvis', icon: Cpu },
+    { id: 'openjarvis', label: 'Local AI', icon: Cpu },
   ];
 
   return (
@@ -53,17 +64,27 @@ export function FreefallAIView() {
               {aiLabel}
             </h1>
             <p className="mt-0.5 text-xs text-ink-secondary">
-              Unified free-first workspace combining YouTube Focus, local NotebookLM studio, and OpenJarvis.
+              Free-first AI hub with hands-free Voice Chat, YouTube Focus, NotebookLM Studio, and on-device Local AI.
             </p>
           </div>
-          <button
-            type="button"
-            onClick={handleDailyBriefing}
-            className="pr-btn-radius inline-flex items-center gap-1.5 border border-primary bg-primary px-3 py-1.5 text-xs font-semibold text-primary-ink hover:opacity-90 cursor-pointer"
-          >
-            <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>Daily Briefing</span>
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={handleOpenVoiceChat}
+              className="pr-btn-radius inline-flex items-center gap-1.5 border border-line-strong bg-surface px-3 py-1.5 text-xs font-semibold text-ink hover:border-primary hover:bg-primary-soft cursor-pointer"
+            >
+              <AudioLines className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
+              <span>Voice Chat</span>
+            </button>
+            <button
+              type="button"
+              onClick={handleDailyBriefing}
+              className="pr-btn-radius inline-flex items-center gap-1.5 border border-primary bg-primary px-3 py-1.5 text-xs font-semibold text-primary-ink hover:opacity-90 cursor-pointer"
+            >
+              <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Daily Briefing</span>
+            </button>
+          </div>
         </div>
 
         <nav
@@ -101,6 +122,8 @@ export function FreefallAIView() {
         <AiAssistantTab
           briefingSignal={briefingSignal}
           onBriefingConsumed={handleBriefingConsumed}
+          voiceOpenSignal={voiceSignal}
+          onVoiceSignalConsumed={handleVoiceConsumed}
           onOpenOpenJarvis={() => setMode('openjarvis')}
           onOpenNotebookLM={() => setMode('notebooklm')}
         />

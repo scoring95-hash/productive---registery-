@@ -1,4 +1,4 @@
-export type AiProviderId = 'local-coach' | 'openjarvis' | 'server-gemini';
+export type AiProviderId = 'local-coach' | 'browser-edge' | 'openjarvis' | 'server-gemini';
 export type LnaSpace = 'loopback' | 'local' | 'public';
 export type LnaPermissionName = 'loopback-network' | 'local-network';
 export type LnaPermissionState = 'granted' | 'prompt' | 'denied';
@@ -22,6 +22,7 @@ export interface OpenJarvisProbeResult {
 export const OPENJARVIS_CONFIG_KEY = 'productive_registry_openjarvis_v1';
 export const DEFAULT_OPENJARVIS_URL = 'http://127.0.0.1:8000';
 export const DEFAULT_OLLAMA_URL = 'http://127.0.0.1:11434';
+export const DEFAULT_LITERT_LM_URL = 'http://127.0.0.1:9379';
 
 export function loadOpenJarvisConfig(): OpenJarvisConfig {
   try {
@@ -31,7 +32,9 @@ export function loadOpenJarvisConfig(): OpenJarvisConfig {
     }
     const parsed = JSON.parse(raw) as Partial<OpenJarvisConfig>;
     const provider: AiProviderId =
-      parsed.provider === 'openjarvis' || parsed.provider === 'server-gemini'
+      parsed.provider === 'browser-edge' ||
+      parsed.provider === 'openjarvis' ||
+      parsed.provider === 'server-gemini'
         ? parsed.provider
         : 'local-coach';
     return {
@@ -183,7 +186,11 @@ export async function probeOpenJarvis(rawBaseUrl: string): Promise<OpenJarvisPro
   const timer = window.setTimeout(() => controller.abort(), 5000);
 
   try {
-    let serviceName = baseUrl.includes(':11434') ? 'Ollama' : 'OpenJarvis';
+    let serviceName = baseUrl.includes(':11434')
+      ? 'Ollama'
+      : baseUrl.includes(':9379')
+        ? 'Google AI Edge (LiteRT-LM)'
+        : 'OpenJarvis';
     let healthOk = false;
 
     try {

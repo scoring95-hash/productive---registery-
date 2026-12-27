@@ -20,6 +20,39 @@ const FreefallAIView = React.lazy(() =>
   import('./components/FreefallAIView').then((m) => ({ default: m.FreefallAIView }))
 );
 
+class AiErrorBoundary extends React.Component<
+  { children: React.ReactNode },
+  { hasError: boolean }
+> {
+  constructor(props: { children: React.ReactNode }) {
+    super(props);
+    this.state = { hasError: false };
+  }
+  static getDerivedStateFromError() {
+    return { hasError: true };
+  }
+  render() {
+    if (this.state.hasError) {
+      return (
+        <div className="pr-panel p-8 text-center space-y-3">
+          <p className="text-sm font-semibold text-ink">Could not load the AI tab right now.</p>
+          <p className="text-xs text-ink-secondary">
+            Check your connection and tap below to try again.
+          </p>
+          <button
+            type="button"
+            onClick={() => this.setState({ hasError: false })}
+            className="pr-btn-radius border border-primary bg-primary px-4 py-2 text-xs font-semibold text-primary-ink cursor-pointer"
+          >
+            Try Again
+          </button>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
+
 function StudyShell() {
   const { state, activeTab, storageWarning } = useStudy();
   const [quickAiOpen, setQuickAiOpen] = useState(false);
@@ -37,8 +70,20 @@ function StudyShell() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, []);
 
+  useEffect(() => {
+    const tabTitle = ws.navLabels[activeTab] || activeTab;
+    document.title = `${tabTitle} | ${appName}`;
+  }, [activeTab, appName, ws.navLabels]);
+
   return (
     <div className="flex min-h-screen flex-col text-ink transition-colors duration-200">
+      <a
+        href="#main-content"
+        className="visually-hidden fixed left-3 top-3 z-50 pr-btn-radius border border-primary bg-primary px-3 py-2 text-xs font-semibold text-primary-ink shadow-md"
+      >
+        Skip to main content
+      </a>
+
       <TopBar onOpenQuickAi={() => setQuickAiOpen(true)} />
 
       {storageWarning && (
@@ -56,22 +101,28 @@ function StudyShell() {
         </div>
       )}
 
-      <main className="mx-auto w-full max-w-[1560px] flex-1 px-4 py-4 sm:px-7 sm:py-5">
+      <main
+        id="main-content"
+        tabIndex={-1}
+        className="mx-auto w-full max-w-[1560px] flex-1 px-4 py-4 sm:px-7 sm:py-5 outline-none"
+      >
         {activeTab === 'today' && <TodayView />}
         {activeTab === 'syllabus' && <SyllabusRoadmapView />}
         {activeTab === 'tests' && <TestsErrorLogView />}
         {activeTab === 'grill' && <GrillMeView />}
         {activeTab === 'ai' && (
-          <Suspense
-            fallback={
-              <div className="pr-panel flex items-center justify-center gap-2 p-10 text-xs text-ink-secondary">
-                <Loader2 className="h-4 w-4 animate-spin text-primary" aria-hidden="true" />
-                <span>Loading {ws.navLabels.ai || 'AI'}…</span>
-              </div>
-            }
-          >
-            <FreefallAIView />
-          </Suspense>
+          <AiErrorBoundary>
+            <Suspense
+              fallback={
+                <div className="pr-panel flex items-center justify-center gap-2 p-10 text-xs text-ink-secondary">
+                  <Loader2 className="h-4 w-4 animate-spin text-primary" aria-hidden="true" />
+                  <span>Loading {ws.navLabels.ai || 'AI'}…</span>
+                </div>
+              }
+            >
+              <FreefallAIView />
+            </Suspense>
+          </AiErrorBoundary>
         )}
         {activeTab === 'customize' && <CustomizeView />}
       </main>
