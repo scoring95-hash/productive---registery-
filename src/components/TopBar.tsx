@@ -1,5 +1,5 @@
 import React from 'react';
-import { Moon, Pause, Play, Plus, Sun } from 'lucide-react';
+import { Moon, Pause, Play, Plus, Sparkles, Sun } from 'lucide-react';
 import { NavTab } from '../types/study';
 import { useStudy } from '../context/StudyContext';
 import { isDarkTheme, normalizeThemeId } from '../data/themes';
@@ -14,7 +14,7 @@ function makeShortLabel(label: string): string {
   return beforeParen.length > 14 ? `${beforeParen.slice(0, 12)}…` : beforeParen;
 }
 
-export function TopBar() {
+export function TopBar({ onOpenQuickAi }: { onOpenQuickAi?: () => void }) {
   const {
     state,
     activeTab,
@@ -32,7 +32,7 @@ export function TopBar() {
   const dark = isDarkTheme(normalizeThemeId(state.settings.theme));
 
   const navItems = TAB_ORDER.map((id) => {
-    const rawLabel = ws.navLabels[id] || (id === 'ai' ? 'Freefall AI' : id);
+    const rawLabel = ws.navLabels[id] || (id === 'ai' ? 'AI' : id);
     return {
       id,
       label: rawLabel,
@@ -72,7 +72,7 @@ export function TopBar() {
                 type="button"
                 aria-current={active ? 'page' : undefined}
                 onClick={() => setActiveTab(item.id)}
-                className={`pr-btn-radius border px-3 py-1.5 font-mono text-[11px] tracking-[0.04em] whitespace-nowrap shrink-0 transition-all cursor-pointer ${
+                className={`pr-btn-radius border px-2.5 xl:px-3 py-1.5 font-mono text-[11px] tracking-[0.04em] whitespace-nowrap shrink-0 transition-all cursor-pointer ${
                   active
                     ? 'hud-glow-btn border-primary bg-primary font-bold text-primary-ink'
                     : 'border-transparent text-ink-secondary hover:text-ink hover:bg-surface'
@@ -115,6 +115,18 @@ export function TopBar() {
                 )}
               </button>
             </div>
+          )}
+
+          {onOpenQuickAi && (
+            <button
+              type="button"
+              onClick={onOpenQuickAi}
+              aria-label="Quick AI command"
+              title={`Ask ${ws.navLabels.ai || 'AI'} (Ctrl/Cmd + J)`}
+              className="pr-btn-radius inline-flex h-8 w-8 items-center justify-center border border-line bg-surface text-primary transition-colors hover:border-primary hover:bg-primary-soft cursor-pointer"
+            >
+              <Sparkles className="h-3.5 w-3.5" />
+            </button>
           )}
 
           <button

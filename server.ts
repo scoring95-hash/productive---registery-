@@ -292,18 +292,69 @@ async function startServer() {
   const app = express();
   app.use(express.json({ limit: '4mb' }));
 
+  // Lightweight bounded TTL caches for instant repeat YouTube loads & searches
+  type CachedMeta = {
+    videoId: string;
+    url: string;
+    title: string;
+    author: string;
+    thumbnailUrl: string;
+  };
+  const oembedCache = new Map<string, { exp: number; data: CachedMeta }>();
+  const searchCache = new Map<string, { exp: number; data: CachedMeta[] }>();
+
+  const setBounded = <T,>(map: Map<string, { exp: number; data: T }>, key: string, data: T, ttlMs: number, maxSize: number) => {
+    if (map.size >= maxSize) {
+      const oldest = map.keys().next().value;
+      if (oldest) map.delete(oldest);
+    }
+    map.set(key, { exp: Date.now() + ttlMs, data });
+  };
+
+  const fetchYouTubeMeta = async (videoId: string, timeoutMs = 6000): Promise<CachedMeta | null> => {
+    const cached = oembedCache.get(videoId);
+    if (cached && cached.exp > Date.now()) return cached.data;
+
+    const canonicalUrl = `https://www.youtube.com/watch?v=${videoId}`;
+    const oembedUrl = `https://www.youtube.com/oembed?url=${encodeURIComponent(canonicalUrl)}&format=json`;
+    try {
+      const resp = await fetch(oembedUrl, {
+        headers: { 'User-Agent': 'ProductiveRegistry/1.0' },
+        signal: AbortSignal.timeout(timeoutMs),
+      });
+      if (!resp.ok) return null;
+      const meta = (await resp.json()) as {
+        title?: string;
+        author_name?: string;
+        thumbnail_url?: string;
+      };
+      if (!meta.title) return null;
+      const data: CachedMeta = {
+        videoId,
+        url: canonicalUrl,
+        title: meta.title,
+        author: meta.author_name || 'YouTube Creator',
+        thumbnailUrl: meta.thumbnail_url || `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`,
+      };
+      setBounded(oembedCache, videoId, data, 24 * 60 * 60 * 1000, 200);
+      return data;
+    } catch {
+      return null;
+    }
+  };
+
   app.get('/api/health', (_req: Request, res: Response) => {
     res.json({
       ok: true,
-      service: 'productive-registry-freefall-bridge',
+      service: 'productive-registry-ai',
       geminiConfigured: Boolean(process.env.GEMINI_API_KEY?.trim()),
     });
   });
 
-  // 1. Freefall AI Chat + Safe Function-Calling Action Proposals
+  // 1. AI Assistant Chat + Safe Function-Calling Action Proposals
   app.post('/api/ai/chat', async (req: Request, res: Response) => {
     try {
-      const { message, history, workspaceContext, dryRun } = req.body ?? {};
+      const { message, history, workspaceContext, dryRun, assistantMode } = req.body ?? {};
       if (typeof message !== 'string' || !message.trim()) {
         res.status(400).json({ error: 'Please enter a message or voice command.' });
         return;
@@ -315,15 +366,31 @@ async function startServer() {
           ? JSON.stringify(workspaceContext).slice(0, 12000)
           : '{}';
 
+      const modeGuidance: Record<string, string> = {
+        coach:
+          'Mode: Focus Coach. Prioritize the highest-impact 1–3 actions, protect energy/sleep, and give a crisp step-by-step plan.',
+        quiz:
+          'Mode: Quiz Tutor. Test the user with sharp active-recall questions, give quick feedback, and offer to save strong flashcards.',
+        simple:
+          'Mode: Explain Simple. Use plain everyday language, short sentences, and relatable analogies with zero unnecessary jargon.',
+        general:
+          'Mode: General Assistant. Be calm, concise, well-structured, and practical for both students and non-tech users.',
+      };
+      const selectedMode =
+        typeof assistantMode === 'string' && assistantMode in modeGuidance
+          ? assistantMode
+          : 'general';
+
       const systemInstruction = [
-        'You are Freefall AI, the built-in voice & study assistant inside Productive Registry (inspired by the open-source Freefall desktop agent github.com/walidboulanouar/freefall).',
-        'Be concise, calm, practical, and easy to understand for both students and non-tech users.',
+        'You are the built-in AI assistant inside Productive Registry.',
+        modeGuidance[selectedMode],
+        'Format responses cleanly with short paragraphs, bold labels, or bullet points so they are effortless to scan.',
         'When the user asks to log a session, add a roadmap chapter/task, record an error/mistake, create a Grill Me flashcard, schedule a test, toggle MVD mode, or update Tech/AI minutes, call the matching tool function.',
-        'Every tool call is shown to the user as a confirmation card before executing (safety-first, just like Freefall Desktop).',
+        'Every tool call is shown to the user as a confirmation card before executing.',
         dryRun
           ? 'Dry-Run Mode is ON: clearly mention that proposed actions are previews and will not be applied unless the user switches Dry-Run off or clicks Confirm.'
           : 'Confirm proposed actions clearly in plain English after calling tools.',
-        'If the user mentions YouTube or NotebookLM, reference their saved YouTube Library & NotebookLM Source Pack context when relevant. Remember NotebookLM has no public sync API—guide them to use the built-in NotebookLM Source Pack export/import workflow.',
+        'If the user mentions YouTube or NotebookLM, reference their saved YouTube Library & NotebookLM Source Pack context when relevant. Remember NotebookLM has no public sync API—guide them to use the built-in NotebookLM export/import tabs.',
         `Current Workspace Context JSON: ${contextStr}`,
       ].join('\n\n');
 
@@ -340,7 +407,7 @@ async function startServer() {
         : [];
 
       const historyText = safeHistory
-        .map((m) => `${m.role === 'user' ? 'User' : 'Freefall AI'}: ${m.content.trim()}`)
+        .map((m) => `${m.role === 'user' ? 'User' : 'AI'}: ${m.content.trim()}`)
         .join('\n');
 
       const composedInput = historyText
@@ -352,6 +419,9 @@ async function startServer() {
         input: composedInput,
         system_instruction: systemInstruction,
         tools: WORKSPACE_TOOLS,
+        generation_config: {
+          thinking_level: selectedMode === 'coach' ? 'medium' : 'low',
+        },
         store: false,
       });
 
@@ -406,13 +476,8 @@ async function startServer() {
       }
 
       const canonicalUrl = `https://www.youtube.com/watch?v=${videoId}`;
-      const oembedUrl = `https://www.youtube.com/oembed?url=${encodeURIComponent(canonicalUrl)}&format=json`;
-      const response = await fetch(oembedUrl, {
-        headers: { 'User-Agent': 'ProductiveRegistry/1.0' },
-        signal: AbortSignal.timeout(8000),
-      });
-
-      if (!response.ok) {
+      const meta = await fetchYouTubeMeta(videoId, 8000);
+      if (!meta) {
         res.json({
           videoId,
           url: canonicalUrl,
@@ -422,23 +487,82 @@ async function startServer() {
         });
         return;
       }
-
-      const data = (await response.json()) as {
-        title?: string;
-        author_name?: string;
-        thumbnail_url?: string;
-      };
-
-      res.json({
-        videoId,
-        url: canonicalUrl,
-        title: data.title || `YouTube Video (${videoId})`,
-        author: data.author_name || 'YouTube Creator',
-        thumbnailUrl:
-          data.thumbnail_url || `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`,
-      });
+      res.json(meta);
     } catch (err) {
       res.status(500).json({ error: formatErrorMessage(err) });
+    }
+  });
+
+  // 2b. Search real YouTube lectures using Google Search grounding + oEmbed verification
+  app.post('/api/youtube/search', async (req: Request, res: Response) => {
+    try {
+      const { query, subject } = req.body ?? {};
+      if (typeof query !== 'string' || query.trim().length < 2) {
+        res.status(400).json({ error: 'Please enter a topic to search on YouTube.' });
+        return;
+      }
+
+      const cacheKey = `${String(subject || '').trim().toLowerCase()}::${query.trim().toLowerCase()}`;
+      const cachedSearch = searchCache.get(cacheKey);
+      if (cachedSearch && cachedSearch.exp > Date.now()) {
+        res.json({ results: cachedSearch.data, cached: true });
+        return;
+      }
+
+      const ai = getGeminiClient();
+      const searchPrompt = [
+        `Find up to 6 real, high-quality YouTube videos for this topic.`,
+        `Topic: ${query.trim()}`,
+        subject ? `Subject/Context: ${subject}` : '',
+        `Include direct https://www.youtube.com/watch?v=... links from reputable educational channels.`,
+      ]
+        .filter(Boolean)
+        .join('\n');
+
+      const interaction = await ai.interactions.create({
+        model: MODEL_FAST,
+        input: searchPrompt,
+        tools: [{ type: 'google_search' }],
+        generation_config: { thinking_level: 'low' },
+        store: false,
+      });
+
+      const steps = (interaction.steps ?? []) as InteractionStep[];
+      const citations = extractCitations(steps);
+      const rawText = interaction.output_text ?? '';
+
+      const candidateIds: string[] = [];
+      const seen = new Set<string>();
+      const pushUrl = (raw: string) => {
+        const vid = extractYouTubeVideoId(raw);
+        if (vid && !seen.has(vid)) {
+          seen.add(vid);
+          candidateIds.push(vid);
+        }
+      };
+
+      for (const c of citations) pushUrl(c.url);
+      const urlMatches = rawText.match(/https?:\/\/(?:www\.|m\.)?(?:youtube\.com\/watch\?[^\s)"'>]+|youtu\.be\/[A-Za-z0-9_-]{11})/gi) ?? [];
+      for (const m of urlMatches) pushUrl(m);
+
+      const topIds = candidateIds.slice(0, 5);
+      if (topIds.length === 0) {
+        res.json({
+          results: [],
+          note: 'No direct YouTube video links were returned for that search. Try a slightly more specific topic name.',
+        });
+        return;
+      }
+
+      const rawResults = await Promise.all(topIds.map((id) => fetchYouTubeMeta(id, 5000)));
+      const verified = rawResults.filter((r): r is CachedMeta => r !== null);
+      if (verified.length > 0) {
+        setBounded(searchCache, cacheKey, verified, 15 * 60 * 1000, 80);
+      }
+
+      res.json({ results: verified });
+    } catch (err) {
+      res.status(getErrorStatus(err)).json({ error: formatErrorMessage(err) });
     }
   });
 

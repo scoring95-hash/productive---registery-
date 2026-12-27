@@ -3,27 +3,43 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React from 'react';
-import { AlertTriangle } from 'lucide-react';
+import React, { Suspense, useEffect, useState } from 'react';
+import { AlertTriangle, Loader2 } from 'lucide-react';
 import { StudyProvider, useStudy } from './context/StudyContext';
 import { TopBar } from './components/TopBar';
 import { TodayView } from './components/TodayView';
 import { SyllabusRoadmapView } from './components/SyllabusRoadmapView';
 import { TestsErrorLogView } from './components/TestsErrorLogView';
 import { GrillMeView } from './components/GrillMeView';
-import { FreefallAIView } from './components/FreefallAIView';
 import { CustomizeView } from './components/CustomizeView';
 import { QuickLogModal } from './components/QuickLogModal';
+import { FreefallQuickModal } from './components/FreefallQuickModal';
 import { Toast } from './components/Toast';
+
+const FreefallAIView = React.lazy(() =>
+  import('./components/FreefallAIView').then((m) => ({ default: m.FreefallAIView }))
+);
 
 function StudyShell() {
   const { state, activeTab, storageWarning } = useStudy();
+  const [quickAiOpen, setQuickAiOpen] = useState(false);
   const ws = state.settings.workspace;
   const appName = ws.appName || 'Productive Registry';
 
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'j') {
+        e.preventDefault();
+        setQuickAiOpen((prev) => !prev);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
+
   return (
     <div className="flex min-h-screen flex-col text-ink transition-colors duration-200">
-      <TopBar />
+      <TopBar onOpenQuickAi={() => setQuickAiOpen(true)} />
 
       {storageWarning && (
         <div
@@ -45,7 +61,18 @@ function StudyShell() {
         {activeTab === 'syllabus' && <SyllabusRoadmapView />}
         {activeTab === 'tests' && <TestsErrorLogView />}
         {activeTab === 'grill' && <GrillMeView />}
-        {activeTab === 'ai' && <FreefallAIView />}
+        {activeTab === 'ai' && (
+          <Suspense
+            fallback={
+              <div className="pr-panel flex items-center justify-center gap-2 p-10 text-xs text-ink-secondary">
+                <Loader2 className="h-4 w-4 animate-spin text-primary" aria-hidden="true" />
+                <span>Loading {ws.navLabels.ai || 'AI'}…</span>
+              </div>
+            }
+          >
+            <FreefallAIView />
+          </Suspense>
+        )}
         {activeTab === 'customize' && <CustomizeView />}
       </main>
 
@@ -57,11 +84,12 @@ function StudyShell() {
             {ws.profileTag ? ` · ${ws.profileTag}` : ''}
             {ws.features.showPeosStrip ? ' · Discipline Active' : ''}
           </span>
-          <span>Stored locally in browser · Ctrl/Cmd + K for Quick Log</span>
+          <span>Stored locally · Ctrl/Cmd + K Quick Log · Ctrl/Cmd + J Ask AI</span>
         </div>
       </footer>
 
       <QuickLogModal />
+      <FreefallQuickModal open={quickAiOpen} onClose={() => setQuickAiOpen(false)} />
       <Toast />
     </div>
   );

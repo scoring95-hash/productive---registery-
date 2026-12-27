@@ -536,9 +536,9 @@ export function CustomizeView() {
           <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-6">
             {(['today', 'syllabus', 'tests', 'grill', 'ai', 'customize'] as NavTab[]).map((tab) => (
               <label key={tab} className="space-y-1 text-[11px] text-ink-secondary capitalize">
-                <span>{tab === 'ai' ? 'AI hub tab' : `${tab} tab`}</span>
+                <span>{tab === 'ai' ? 'AI tab' : `${tab} tab`}</span>
                 <input
-                  value={ws.navLabels[tab] || (tab === 'ai' ? 'Freefall AI' : '')}
+                  value={ws.navLabels[tab] || (tab === 'ai' ? 'AI' : '')}
                   onChange={(e) => updateNavLabels({ [tab]: e.target.value })}
                   className="pr-control w-full px-2.5 py-1.5 text-xs"
                 />

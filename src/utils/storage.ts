@@ -309,6 +309,12 @@ export function normalizeState(parsed: StudyOSState): StudyOSState {
         navLabels: {
           ...def.settings.workspace.navLabels,
           ...(parsedWs?.navLabels || {}),
+          ai:
+            parsedWs?.navLabels?.ai &&
+            parsedWs.navLabels.ai.trim() !== '' &&
+            parsedWs.navLabels.ai.trim().toLowerCase() !== 'freefall ai'
+              ? parsedWs.navLabels.ai
+              : 'AI',
         },
         statusLabels: {
           ...def.settings.workspace.statusLabels,
