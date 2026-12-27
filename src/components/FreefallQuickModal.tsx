@@ -20,6 +20,7 @@ import {
 import { loadOpenJarvisConfig, sendOpenJarvisChat } from '../utils/openJarvis';
 import { runLocalCoach } from '../utils/localCoach';
 import { loadLocalCustomNotes } from '../utils/notebookEngine';
+import { streamWebEdgeChat } from '../utils/webEdgeAI';
 import { SimpleMarkdown } from './SimpleMarkdown';
 import {
   getSpeechRecognitionCtor,
@@ -150,6 +151,14 @@ export function FreefallQuickModal({ open, onClose }: FreefallQuickModalProps) {
         });
         replyText = res.reply;
         proposed = res.actions;
+      } else if (ojConfig.provider === 'browser-edge') {
+        const res = await streamWebEdgeChat({
+          systemPrompt: `You are Gemma running on-device inside Productive Registry. Be concise and practical. Context: ${JSON.stringify(workspaceContext).slice(0, 2200)}`,
+          history: history.map((m) => ({ role: m.role, content: m.content })),
+          prompt: text,
+          signal: controller.signal,
+        });
+        replyText = res.reply;
       } else if (ojConfig.provider === 'openjarvis') {
         const res = await sendOpenJarvisChat({
           baseUrl: ojConfig.baseUrl,

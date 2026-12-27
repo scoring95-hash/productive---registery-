@@ -46,6 +46,11 @@ import {
   saveOpenJarvisConfig,
   sendOpenJarvisChat,
 } from '../../utils/openJarvis';
+import {
+  getWebEdgeSnapshot,
+  streamWebEdgeChat,
+  subscribeWebEdge,
+} from '../../utils/webEdgeAI';
 import { SimpleMarkdown } from '../SimpleMarkdown';
 import {
   downloadTextFile,
@@ -71,11 +76,17 @@ const PROVIDER_META: Record<
     badge: 'FREE · Ready',
     hint: 'Works right now offline — plan days, quiz yourself & log sessions',
   },
+  'browser-edge': {
+    label: 'Tablet AI (Gemma)',
+    short: 'Tablet AI',
+    badge: 'FREE · WebGPU',
+    hint: 'Runs Gemma directly inside Chrome on your tablet — no PC needed',
+  },
   openjarvis: {
-    label: 'OpenJarvis',
-    short: 'OpenJarvis',
+    label: 'PC Server',
+    short: 'PC Server',
     badge: 'FREE · Local',
-    hint: 'Connects to free AI running on your own laptop or PC',
+    hint: 'Connects to OpenJarvis, Ollama, or LiteRT-LM on a laptop/PC',
   },
   'server-gemini': {
     label: 'Gemini Cloud',
@@ -110,6 +121,11 @@ export function AiAssistantTab({
   const [ojConfig, setOjConfig] = useState(() => loadOpenJarvisConfig());
   const [geminiAvailable, setGeminiAvailable] = useState<boolean | null>(null);
   const [geminiModel, setGeminiModel] = useState<'gemini-helium' | 'gemini-4-hydrogen' | 'gemini-4-carbon'>('gemini-helium');
+  const [webEdgeSnap, setWebEdgeSnap] = useState(() => getWebEdgeSnapshot());
+
+  useEffect(() => {
+    return subscribeWebEdge(() => setWebEdgeSnap(getWebEdgeSnapshot()));
+  }, []);
 
   const [assistantMode, setAssistantMode] = useState<AssistantMode>('general');
   const [dryRun, setDryRun] = useState(false);
@@ -347,6 +363,95 @@ export function AiAssistantTab({
         updateActiveMessages((prev) => [...prev, assistantMsg]);
         if (localRes.artifact) {
           setActiveArtifact(localRes.artifact);
+          setArtifactView('preview');
+        }
+        return;
+      }
+
+      if (chosenProvider === 'browser-edge') {
+        const scopedCtx = buildScopedContext();
+        const modeNote: Record<AssistantMode, string> = {
+          general: 'Be calm, concise, and practical.',
+          coach: 'Give a crisp 3-block daily plan in Markdown.',
+          quiz: 'Ask 2–3 short active-recall questions with brief answers.',
+          simple: 'Explain in plain everyday language with zero jargon.',
+        };
+        const sysPrompt = [
+          `You are Gemma running privately on-device inside ${ws.appName}.`,
+          modeNote[chosenMode],
+          `Keep responses compact and helpful.`,
+          `Context JSON: ${JSON.stringify(scopedCtx).slice(0, 2200)}`,
+        ].join('\n\n');
+
+        const msgId = `a-${Date.now()}`;
+        const createdAt = new Date().toISOString();
+        let placeholderAdded = false;
+
+        const edgeRes = await streamWebEdgeChat({
+          systemPrompt: sysPrompt,
+          history: historySnapshot.slice(-4).map((m) => ({
+            role: m.role,
+            content: m.content,
+          })),
+          prompt,
+          signal: controller.signal,
+          onDelta: (partial) => {
+            if (!placeholderAdded) {
+              placeholderAdded = true;
+              updateActiveMessages((prev) => [
+                ...prev,
+                {
+                  id: msgId,
+                  role: 'assistant',
+                  provider: 'browser-edge',
+                  model: webEdgeSnap.loadedLabel || 'Gemma WebGPU',
+                  content: partial,
+                  createdAt,
+                },
+              ]);
+            } else {
+              updateActiveMessages((prev) =>
+                prev.map((m) => (m.id === msgId ? { ...m, content: partial } : m))
+              );
+            }
+          },
+        });
+
+        const artifact: LocalArtifact | undefined =
+          edgeRes.reply.length > 260 && /^#+\s|\n-\s|\n\d\.\s/m.test(edgeRes.reply)
+            ? {
+                id: `we-art-${Date.now()}`,
+                title: prompt.slice(0, 38) || 'On-Device Reply',
+                kind: chosenMode === 'quiz' ? 'quiz' : chosenMode === 'coach' ? 'plan' : 'notes',
+                markdown: edgeRes.reply,
+              }
+            : undefined;
+
+        if (!placeholderAdded) {
+          updateActiveMessages((prev) => [
+            ...prev,
+            {
+              id: msgId,
+              role: 'assistant',
+              provider: 'browser-edge',
+              model: edgeRes.modelUsed,
+              content: edgeRes.reply,
+              artifact,
+              createdAt,
+            },
+          ]);
+        } else {
+          updateActiveMessages((prev) =>
+            prev.map((m) =>
+              m.id === msgId
+                ? { ...m, content: edgeRes.reply, model: edgeRes.modelUsed, artifact }
+                : m
+            )
+          );
+        }
+
+        if (artifact) {
+          setActiveArtifact(artifact);
           setArtifactView('preview');
         }
         return;
@@ -634,9 +739,17 @@ export function AiAssistantTab({
               AI Engine
             </p>
             <div className="space-y-1">
-              {(['local-coach', 'openjarvis', 'server-gemini'] as AiProviderId[]).map((pid) => {
+              {(['local-coach', 'browser-edge', 'openjarvis', 'server-gemini'] as AiProviderId[]).map((pid) => {
                 const meta = PROVIDER_META[pid];
                 const active = provider === pid;
+                const badgeText =
+                  pid === 'server-gemini' && geminiAvailable === false
+                    ? 'Key Off'
+                    : pid === 'browser-edge'
+                      ? webEdgeSnap.status === 'ready'
+                        ? 'Loaded'
+                        : 'Load in Tab'
+                      : meta.badge;
                 return (
                   <button
                     key={pid}
@@ -652,15 +765,13 @@ export function AiAssistantTab({
                     <div className="flex items-center justify-between gap-1.5">
                       <span className="text-xs font-semibold">{meta.label}</span>
                       <span
-                        className={`rounded-full px-1.5 py-0.5 text-[9px] font-semibold ${
+                        className={`rounded-full px-1.5 py-0.5 text-[9px] font-semibold whitespace-nowrap ${
                           active
                             ? 'bg-primary text-primary-ink'
                             : 'bg-surface-muted text-ink-muted'
                         }`}
                       >
-                        {pid === 'server-gemini' && geminiAvailable === false
-                          ? 'Key Off'
-                          : meta.badge}
+                        {badgeText}
                       </span>
                     </div>
                     <p className="mt-1 text-[10px] leading-snug text-ink-muted">
@@ -670,6 +781,15 @@ export function AiAssistantTab({
                 );
               })}
             </div>
+            {provider === 'browser-edge' && webEdgeSnap.status !== 'ready' && onOpenOpenJarvis && (
+              <button
+                type="button"
+                onClick={onOpenOpenJarvis}
+                className="pr-btn-radius w-full border border-primary bg-primary-soft px-2.5 py-1.5 text-[11px] font-semibold text-primary hover:bg-primary hover:text-primary-ink cursor-pointer"
+              >
+                Load Gemma on Tablet →
+              </button>
+            )}
             {provider === 'server-gemini' && (
               <label className="block space-y-1 pt-1 text-[10px] text-ink-muted">
                 <span>Cloud Model</span>
@@ -900,11 +1020,13 @@ export function AiAssistantTab({
             const isLast = idx === messages.length - 1;
             const provBadge =
               msg.role === 'assistant' && msg.provider
-                ? msg.provider === 'openjarvis'
-                  ? `OpenJarvis${msg.model ? ` · ${msg.model}` : ''}`
-                  : msg.provider === 'server-gemini'
-                    ? 'Gemini'
-                    : 'Local Coach · Free'
+                ? msg.provider === 'browser-edge'
+                  ? `Tablet AI${msg.model ? ` · ${msg.model}` : ''}`
+                  : msg.provider === 'openjarvis'
+                    ? `PC Server${msg.model ? ` · ${msg.model}` : ''}`
+                    : msg.provider === 'server-gemini'
+                      ? 'Gemini'
+                      : 'Local Coach · Free'
                 : null;
 
             return (
@@ -923,7 +1045,7 @@ export function AiAssistantTab({
                 >
                   {provBadge && (
                     <div className="mb-1.5 flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-[0.06em] text-ink-muted">
-                      {msg.provider === 'openjarvis' ? (
+                      {msg.provider === 'openjarvis' || msg.provider === 'browser-edge' ? (
                         <Cpu className="h-3 w-3 text-primary" />
                       ) : (
                         <Sparkles className="h-3 w-3 text-primary" />
@@ -961,13 +1083,13 @@ export function AiAssistantTab({
                           Run with Local Coach (Free)
                         </button>
                       )}
-                      {msg.provider === 'openjarvis' && onOpenOpenJarvis && (
+                      {(msg.provider === 'browser-edge' || msg.provider === 'openjarvis') && onOpenOpenJarvis && (
                         <button
                           type="button"
                           onClick={onOpenOpenJarvis}
                           className="pr-btn-radius inline-flex items-center gap-1 border border-line bg-surface px-2.5 py-1 text-[11px] font-medium text-ink cursor-pointer"
                         >
-                          OpenJarvis Settings
+                          {msg.provider === 'browser-edge' ? 'Load Model on Tablet' : 'Local AI Settings'}
                         </button>
                       )}
                     </div>
@@ -1103,9 +1225,11 @@ export function AiAssistantTab({
             <div className="flex items-center gap-2 px-1 text-xs text-ink-secondary">
               <Loader2 className="h-3.5 w-3.5 animate-spin text-primary" />
               <span>
-                {provider === 'openjarvis'
-                  ? 'Waiting for local OpenJarvis…'
-                  : 'Generating response…'}
+                {provider === 'browser-edge'
+                  ? 'Generating on tablet GPU…'
+                  : provider === 'openjarvis'
+                    ? 'Waiting for local PC server…'
+                    : 'Generating response…'}
               </span>
             </div>
           )}

@@ -1,4 +1,4 @@
-export type AiProviderId = 'local-coach' | 'openjarvis' | 'server-gemini';
+export type AiProviderId = 'local-coach' | 'browser-edge' | 'openjarvis' | 'server-gemini';
 export type LnaSpace = 'loopback' | 'local' | 'public';
 export type LnaPermissionName = 'loopback-network' | 'local-network';
 export type LnaPermissionState = 'granted' | 'prompt' | 'denied';
@@ -32,7 +32,9 @@ export function loadOpenJarvisConfig(): OpenJarvisConfig {
     }
     const parsed = JSON.parse(raw) as Partial<OpenJarvisConfig>;
     const provider: AiProviderId =
-      parsed.provider === 'openjarvis' || parsed.provider === 'server-gemini'
+      parsed.provider === 'browser-edge' ||
+      parsed.provider === 'openjarvis' ||
+      parsed.provider === 'server-gemini'
         ? parsed.provider
         : 'local-coach';
     return {

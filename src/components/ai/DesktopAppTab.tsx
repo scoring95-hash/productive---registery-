@@ -31,6 +31,7 @@ import {
 } from '../../utils/openJarvis';
 import { SimpleMarkdown } from '../SimpleMarkdown';
 import { buildUnifiedContextMarkdown, downloadTextFile } from './shared';
+import { WebEdgePanel } from './WebEdgePanel';
 
 const OJ_INSTALL_MAC_LINUX =
   'curl -fsSL https://open-jarvis.github.io/OpenJarvis/install.sh | bash';
@@ -228,18 +229,21 @@ export function DesktopAppTab({
 
   return (
     <section className="space-y-4">
-      {/* Friendly 3-Step Quick Start Banner */}
+      {/* On-Device Tablet Browser AI (Zero PC / Zero Python / Free) */}
+      <WebEdgePanel onOpenAssistant={onOpenAssistant} />
+
+      {/* Friendly 3-Step Quick Start Banner for PC/Laptop */}
       <div className="pr-panel p-4 sm:p-5 space-y-4">
         <div className="flex flex-wrap items-start justify-between gap-2">
           <div>
             <p className="text-[10px] font-semibold uppercase tracking-[0.08em] text-recovery">
-              100% Free · Runs Privately on Your Computer
+              Optional PC / Laptop Server · 100% Free
             </p>
             <h2 className="pr-heading text-base font-bold text-ink sm:text-lg">
-              OpenJarvis — Your Free Personal AI
+              OpenJarvis / Ollama / LiteRT-LM Server
             </h2>
             <p className="mt-0.5 text-xs text-ink-secondary">
-              Connect OpenJarvis (or Ollama) so you can chat with unlimited open-source AI using your YouTube &amp; NotebookLM notes — zero monthly fee.
+              Have a laptop or PC? Run OpenJarvis, Ollama, or Google AI Edge LiteRT-LM there and connect from any browser.
             </p>
           </div>
           <a

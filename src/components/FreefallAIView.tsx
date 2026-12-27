@@ -41,7 +41,7 @@ export function FreefallAIView() {
     { id: 'chat', label: 'Assistant', icon: Bot },
     { id: 'youtube', label: 'YouTube', icon: Youtube, count: youtubeCount },
     { id: 'notebooklm', label: 'NotebookLM', icon: BookOpen },
-    { id: 'openjarvis', label: 'OpenJarvis', icon: Cpu },
+    { id: 'openjarvis', label: 'Local AI', icon: Cpu },
   ];
 
   return (
@@ -53,7 +53,7 @@ export function FreefallAIView() {
               {aiLabel}
             </h1>
             <p className="mt-0.5 text-xs text-ink-secondary">
-              Unified free-first workspace combining YouTube Focus, local NotebookLM studio, and OpenJarvis.
+              Free-first workspace with YouTube Focus, NotebookLM Studio, on-device tablet WebGPU AI, and OpenJarvis.
             </p>
           </div>
           <button

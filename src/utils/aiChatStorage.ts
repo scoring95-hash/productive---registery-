@@ -9,7 +9,7 @@ export interface AiChatMessage {
   id: string;
   role: 'user' | 'assistant';
   content: string;
-  provider?: 'local-coach' | 'openjarvis' | 'server-gemini';
+  provider?: 'local-coach' | 'browser-edge' | 'openjarvis' | 'server-gemini';
   model?: string;
   actions?: AiProposedAction[];
   sources?: AiCitation[];
