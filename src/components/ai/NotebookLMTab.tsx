@@ -40,8 +40,7 @@ import {
   saveLocalCustomNotes,
 } from '../../utils/notebookEngine';
 import { SimpleMarkdown } from '../SimpleMarkdown';
-import { cleanTextForSpeech, loadVoicePrefs, pickBestVoice } from '../../utils/voiceChat';
-import { buildUnifiedContextMarkdown, downloadTextFile, useServerCapabilities } from './shared';
+import { buildUnifiedContextMarkdown, downloadTextFile } from './shared';
 
 type NotebookViewMode = 'studio' | 'sync';
 type StudioDockTab = 'guide' | 'glossary' | 'cards' | 'audio';
@@ -103,7 +102,6 @@ export function NotebookLMTab({
   onOpenOpenJarvis?: () => void;
 }) {
   const { state, selectedDate, activeLog, showToast, addGrillCard, addChapter } = useStudy();
-  const serverCaps = useServerCapabilities();
   const ws = state.settings.workspace;
   const subjects = ws.subjects.length > 0 ? ws.subjects : ['General'];
   const youtubeSources = state.youtubeSources ?? [];
@@ -360,15 +358,10 @@ export function NotebookLMTab({
     stopFlagRef.current = false;
     setAudioStatus('playing');
 
-    const prefs = loadVoicePrefs();
     const voices = window.speechSynthesis.getVoices();
-    const alexVoice = pickBestVoice(voices, prefs.lang, prefs.voiceURI);
-    const otherCandidates = voices.filter(
-      (v) =>
-        v.voiceURI !== alexVoice?.voiceURI &&
-        v.lang.toLowerCase().startsWith(prefs.lang.split('-')[0])
-    );
-    const samVoice = otherCandidates[0] || voices.find((v) => v.voiceURI !== alexVoice?.voiceURI) || alexVoice;
+    const enVoices = voices.filter((v) => v.lang.toLowerCase().startsWith('en'));
+    const alexVoice = enVoices[0] || voices[0];
+    const samVoice = enVoices[1] || enVoices[0] || voices[0];
 
     const speakTurn = (idx: number) => {
       if (stopFlagRef.current || idx >= audioScript.length) {
@@ -378,7 +371,7 @@ export function NotebookLMTab({
       }
       setActiveTurnIdx(idx);
       const turn = audioScript[idx];
-      const utt = new SpeechSynthesisUtterance(cleanTextForSpeech(turn.text, 600));
+      const utt = new SpeechSynthesisUtterance(turn.text);
       utt.rate = speechRate;
       utt.pitch = turn.speaker === 'Alex' ? 1.02 : 0.94;
       const chosen = turn.speaker === 'Alex' ? alexVoice : samVoice;
@@ -602,7 +595,7 @@ export function NotebookLMTab({
             }`}
           >
             <ExternalLink className="h-3.5 w-3.5" />
-            <span>Sync &amp; Import</span>
+            <span>Google NotebookLM &amp; OpenJarvis Sync</span>
           </button>
         </div>
 
@@ -617,7 +610,7 @@ export function NotebookLMTab({
               onClick={onOpenOpenJarvis}
               className="pr-btn-radius inline-flex items-center gap-1 border border-line bg-surface px-2.5 py-1 text-[11px] font-medium text-primary hover:border-primary cursor-pointer"
             >
-              <Cpu className="h-3 w-3" /> Local AI
+              <Cpu className="h-3 w-3" /> Send to OpenJarvis
             </button>
           )}
         </div>
@@ -1321,17 +1314,15 @@ export function NotebookLMTab({
                 <Sparkles className="h-3.5 w-3.5" />
                 <span>Extract Locally (Free)</span>
               </button>
-              {serverCaps.geminiConfigured && (
-                <button
-                  type="button"
-                  onClick={() => void handleParse()}
-                  disabled={nbParsing || nbPasteText.trim().length < 20}
-                  className="pr-btn-radius inline-flex items-center gap-1.5 border border-line bg-surface px-4 py-2 text-xs font-medium text-ink hover:border-primary disabled:opacity-50 cursor-pointer"
-                >
-                  {nbParsing ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Sparkles className="h-3.5 w-3.5 text-primary" />}
-                  <span>{nbParsing ? 'Extracting…' : 'Extract with Gemini'}</span>
-                </button>
-              )}
+              <button
+                type="button"
+                onClick={() => void handleParse()}
+                disabled={nbParsing || nbPasteText.trim().length < 20}
+                className="pr-btn-radius inline-flex items-center gap-1.5 border border-line bg-surface px-4 py-2 text-xs font-medium text-ink hover:border-primary disabled:opacity-50 cursor-pointer"
+              >
+                {nbParsing ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Sparkles className="h-3.5 w-3.5 text-primary" />}
+                <span>{nbParsing ? 'Extracting…' : 'Extract with Gemini (API)'}</span>
+              </button>
             </div>
 
             {nbResult && (
