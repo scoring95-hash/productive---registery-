@@ -13,10 +13,12 @@ import {
   BlockTextConfig,
   ChapterItem,
   ChapterStatus,
+  CustomBudgetTracker,
   CustomGrillCard,
   DailyLog,
   ErrorLogEntry,
   ExamCardConfig,
+  ExecutionBlockDef,
   FeatureToggles,
   MvdTaskItem,
   NavTab,
@@ -32,9 +34,18 @@ import {
   YouTubeSource,
 } from '../types/study';
 import { createDefaultState } from '../data/defaults';
-import { getThemeMeta, isDarkTheme, normalizeThemeId, ThemeId } from '../data/themes';
+import {
+  getThemeMeta,
+  isDarkTheme,
+  MAIN_THEME_IDS,
+  normalizeThemeId,
+  ThemeId,
+} from '../data/themes';
 import { WORKSPACE_BLUEPRINTS } from '../data/blueprints';
 import {
+  EMPTY_BLOCK_LOG,
+  getBudgetTrackers,
+  getExecutionBlocks,
   getOrCreateDailyLog,
   getTodayKey,
   isValidState,
@@ -46,7 +57,7 @@ import {
   saveTimerState,
 } from '../utils/storage';
 
-export type TimerSlotKey = 'block1' | 'block2' | 'gym' | 'block3';
+export type TimerSlotKey = string;
 
 export interface ToastAction {
   label: string;
@@ -104,11 +115,25 @@ interface StudyContextValue {
 
   // Daily blocks & modes
   updateBlock: (dateKey: string, slot: TimerSlotKey, partial: Partial<BlockLog>) => void;
+  addExecutionBlock: (def?: Partial<ExecutionBlockDef>) => string;
+  updateExecutionBlock: (id: string, partial: Partial<ExecutionBlockDef>) => void;
+  deleteExecutionBlock: (id: string) => void;
+  moveExecutionBlock: (id: string, direction: 'up' | 'down') => void;
   toggleMvdMode: (dateKey: string) => void;
   toggleMvdCheck: (dateKey: string, taskId: string) => void;
   updateMvdTask: (id: string, partial: Partial<MvdTaskItem>) => void;
   toggleSundayCheck: (dateKey: string, key: keyof DailyLog['sundayChecks']) => void;
   adjustTechMinutes: (dateKey: string, deltaOrExact: number, exact?: boolean) => void;
+  addBudgetTracker: (def?: Partial<CustomBudgetTracker>) => string;
+  updateBudgetTracker: (id: string, partial: Partial<CustomBudgetTracker>) => void;
+  deleteBudgetTracker: (id: string) => void;
+  moveBudgetTracker: (id: string, direction: 'up' | 'down') => void;
+  adjustTrackerMinutes: (
+    dateKey: string,
+    trackerId: string,
+    deltaOrExact: number,
+    exact?: boolean
+  ) => void;
   addExtraStudyMinutes: (
     dateKey: string,
     bucket: keyof DailyLog['extraStudyMinutes'],
@@ -195,6 +220,9 @@ export function StudyProvider({ children }: { children: React.ReactNode }) {
 
   const latestStateRef = useRef<StudyOSState>(state);
   latestStateRef.current = state;
+
+  const latestTimerRef = useRef<PersistedTimerState | null>(timer);
+  latestTimerRef.current = timer;
 
   // Clear Sunday preview override when switching dates so weekday caps aren't skewed
   const setSelectedDate = useCallback((dateKey: string) => {
@@ -317,48 +345,51 @@ export function StudyProvider({ children }: { children: React.ReactNode }) {
     (slot: TimerSlotKey) => {
       const now = Date.now();
       setNowTick(now);
-      setTimer((prev) => {
-        if (prev && prev.slot === slot && prev.dateKey === selectedDate) {
-          return { ...prev, running: true, startedAtMs: now };
-        }
-        if (prev) {
-          const prevSec =
-            prev.accumulatedSec +
-            (prev.running && prev.startedAtMs !== null
-              ? Math.max(0, Math.floor((now - prev.startedAtMs) / 1000))
-              : 0);
-          if (prevSec >= 30) {
-            const savedMin = Math.max(1, Math.round(prevSec / 60));
-            setState((cur) => {
-              const log = getOrCreateDailyLog(cur.dailyLogs, prev.dateKey);
-              const existing = log.blocks[prev.slot];
-              return {
-                ...cur,
-                dailyLogs: {
-                  ...cur.dailyLogs,
-                  [prev.dateKey]: {
-                    ...log,
-                    blocks: {
-                      ...log.blocks,
-                      [prev.slot]: {
-                        ...existing,
-                        minutesLogged: existing.minutesLogged + savedMin,
-                      },
+      const prev = latestTimerRef.current;
+
+      if (prev && prev.slot === slot && prev.dateKey === selectedDate) {
+        setTimer({ ...prev, running: true, startedAtMs: now });
+        return;
+      }
+
+      if (prev) {
+        const prevSec =
+          prev.accumulatedSec +
+          (prev.running && prev.startedAtMs !== null
+            ? Math.max(0, Math.floor((now - prev.startedAtMs) / 1000))
+            : 0);
+        if (prevSec >= 30) {
+          const savedMin = Math.max(1, Math.round(prevSec / 60));
+          setState((cur) => {
+            const log = getOrCreateDailyLog(cur.dailyLogs, prev.dateKey);
+            const existing = log.blocks[prev.slot] ?? EMPTY_BLOCK_LOG;
+            return {
+              ...cur,
+              dailyLogs: {
+                ...cur.dailyLogs,
+                [prev.dateKey]: {
+                  ...log,
+                  blocks: {
+                    ...log.blocks,
+                    [prev.slot]: {
+                      ...existing,
+                      minutesLogged: existing.minutesLogged + savedMin,
                     },
                   },
                 },
-              };
-            });
-            showToast(`Auto-saved ${savedMin} min from previous timer.`, 'info');
-          }
+              },
+            };
+          });
+          showToast(`Auto-saved ${savedMin} min from previous timer.`, 'info');
         }
-        return {
-          dateKey: selectedDate,
-          slot,
-          running: true,
-          accumulatedSec: 0,
-          startedAtMs: now,
-        };
+      }
+
+      setTimer({
+        dateKey: selectedDate,
+        slot,
+        running: true,
+        accumulatedSec: 0,
+        startedAtMs: now,
       });
     },
     [selectedDate, showToast]
@@ -397,10 +428,12 @@ export function StudyProvider({ children }: { children: React.ReactNode }) {
     }
     const addedMin = Math.max(1, Math.round(totalSec / 60));
     const slotLabel =
-      latestStateRef.current.settings.workspace.blocks[timer.slot]?.title || timer.slot;
+      getExecutionBlocks(latestStateRef.current.settings).find(
+        (b) => b.id === timer.slot
+      )?.title || timer.slot;
     setState((prev) => {
       const log = getOrCreateDailyLog(prev.dailyLogs, timer.dateKey);
-      const existing = log.blocks[timer.slot];
+      const existing = log.blocks[timer.slot] ?? EMPTY_BLOCK_LOG;
       return {
         ...prev,
         dailyLogs: {
@@ -423,13 +456,69 @@ export function StudyProvider({ children }: { children: React.ReactNode }) {
   }, [timer, showToast]);
 
   const updateSettings = useCallback((partial: Partial<StudySettings>) => {
-    setState((prev) => ({
-      ...prev,
-      settings: {
-        ...prev.settings,
-        ...partial,
-      },
-    }));
+    setState((prev) => {
+      let nextCustomBlocks = partial.customBlocks ?? prev.settings.customBlocks;
+      if (
+        !partial.customBlocks &&
+        Array.isArray(prev.settings.customBlocks) &&
+        prev.settings.customBlocks.length > 0 &&
+        (partial.gymHours !== undefined || partial.gymWindow !== undefined)
+      ) {
+        let updated = [...prev.settings.customBlocks];
+        if (partial.gymHours !== undefined) {
+          const nextHrs = Math.max(0.25, Math.min(16, partial.gymHours));
+          updated = updated.map((b) =>
+            b.id === 'gym' ? { ...b, targetHours: nextHrs } : b
+          );
+        }
+        if (partial.gymWindow !== undefined) {
+          const gymIdx = updated.findIndex((b) => b.id === 'gym');
+          if (gymIdx >= 0) {
+            const [gymItem] = updated.splice(gymIdx, 1);
+            if (partial.gymWindow === 'morning') {
+              updated.unshift(gymItem);
+            } else {
+              const targetIdx = Math.max(0, updated.length - 1);
+              updated.splice(targetIdx, 0, gymItem);
+            }
+          }
+        }
+        nextCustomBlocks = updated;
+      }
+
+      let nextCustomTrackers = partial.customTrackers ?? prev.settings.customTrackers;
+      if (
+        !partial.customTrackers &&
+        Array.isArray(prev.settings.customTrackers) &&
+        prev.settings.customTrackers.length > 0 &&
+        (partial.techWeekdayCapMin !== undefined || partial.techSundayCapMin !== undefined)
+      ) {
+        nextCustomTrackers = prev.settings.customTrackers.map((t) => {
+          if (t.id !== 'tech') return t;
+          return {
+            ...t,
+            weekdayCapMin:
+              partial.techWeekdayCapMin !== undefined
+                ? Math.max(0, Math.min(720, Math.round(partial.techWeekdayCapMin)))
+                : t.weekdayCapMin,
+            sundayCapMin:
+              partial.techSundayCapMin !== undefined
+                ? Math.max(0, Math.min(720, Math.round(partial.techSundayCapMin)))
+                : t.sundayCapMin,
+          };
+        });
+      }
+
+      return {
+        ...prev,
+        settings: {
+          ...prev.settings,
+          ...partial,
+          customBlocks: nextCustomBlocks,
+          customTrackers: nextCustomTrackers,
+        },
+      };
+    });
   }, []);
 
   const setTheme = useCallback((theme: ThemeId) => {
@@ -445,11 +534,13 @@ export function StudyProvider({ children }: { children: React.ReactNode }) {
   const toggleTheme = useCallback(() => {
     setState((prev) => {
       const cur = normalizeThemeId(prev.settings.theme);
+      const idx = MAIN_THEME_IDS.indexOf(cur);
+      const next = MAIN_THEME_IDS[(idx + 1) % MAIN_THEME_IDS.length];
       return {
         ...prev,
         settings: {
           ...prev.settings,
-          theme: isDarkTheme(cur) ? 'calm' : 'night',
+          theme: next,
         },
       };
     });
@@ -518,41 +609,57 @@ export function StudyProvider({ children }: { children: React.ReactNode }) {
 
   const updateBlockTrack = useCallback(
     (slot: 'block1' | 'block2' | 'block3', track: TrackCategory) => {
-      setState((prev) => ({
-        ...prev,
-        settings: {
-          ...prev.settings,
-          workspace: {
-            ...prev.settings.workspace,
-            blockTracks: {
-              ...prev.settings.workspace.blockTracks,
-              [slot]: track,
+      setState((prev) => {
+        const nextCustom = prev.settings.customBlocks?.map((b) =>
+          b.id === slot ? { ...b, track } : b
+        );
+        return {
+          ...prev,
+          settings: {
+            ...prev.settings,
+            customBlocks: nextCustom,
+            workspace: {
+              ...prev.settings.workspace,
+              blockTracks: {
+                ...prev.settings.workspace.blockTracks,
+                [slot]: track,
+              },
             },
           },
-        },
-      }));
+        };
+      });
     },
     []
   );
 
   const updateBlockConfig = useCallback(
     (slot: TimerSlotKey, partial: Partial<BlockTextConfig>) => {
-      setState((prev) => ({
-        ...prev,
-        settings: {
-          ...prev.settings,
-          workspace: {
-            ...prev.settings.workspace,
-            blocks: {
-              ...prev.settings.workspace.blocks,
-              [slot]: {
-                ...prev.settings.workspace.blocks[slot],
-                ...partial,
-              },
+      setState((prev) => {
+        const isLegacy =
+          slot === 'block1' || slot === 'block2' || slot === 'gym' || slot === 'block3';
+        const nextCustom = prev.settings.customBlocks?.map((b) =>
+          b.id === slot ? { ...b, ...partial } : b
+        );
+        return {
+          ...prev,
+          settings: {
+            ...prev.settings,
+            customBlocks: nextCustom,
+            workspace: {
+              ...prev.settings.workspace,
+              blocks: isLegacy
+                ? {
+                    ...prev.settings.workspace.blocks,
+                    [slot]: {
+                      ...prev.settings.workspace.blocks[slot],
+                      ...partial,
+                    },
+                  }
+                : prev.settings.workspace.blocks,
             },
           },
-        },
-      }));
+        };
+      });
     },
     []
   );
@@ -582,6 +689,7 @@ export function StudyProvider({ children }: { children: React.ReactNode }) {
     (dateKey: string, slot: TimerSlotKey, partial: Partial<BlockLog>) => {
       setState((prev) => {
         const log = getOrCreateDailyLog(prev.dailyLogs, dateKey);
+        const existing = log.blocks[slot] ?? EMPTY_BLOCK_LOG;
         return {
           ...prev,
           dailyLogs: {
@@ -591,7 +699,7 @@ export function StudyProvider({ children }: { children: React.ReactNode }) {
               blocks: {
                 ...log.blocks,
                 [slot]: {
-                  ...log.blocks[slot],
+                  ...existing,
                   ...partial,
                 },
               },
@@ -602,6 +710,179 @@ export function StudyProvider({ children }: { children: React.ReactNode }) {
     },
     []
   );
+
+  const addExecutionBlock = useCallback(
+    (def?: Partial<ExecutionBlockDef>): string => {
+      const id = makeId('blk');
+      setState((prev) => {
+        const current = getExecutionBlocks(prev.settings);
+        const focusCount = current.filter((b) => !b.isRecovery).length;
+        const isRecovery = Boolean(def?.isRecovery);
+        const newBlock: ExecutionBlockDef = {
+          id,
+          title:
+            def?.title?.trim() ||
+            (isRecovery ? 'Break & Recharge' : `Focus Block ${focusCount + 1}`),
+          subtitle:
+            def?.subtitle?.trim() ||
+            (isRecovery ? 'Walk, stretch, rest, or exercise' : 'Deep work session'),
+          peosLabel: def?.peosLabel?.trim() || (isRecovery ? 'Recharge' : 'Focus'),
+          targetHours:
+            typeof def?.targetHours === 'number' &&
+            Number.isFinite(def.targetHours) &&
+            def.targetHours > 0
+              ? Math.min(16, Math.max(0.25, def.targetHours))
+              : isRecovery
+                ? 0.5
+                : 1,
+          track: def?.track ?? (isRecovery ? 'langPe' : 'main12'),
+          isRecovery,
+        };
+        return {
+          ...prev,
+          settings: {
+            ...prev.settings,
+            customBlocks: [...current, newBlock],
+          },
+        };
+      });
+      showToast('Added a new daily block.', 'success');
+      return id;
+    },
+    [showToast]
+  );
+
+  const updateExecutionBlock = useCallback(
+    (id: string, partial: Partial<ExecutionBlockDef>) => {
+      setState((prev) => {
+        const current = getExecutionBlocks(prev.settings);
+        const nextList = current.map((b) => {
+          if (b.id !== id) return b;
+          const nextHours =
+            typeof partial.targetHours === 'number' && Number.isFinite(partial.targetHours)
+              ? Math.min(16, Math.max(0.25, partial.targetHours))
+              : b.targetHours;
+          return {
+            ...b,
+            ...partial,
+            targetHours: nextHours,
+          };
+        });
+
+        const updated = nextList.find((b) => b.id === id);
+        const legacyHours: Partial<StudySettings> = {};
+        if (updated) {
+          if (id === 'block1') legacyHours.block1Hours = updated.targetHours;
+          if (id === 'block2') legacyHours.block2Hours = updated.targetHours;
+          if (id === 'block3') legacyHours.block3Hours = updated.targetHours;
+          if (id === 'gym') legacyHours.gymHours = updated.targetHours;
+        }
+
+        const isLegacy =
+          id === 'block1' || id === 'block2' || id === 'gym' || id === 'block3';
+        const nextWsBlocks =
+          updated && isLegacy
+            ? {
+                ...prev.settings.workspace.blocks,
+                [id]: {
+                  title: updated.title,
+                  subtitle: updated.subtitle,
+                  peosLabel: updated.peosLabel,
+                },
+              }
+            : prev.settings.workspace.blocks;
+
+        const nextTracks =
+          updated && (id === 'block1' || id === 'block2' || id === 'block3')
+            ? {
+                ...prev.settings.workspace.blockTracks,
+                [id]: updated.track,
+              }
+            : prev.settings.workspace.blockTracks;
+
+        return {
+          ...prev,
+          settings: {
+            ...prev.settings,
+            ...legacyHours,
+            customBlocks: nextList,
+            workspace: {
+              ...prev.settings.workspace,
+              blocks: nextWsBlocks,
+              blockTracks: nextTracks,
+            },
+          },
+        };
+      });
+    },
+    []
+  );
+
+  const deleteExecutionBlock = useCallback(
+    (id: string) => {
+      const current = getExecutionBlocks(latestStateRef.current.settings);
+      if (current.length <= 1) {
+        showToast('Keep at least 1 daily block.', 'warning');
+        return;
+      }
+      const idx = current.findIndex((b) => b.id === id);
+      if (idx < 0) return;
+      const removed = current[idx];
+
+      setState((prev) => {
+        const list = getExecutionBlocks(prev.settings);
+        if (list.length <= 1) return prev;
+        return {
+          ...prev,
+          settings: {
+            ...prev.settings,
+            customBlocks: list.filter((b) => b.id !== id),
+          },
+        };
+      });
+
+      setTimer((prev) => (prev && prev.slot === id ? null : prev));
+
+      showToast(`Removed "${removed.title}".`, 'info', {
+        label: 'Undo',
+        onClick: () => {
+          setState((prev) => {
+            const list = getExecutionBlocks(prev.settings);
+            if (list.some((b) => b.id === removed.id)) return prev;
+            const copy = [...list];
+            copy.splice(Math.min(idx, copy.length), 0, removed);
+            return {
+              ...prev,
+              settings: {
+                ...prev.settings,
+                customBlocks: copy,
+              },
+            };
+          });
+        },
+      });
+    },
+    [showToast]
+  );
+
+  const moveExecutionBlock = useCallback((id: string, direction: 'up' | 'down') => {
+    setState((prev) => {
+      const list = [...getExecutionBlocks(prev.settings)];
+      const idx = list.findIndex((b) => b.id === id);
+      if (idx < 0) return prev;
+      const target = direction === 'up' ? idx - 1 : idx + 1;
+      if (target < 0 || target >= list.length) return prev;
+      const [item] = list.splice(idx, 1);
+      list.splice(target, 0, item);
+      return {
+        ...prev,
+        settings: {
+          ...prev.settings,
+          customBlocks: list,
+        },
+      };
+    });
+  }, []);
 
   const toggleMvdMode = useCallback((dateKey: string) => {
     setState((prev) => {
@@ -676,14 +957,199 @@ export function StudyProvider({ children }: { children: React.ReactNode }) {
     (dateKey: string, deltaOrExact: number, exact = false) => {
       setState((prev) => {
         const log = getOrCreateDailyLog(prev.dailyLogs, dateKey);
-        const next = exact ? deltaOrExact : log.techMinutesUsed + deltaOrExact;
+        const next = Math.max(
+          0,
+          Math.round(exact ? deltaOrExact : log.techMinutesUsed + deltaOrExact)
+        );
         return {
           ...prev,
           dailyLogs: {
             ...prev.dailyLogs,
             [dateKey]: {
               ...log,
-              techMinutesUsed: Math.max(0, Math.round(next)),
+              techMinutesUsed: next,
+              trackerMinutes: {
+                ...(log.trackerMinutes ?? {}),
+                tech: next,
+              },
+            },
+          },
+        };
+      });
+    },
+    []
+  );
+
+  const addBudgetTracker = useCallback(
+    (def?: Partial<CustomBudgetTracker>): string => {
+      const id = makeId('trk');
+      setState((prev) => {
+        const current = getBudgetTrackers(prev.settings);
+        const newTracker: CustomBudgetTracker = {
+          id,
+          label: def?.label?.trim() || `Daily Limit ${current.length + 1}`,
+          weekdayCapMin:
+            typeof def?.weekdayCapMin === 'number' && Number.isFinite(def.weekdayCapMin)
+              ? Math.max(0, Math.min(720, Math.round(def.weekdayCapMin)))
+              : 30,
+          sundayCapMin:
+            typeof def?.sundayCapMin === 'number' && Number.isFinite(def.sundayCapMin)
+              ? Math.max(0, Math.min(720, Math.round(def.sundayCapMin)))
+              : 45,
+          stepMin:
+            typeof def?.stepMin === 'number' && Number.isFinite(def.stepMin) && def.stepMin >= 1
+              ? Math.min(120, Math.round(def.stepMin))
+              : 15,
+        };
+        return {
+          ...prev,
+          settings: {
+            ...prev.settings,
+            customTrackers: [...current, newTracker],
+          },
+        };
+      });
+      showToast('Added a new daily tracker.', 'success');
+      return id;
+    },
+    [showToast]
+  );
+
+  const updateBudgetTracker = useCallback(
+    (id: string, partial: Partial<CustomBudgetTracker>) => {
+      setState((prev) => {
+        const current = getBudgetTrackers(prev.settings);
+        const nextList = current.map((t) => {
+          if (t.id !== id) return t;
+          return {
+            ...t,
+            ...partial,
+            weekdayCapMin:
+              typeof partial.weekdayCapMin === 'number' && Number.isFinite(partial.weekdayCapMin)
+                ? Math.max(0, Math.min(720, Math.round(partial.weekdayCapMin)))
+                : t.weekdayCapMin,
+            sundayCapMin:
+              typeof partial.sundayCapMin === 'number' && Number.isFinite(partial.sundayCapMin)
+                ? Math.max(0, Math.min(720, Math.round(partial.sundayCapMin)))
+                : t.sundayCapMin,
+            stepMin:
+              typeof partial.stepMin === 'number' &&
+              Number.isFinite(partial.stepMin) &&
+              partial.stepMin >= 1
+                ? Math.min(120, Math.round(partial.stepMin))
+                : t.stepMin,
+          };
+        });
+
+        const updated = nextList.find((t) => t.id === id);
+        const isPrimary = id === 'tech';
+        return {
+          ...prev,
+          settings: {
+            ...prev.settings,
+            customTrackers: nextList,
+            techWeekdayCapMin:
+              isPrimary && updated ? updated.weekdayCapMin : prev.settings.techWeekdayCapMin,
+            techSundayCapMin:
+              isPrimary && updated ? updated.sundayCapMin : prev.settings.techSundayCapMin,
+            workspace:
+              isPrimary && updated
+                ? {
+                    ...prev.settings.workspace,
+                    techLabel: updated.label || prev.settings.workspace.techLabel,
+                  }
+                : prev.settings.workspace,
+          },
+        };
+      });
+    },
+    []
+  );
+
+  const deleteBudgetTracker = useCallback(
+    (id: string) => {
+      const current = getBudgetTrackers(latestStateRef.current.settings);
+      if (current.length <= 1) {
+        showToast('Keep at least 1 tracker here.', 'warning');
+        return;
+      }
+      const idx = current.findIndex((t) => t.id === id);
+      if (idx < 0) return;
+      const removed = current[idx];
+
+      setState((prev) => {
+        const list = getBudgetTrackers(prev.settings);
+        if (list.length <= 1) return prev;
+        return {
+          ...prev,
+          settings: {
+            ...prev.settings,
+            customTrackers: list.filter((t) => t.id !== id),
+          },
+        };
+      });
+
+      showToast(`Removed "${removed.label}".`, 'info', {
+        label: 'Undo',
+        onClick: () => {
+          setState((prev) => {
+            const list = getBudgetTrackers(prev.settings);
+            if (list.some((t) => t.id === removed.id)) return prev;
+            const copy = [...list];
+            copy.splice(Math.min(idx, copy.length), 0, removed);
+            return {
+              ...prev,
+              settings: {
+                ...prev.settings,
+                customTrackers: copy,
+              },
+            };
+          });
+        },
+      });
+    },
+    [showToast]
+  );
+
+  const moveBudgetTracker = useCallback((id: string, direction: 'up' | 'down') => {
+    setState((prev) => {
+      const list = [...getBudgetTrackers(prev.settings)];
+      const idx = list.findIndex((t) => t.id === id);
+      if (idx < 0) return prev;
+      const target = direction === 'up' ? idx - 1 : idx + 1;
+      if (target < 0 || target >= list.length) return prev;
+      const [item] = list.splice(idx, 1);
+      list.splice(target, 0, item);
+      return {
+        ...prev,
+        settings: {
+          ...prev.settings,
+          customTrackers: list,
+        },
+      };
+    });
+  }, []);
+
+  const adjustTrackerMinutes = useCallback(
+    (dateKey: string, trackerId: string, deltaOrExact: number, exact = false) => {
+      setState((prev) => {
+        const log = getOrCreateDailyLog(prev.dailyLogs, dateKey);
+        const curVal =
+          trackerId === 'tech'
+            ? log.techMinutesUsed ?? log.trackerMinutes?.tech ?? 0
+            : log.trackerMinutes?.[trackerId] ?? 0;
+        const next = Math.max(0, Math.round(exact ? deltaOrExact : curVal + deltaOrExact));
+        return {
+          ...prev,
+          dailyLogs: {
+            ...prev.dailyLogs,
+            [dateKey]: {
+              ...log,
+              techMinutesUsed: trackerId === 'tech' ? next : log.techMinutesUsed,
+              trackerMinutes: {
+                ...(log.trackerMinutes ?? {}),
+                [trackerId]: next,
+              },
             },
           },
         };
@@ -1395,7 +1861,7 @@ export function StudyProvider({ children }: { children: React.ReactNode }) {
               },
             };
           });
-          showToast(enabled ? 'MVD mode turned on.' : 'Returned to normal 3-block day.', 'info');
+          showToast(enabled ? 'MVD mode turned on.' : 'Returned to your daily plan.', 'info');
           return { ok: true, message: enabled ? 'MVD mode enabled.' : 'MVD mode disabled.' };
         }
         case 'logTechMinutes': {
@@ -1408,7 +1874,14 @@ export function StudyProvider({ children }: { children: React.ReactNode }) {
               ...prev,
               dailyLogs: {
                 ...prev.dailyLogs,
-                [dateKey]: { ...log, techMinutesUsed: nextVal },
+                [dateKey]: {
+                  ...log,
+                  techMinutesUsed: nextVal,
+                  trackerMinutes: {
+                    ...(log.trackerMinutes ?? {}),
+                    tech: nextVal,
+                  },
+                },
               },
             };
           });
@@ -1488,11 +1961,20 @@ export function StudyProvider({ children }: { children: React.ReactNode }) {
     toggleTheme,
     applyBlueprint,
     updateBlock,
+    addExecutionBlock,
+    updateExecutionBlock,
+    deleteExecutionBlock,
+    moveExecutionBlock,
     toggleMvdMode,
     toggleMvdCheck,
     updateMvdTask,
     toggleSundayCheck,
     adjustTechMinutes,
+    addBudgetTracker,
+    updateBudgetTracker,
+    deleteBudgetTracker,
+    moveBudgetTracker,
+    adjustTrackerMinutes,
     addExtraStudyMinutes,
     addPwLecture,
     togglePwLectureCheck,

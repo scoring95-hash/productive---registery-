@@ -21,6 +21,7 @@ import {
 import { useStudy } from '../../context/StudyContext';
 import { AiCitation, YouTubeFlashcard, YouTubeSource } from '../../types/study';
 import { buildFlashcards, buildStudyGuide, NotebookSourceItem } from '../../utils/notebookEngine';
+import { getExecutionBlocks } from '../../utils/storage';
 import {
   buildYouTubeEmbedUrl,
   extractTimestampsFromNotes,
@@ -637,8 +638,11 @@ export function YouTubeStudioTab({
                   <button
                     type="button"
                     onClick={() => {
-                      startTimer('block1');
-                      showToast('Focus timer started for Block 1.', 'success', {
+                      const blocks = getExecutionBlocks(state.settings);
+                      const firstFocus = blocks.find((b) => !b.isRecovery) ?? blocks[0];
+                      if (!firstFocus) return;
+                      startTimer(firstFocus.id);
+                      showToast(`Focus timer started for ${firstFocus.title}.`, 'success', {
                         label: 'Open Today',
                         onClick: () => setActiveTab('today'),
                       });

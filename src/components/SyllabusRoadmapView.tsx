@@ -12,6 +12,7 @@ import {
   computeDayTotals,
   daysBetween,
   formatMinutesAsClock,
+  getExecutionBlocks,
   getTodayKey,
 } from '../utils/storage';
 
@@ -146,11 +147,16 @@ export function SyllabusRoadmapView() {
       ? Math.round((class12Done / class12Chapters.length) * 100)
       : 0;
 
+  const executionBlocks = useMemo(
+    () => getExecutionBlocks(state.settings),
+    [state.settings]
+  );
+
   const actualSplit = useMemo(() => {
     let main12Min = 0;
     let secondaryMin = 0;
     Object.values(state.dailyLogs).forEach((log) => {
-      const t = computeDayTotals(log, ws.blockTracks);
+      const t = computeDayTotals(log, ws.blockTracks, executionBlocks);
       main12Min += t.main12Min;
       secondaryMin += t.bridgeMin + t.langPeMin;
     });
@@ -162,7 +168,7 @@ export function SyllabusRoadmapView() {
       main12Pct: total > 0 ? Math.round((main12Min / total) * 100) : null,
       secondaryPct: total > 0 ? Math.round((secondaryMin / total) * 100) : null,
     };
-  }, [state.dailyLogs, ws.blockTracks]);
+  }, [state.dailyLogs, ws.blockTracks, executionBlocks]);
 
   // Phase 3 milestones math
   const phase3Done = state.phase3Milestones.filter((m) => m.done).length;

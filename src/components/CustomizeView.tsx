@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Check, Download, Plus, RotateCcw, Trash2, Upload } from 'lucide-react';
+import { ArrowDown, ArrowUp, Check, Download, Plus, RotateCcw, Trash2, Upload } from 'lucide-react';
 import {
   ChapterStatus,
   ClassLevel,
@@ -8,8 +8,8 @@ import {
   Subject,
   TrackCategory,
 } from '../types/study';
-import { TimerSlotKey, useStudy } from '../context/StudyContext';
-import { exportStateAsJson, isSundayDate } from '../utils/storage';
+import { useStudy } from '../context/StudyContext';
+import { exportStateAsJson, getBudgetTrackers, getExecutionBlocks, isSundayDate } from '../utils/storage';
 import { THEMES, normalizeThemeId } from '../data/themes';
 import { BlueprintCategory, WORKSPACE_BLUEPRINTS } from '../data/blueprints';
 import { BudgetBar24h } from './BudgetBar24h';
@@ -23,12 +23,6 @@ const STATUS_OPTIONS: ChapterStatus[] = [
   'Backlog',
 ];
 
-const BLOCK_SLOTS: { key: TimerSlotKey; label: string; hasTrack?: boolean }[] = [
-  { key: 'block1', label: 'Block 1', hasTrack: true },
-  { key: 'block2', label: 'Block 2', hasTrack: true },
-  { key: 'gym', label: 'Recovery / Break Slot' },
-  { key: 'block3', label: 'Block 3', hasTrack: true },
-];
 
 const SUNDAY_TASK_KEYS: {
   key: 'milestoneTest' | 'errorLogReview' | 'englishPe' | 'weeklyBuffer';
@@ -137,8 +131,10 @@ export function CustomizeView() {
     updateFeatures,
     updateNavLabels,
     updateStatusLabels,
-    updateBlockTrack,
-    updateBlockConfig,
+    addExecutionBlock,
+    updateExecutionBlock,
+    deleteExecutionBlock,
+    moveExecutionBlock,
     setTheme,
     applyBlueprint,
     updateMvdTask,
@@ -153,6 +149,9 @@ export function CustomizeView() {
   } = useStudy();
 
   const ws = state.settings.workspace;
+  const executionBlocks = getExecutionBlocks(state.settings);
+  const trackers = getBudgetTrackers(state.settings);
+  const primaryTracker = trackers.find((t) => t.id === 'tech') ?? trackers[0];
   const activeTheme = normalizeThemeId(state.settings.theme);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -302,7 +301,7 @@ export function CustomizeView() {
           <div>
             <h2 className="pr-heading-sm text-sm font-bold text-ink">Adaptive Themes</h2>
             <p className="text-xs text-ink-secondary">
-              Calm Studio is the soft, everyday main theme. Switch anytime to 2 minimal palettes or 3 neon AI themes.
+              Sky Aura is the single main theme with soft black glass. Switch anytime to Bloom Aura, Solace Mint, or 3 classic minimal palettes.
             </p>
           </div>
           <span className="font-mono text-xs text-primary">
@@ -317,11 +316,12 @@ export function CustomizeView() {
               <button
                 key={t.id}
                 type="button"
+                aria-pressed={selected}
                 onClick={() => setTheme(t.id)}
-                className={`pr-card p-4 text-left transition-colors cursor-pointer ${
+                className={`pr-card p-4 text-left transition-all duration-200 hover:-translate-y-0.5 cursor-pointer ${
                   selected
-                    ? 'border-primary bg-primary-soft/45'
-                    : 'bg-canvas hover:border-line-strong'
+                    ? 'border-primary bg-primary-soft/55 shadow-sm'
+                    : 'bg-canvas/75 hover:border-line-strong hover:bg-surface'
                 }`}
               >
                 <div className="flex items-center justify-between gap-2">
@@ -331,9 +331,9 @@ export function CustomizeView() {
                         key={i}
                         style={{
                           backgroundColor: hex,
-                          boxShadow: t.isNeon && i === 2 ? `0 0 10px ${hex}` : undefined,
+                          boxShadow: t.isSoftAura && i === 2 ? `0 0 0 3px ${hex}24` : undefined,
                         }}
-                        className="h-4 w-4 rounded-full border border-line-strong/40"
+                        className="h-4 w-4 rounded-full border border-line-strong/30"
                         aria-hidden="true"
                       />
                     ))}
@@ -354,7 +354,7 @@ export function CustomizeView() {
                 </div>
                 <p
                   className={`mt-0.5 font-mono text-[10px] uppercase tracking-wider ${
-                    t.isNeon ? 'text-primary' : 'text-ink-muted'
+                    t.isSoftAura ? 'text-primary' : 'text-ink-muted'
                   }`}
                 >
                   {t.mode}
@@ -614,32 +614,84 @@ export function CustomizeView() {
 
       {/* 6. Daily Blocks, Track Buckets & Weekly Reset Copy */}
       <section className="pr-panel p-4 space-y-5 sm:p-5">
-        <div>
-          <h2 className="pr-heading-sm text-sm font-bold text-ink">
-            Daily Blocks, Track Mapping & Weekly Reset Copy
-          </h2>
-          <p className="text-xs text-ink-secondary">
-            Customize each block’s title, pillar tag, description, and which balance bucket it counts toward.
-          </p>
+        <div className="flex flex-wrap items-start justify-between gap-2">
+          <div>
+            <h2 className="pr-heading-sm text-sm font-bold text-ink">
+              Daily Blocks, Track Mapping & Weekly Reset Copy
+            </h2>
+            <p className="text-xs text-ink-secondary">
+              Add, remove, reorder, and customize as many daily blocks as fits your routine ({executionBlocks.length} total).
+            </p>
+          </div>
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => addExecutionBlock({ isRecovery: false })}
+              className="pr-btn-radius inline-flex items-center gap-1 border border-primary/50 bg-primary-soft px-2.5 py-1 text-xs font-semibold text-primary hover:bg-primary hover:text-primary-ink cursor-pointer"
+            >
+              <Plus className="h-3.5 w-3.5" aria-hidden="true" /> Add Focus Block
+            </button>
+            <button
+              type="button"
+              onClick={() => addExecutionBlock({ isRecovery: true })}
+              className="pr-btn-radius inline-flex items-center gap-1 border border-recovery/50 bg-recovery-soft px-2.5 py-1 text-xs font-semibold text-recovery hover:bg-recovery hover:text-recovery-ink cursor-pointer"
+            >
+              <Plus className="h-3.5 w-3.5" aria-hidden="true" /> Add Break
+            </button>
+          </div>
         </div>
 
         <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-          {BLOCK_SLOTS.map(({ key, label, hasTrack }) => {
-            const cfg = ws.blocks[key];
-            return (
-              <div key={key} className="pr-card space-y-2 bg-canvas/60 p-3.5">
-                <div className="flex items-center justify-between gap-2">
-                  <p className="text-xs font-semibold text-ink">{label}</p>
-                  {hasTrack && (
+          {executionBlocks.map((block, idx) => (
+            <div key={block.id} className="pr-card space-y-2 bg-canvas/60 p-3.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    disabled={idx === 0}
+                    onClick={() => moveExecutionBlock(block.id, 'up')}
+                    aria-label={`Move ${block.title} up`}
+                    className="pr-btn-radius border border-line bg-surface p-1 text-ink-secondary hover:text-ink disabled:opacity-35 cursor-pointer disabled:cursor-not-allowed"
+                  >
+                    <ArrowUp className="h-3 w-3" aria-hidden="true" />
+                  </button>
+                  <button
+                    type="button"
+                    disabled={idx === executionBlocks.length - 1}
+                    onClick={() => moveExecutionBlock(block.id, 'down')}
+                    aria-label={`Move ${block.title} down`}
+                    className="pr-btn-radius border border-line bg-surface p-1 text-ink-secondary hover:text-ink disabled:opacity-35 cursor-pointer disabled:cursor-not-allowed"
+                  >
+                    <ArrowDown className="h-3 w-3" aria-hidden="true" />
+                  </button>
+                  <p className="text-xs font-semibold text-ink">
+                    Block {idx + 1}
+                  </p>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      updateExecutionBlock(block.id, { isRecovery: !block.isRecovery })
+                    }
+                    className={`pr-btn-radius border px-2 py-0.5 text-[11px] font-medium cursor-pointer ${
+                      block.isRecovery
+                        ? 'border-recovery bg-recovery text-recovery-ink'
+                        : 'border-primary/40 bg-primary-soft text-primary'
+                    }`}
+                  >
+                    {block.isRecovery ? 'Break / Rest' : 'Focus'}
+                  </button>
+                  {!block.isRecovery && (
                     <select
-                      value={ws.blockTracks[key as 'block1' | 'block2' | 'block3']}
+                      value={block.track}
                       onChange={(e) =>
-                        updateBlockTrack(
-                          key as 'block1' | 'block2' | 'block3',
-                          e.target.value as TrackCategory
-                        )
+                        updateExecutionBlock(block.id, {
+                          track: e.target.value as TrackCategory,
+                        })
                       }
-                      aria-label={`${label} balance bucket`}
+                      aria-label={`${block.title} balance bucket`}
                       className="pr-control px-2 py-1 text-[11px]"
                     >
                       <option value="main12" className="bg-surface text-ink">
@@ -653,30 +705,64 @@ export function CustomizeView() {
                       </option>
                     </select>
                   )}
+                  <button
+                    type="button"
+                    disabled={executionBlocks.length <= 1}
+                    onClick={() => deleteExecutionBlock(block.id)}
+                    aria-label={`Remove ${block.title}`}
+                    title={
+                      executionBlocks.length <= 1
+                        ? 'Keep at least 1 block'
+                        : `Remove ${block.title}`
+                    }
+                    className="pr-btn-radius border border-line bg-surface p-1 text-ink-secondary hover:border-alert/50 hover:text-alert disabled:opacity-35 cursor-pointer disabled:cursor-not-allowed"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                  </button>
                 </div>
-                <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
-                  <input
-                    value={cfg.title}
-                    onChange={(e) => updateBlockConfig(key, { title: e.target.value })}
-                    placeholder="Title"
-                    className="pr-control px-2.5 py-1.5 text-xs sm:col-span-2"
-                  />
-                  <input
-                    value={cfg.peosLabel}
-                    onChange={(e) => updateBlockConfig(key, { peosLabel: e.target.value })}
-                    placeholder="Pillar tag"
-                    className="pr-control px-2.5 py-1.5 text-xs"
-                  />
-                </div>
-                <input
-                  value={cfg.subtitle}
-                  onChange={(e) => updateBlockConfig(key, { subtitle: e.target.value })}
-                  placeholder="Subtitle / focus description"
-                  className="pr-control w-full px-2.5 py-1.5 text-xs"
-                />
               </div>
-            );
-          })}
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-4">
+                <input
+                  value={block.title}
+                  onChange={(e) =>
+                    updateExecutionBlock(block.id, { title: e.target.value })
+                  }
+                  placeholder="Title"
+                  className="pr-control px-2.5 py-1.5 text-xs sm:col-span-2"
+                />
+                <input
+                  value={block.peosLabel}
+                  onChange={(e) =>
+                    updateExecutionBlock(block.id, { peosLabel: e.target.value })
+                  }
+                  placeholder="Tag"
+                  className="pr-control px-2.5 py-1.5 text-xs"
+                />
+                <div className="flex items-center gap-1">
+                  <NumberInput
+                    min={0.25}
+                    max={12}
+                    step={0.25}
+                    value={block.targetHours}
+                    onCommit={(val) =>
+                      updateExecutionBlock(block.id, { targetHours: val })
+                    }
+                    aria-label={`${block.title} target hours`}
+                    className="pr-control w-full px-2 py-1.5 text-right font-mono text-xs tabular-nums"
+                  />
+                  <span className="text-[11px] text-ink-secondary">h</span>
+                </div>
+              </div>
+              <input
+                value={block.subtitle}
+                onChange={(e) =>
+                  updateExecutionBlock(block.id, { subtitle: e.target.value })
+                }
+                placeholder="Subtitle / focus description"
+                className="pr-control w-full px-2.5 py-1.5 text-xs"
+              />
+            </div>
+          ))}
         </div>
 
         <div className="space-y-3 border-t border-line pt-4">
@@ -826,8 +912,19 @@ export function CustomizeView() {
               min={0}
               max={480}
               step={5}
-              value={state.settings.techWeekdayCapMin}
-              onCommit={(val) => updateSettings({ techWeekdayCapMin: val })}
+              value={primaryTracker ? primaryTracker.weekdayCapMin : state.settings.techWeekdayCapMin}
+              onCommit={(val) => {
+                if (primaryTracker) {
+                  updateSettings({
+                    customTrackers: trackers.map((t) =>
+                      t.id === primaryTracker.id ? { ...t, weekdayCapMin: val } : t
+                    ),
+                    ...(primaryTracker.id === 'tech' ? { techWeekdayCapMin: val } : {}),
+                  });
+                } else {
+                  updateSettings({ techWeekdayCapMin: val });
+                }
+              }}
               className="pr-control w-full px-3 py-2 font-mono text-xs tabular-nums"
             />
           </label>
@@ -838,47 +935,43 @@ export function CustomizeView() {
               min={0}
               max={600}
               step={15}
-              value={state.settings.techSundayCapMin}
-              onCommit={(val) => updateSettings({ techSundayCapMin: val })}
+              value={primaryTracker ? primaryTracker.sundayCapMin : state.settings.techSundayCapMin}
+              onCommit={(val) => {
+                if (primaryTracker) {
+                  updateSettings({
+                    customTrackers: trackers.map((t) =>
+                      t.id === primaryTracker.id ? { ...t, sundayCapMin: val } : t
+                    ),
+                    ...(primaryTracker.id === 'tech' ? { techSundayCapMin: val } : {}),
+                  });
+                } else {
+                  updateSettings({ techSundayCapMin: val });
+                }
+              }}
               className="pr-control w-full px-3 py-2 font-mono text-xs tabular-nums"
             />
           </label>
 
-          <label className="space-y-1.5 text-xs font-medium text-ink-secondary">
-            <span>Block 1 Target (hrs)</span>
-            <NumberInput
-              min={0.25}
-              max={8}
-              step={0.25}
-              value={state.settings.block1Hours}
-              onCommit={(val) => updateSettings({ block1Hours: val })}
-              className="pr-control w-full px-3 py-2 font-mono text-xs tabular-nums"
-            />
-          </label>
-
-          <label className="space-y-1.5 text-xs font-medium text-ink-secondary">
-            <span>Block 2 Target (hrs)</span>
-            <NumberInput
-              min={0.25}
-              max={8}
-              step={0.25}
-              value={state.settings.block2Hours}
-              onCommit={(val) => updateSettings({ block2Hours: val })}
-              className="pr-control w-full px-3 py-2 font-mono text-xs tabular-nums"
-            />
-          </label>
-
-          <label className="space-y-1.5 text-xs font-medium text-ink-secondary">
-            <span>Block 3 Target (hrs)</span>
-            <NumberInput
-              min={0.25}
-              max={8}
-              step={0.25}
-              value={state.settings.block3Hours}
-              onCommit={(val) => updateSettings({ block3Hours: val })}
-              className="pr-control w-full px-3 py-2 font-mono text-xs tabular-nums"
-            />
-          </label>
+          {executionBlocks.map((block) => (
+            <label
+              key={block.id}
+              className="space-y-1.5 text-xs font-medium text-ink-secondary"
+            >
+              <span className="block truncate" title={block.title}>
+                {block.title.split('·')[0]?.trim() || 'Block'} Target (hrs)
+              </span>
+              <NumberInput
+                min={0.25}
+                max={12}
+                step={0.25}
+                value={block.targetHours}
+                onCommit={(val) =>
+                  updateExecutionBlock(block.id, { targetHours: val })
+                }
+                className="pr-control w-full px-3 py-2 font-mono text-xs tabular-nums"
+              />
+            </label>
+          ))}
 
           <label className="space-y-1.5 text-xs font-medium text-ink-secondary">
             <span>Streak Daily Minimum (min)</span>

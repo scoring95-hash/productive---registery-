@@ -1,0 +1,380 @@
+export interface SavedModelRecord {
+  key: string;
+  label: string;
+  fileName: string;
+  sourceUrl?: string;
+  bytes: number;
+  savedAt: string;
+}
+
+export interface StorageEstimateInfo {
+  supported: boolean;
+  persisted: boolean;
+  usedBytes: number;
+  quotaBytes: number;
+}
+
+const META_STORAGE_KEY = 'pr_web_edge_saved_models_v1';
+const OPFS_DIR_NAME = 'pr-litert-models';
+
+interface OpfsFileHandle {
+  getFile(): Promise<File>;
+  createWritable(): Promise<{
+    write(data: Uint8Array): Promise<void>;
+    close(): Promise<void>;
+    abort?(reason?: unknown): Promise<void>;
+  }>;
+}
+
+interface OpfsDirHandle {
+  getDirectoryHandle(name: string, opts?: { create?: boolean }): Promise<OpfsDirHandle>;
+  getFileHandle(name: string, opts?: { create?: boolean }): Promise<OpfsFileHandle>;
+  removeEntry(name: string): Promise<void>;
+}
+
+function sanitizeFileName(raw: string): string {
+  const cleaned = raw
+    .toLowerCase()
+    .replace(/[^a-z0-9._-]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+  const base = cleaned || 'model';
+  return base.endsWith('.litertlm') ? base : `${base}.litertlm`;
+}
+
+export function isOpfsSupported(): boolean {
+  return (
+    typeof navigator !== 'undefined' &&
+    typeof (navigator.storage as { getDirectory?: () => Promise<OpfsDirHandle> } | undefined)
+      ?.getDirectory === 'function'
+  );
+}
+
+async function getModelsDir(create = true): Promise<OpfsDirHandle> {
+  const storage = navigator.storage as unknown as {
+    getDirectory: () => Promise<OpfsDirHandle>;
+  };
+  const root = await storage.getDirectory();
+  return root.getDirectoryHandle(OPFS_DIR_NAME, { create });
+}
+
+export async function requestPersistentStorage(): Promise<boolean> {
+  try {
+    if (typeof navigator === 'undefined' || !navigator.storage?.persist) return false;
+    return await navigator.storage.persist();
+  } catch {
+    return false;
+  }
+}
+
+export async function getStorageEstimate(): Promise<StorageEstimateInfo> {
+  const supported = isOpfsSupported();
+  if (typeof navigator === 'undefined' || !navigator.storage?.estimate) {
+    return { supported, persisted: false, usedBytes: 0, quotaBytes: 0 };
+  }
+  try {
+    const est = await navigator.storage.estimate();
+    const persisted = (await navigator.storage.persisted?.()) ?? false;
+    return {
+      supported,
+      persisted,
+      usedBytes: est.usage ?? 0,
+      quotaBytes: est.quota ?? 0,
+    };
+  } catch {
+    return { supported, persisted: false, usedBytes: 0, quotaBytes: 0 };
+  }
+}
+
+function readMetaMap(): SavedModelRecord[] {
+  if (typeof window === 'undefined') return [];
+  try {
+    const raw = window.localStorage.getItem(META_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter(
+      (item): item is SavedModelRecord =>
+        Boolean(item) &&
+        typeof item.key === 'string' &&
+        typeof item.fileName === 'string' &&
+        typeof item.label === 'string' &&
+        typeof item.bytes === 'number'
+    );
+  } catch {
+    return [];
+  }
+}
+
+function writeMetaMap(list: SavedModelRecord[]): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(META_STORAGE_KEY, JSON.stringify(list));
+  } catch {
+    // Ignore tiny metadata quota errors
+  }
+}
+
+export function listSavedModelRecords(): SavedModelRecord[] {
+  return readMetaMap();
+}
+
+/**
+ * Verifies metadata against actual OPFS files and drops entries cleared by the browser.
+ */
+export async function syncSavedModels(): Promise<SavedModelRecord[]> {
+  const records = readMetaMap();
+  if (!isOpfsSupported() || records.length === 0) return records;
+
+  try {
+    const dir = await getModelsDir(false);
+    const verified: SavedModelRecord[] = [];
+    for (const rec of records) {
+      try {
+        const handle = await dir.getFileHandle(rec.fileName, { create: false });
+        const file = await handle.getFile();
+        if (file.size > 0) {
+          verified.push({ ...rec, bytes: file.size });
+        }
+      } catch {
+        // File removed externally
+      }
+    }
+    if (verified.length !== records.length) {
+      writeMetaMap(verified);
+    }
+    return verified;
+  } catch {
+    if (records.length > 0) writeMetaMap([]);
+    return [];
+  }
+}
+
+export async function getSavedModelFile(key: string): Promise<{
+  record: SavedModelRecord;
+  file: File;
+} | null> {
+  if (!isOpfsSupported()) return null;
+  const record = readMetaMap().find((r) => r.key === key);
+  if (!record) return null;
+
+  try {
+    const dir = await getModelsDir(false);
+    const handle = await dir.getFileHandle(record.fileName, { create: false });
+    const file = await handle.getFile();
+    if (file.size <= 0) return null;
+    return { record: { ...record, bytes: file.size }, file };
+  } catch {
+    writeMetaMap(readMetaMap().filter((r) => r.key !== key));
+    return null;
+  }
+}
+
+function upsertRecord(rec: SavedModelRecord): void {
+  const next = readMetaMap().filter((r) => r.key !== rec.key);
+  next.unshift(rec);
+  writeMetaMap(next);
+}
+
+/**
+ * Streams a remote HTTP(S) .litertlm file directly to Origin Private File System (OPFS)
+ * so multi-GB models never exhaust tablet RAM and never need to be re-downloaded.
+ */
+export async function downloadUrlToLocalCache(params: {
+  key: string;
+  label: string;
+  url: string;
+  accessToken?: string;
+  signal?: AbortSignal;
+  onProgress?: (loadedBytes: number, totalBytes: number | null) => void;
+}): Promise<{ file: File; record: SavedModelRecord }> {
+  const { key, label, url, accessToken, signal, onProgress } = params;
+  if (!isOpfsSupported()) {
+    throw new Error('This browser does not support persistent local file storage (OPFS).');
+  }
+
+  await requestPersistentStorage();
+
+  const headers: Record<string, string> = {};
+  if (accessToken?.trim()) {
+    headers.Authorization = `Bearer ${accessToken.trim()}`;
+  }
+
+  const resp = await fetch(url, { headers, signal });
+  if (!resp.ok) {
+    if (resp.status === 401 || resp.status === 403) {
+      throw new Error('401 Unauthorized: This model requires a read-only Hugging Face token.');
+    }
+    throw new Error(`Download failed (HTTP ${resp.status}).`);
+  }
+
+  const contentLengthHeader = resp.headers.get('content-length');
+  const parsedTotal = contentLengthHeader ? Number(contentLengthHeader) : NaN;
+  const totalBytes = Number.isFinite(parsedTotal) && parsedTotal > 0 ? parsedTotal : null;
+
+  const fileName = sanitizeFileName(key);
+  const dir = await getModelsDir(true);
+  const handle = await dir.getFileHandle(fileName, { create: true });
+  const writable = await handle.createWritable();
+
+  let loadedBytes = 0;
+  try {
+    if (resp.body) {
+      const reader = resp.body.getReader();
+      let lastEmit = 0;
+      while (true) {
+        if (signal?.aborted) {
+          throw new DOMException('Cancelled', 'AbortError');
+        }
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (value && value.byteLength > 0) {
+          await writable.write(value);
+          loadedBytes += value.byteLength;
+          const now = Date.now();
+          if (now - lastEmit > 120 || (totalBytes && loadedBytes >= totalBytes)) {
+            lastEmit = now;
+            onProgress?.(loadedBytes, totalBytes);
+          }
+        }
+      }
+    } else {
+      const buf = new Uint8Array(await resp.arrayBuffer());
+      await writable.write(buf);
+      loadedBytes = buf.byteLength;
+      onProgress?.(loadedBytes, totalBytes ?? loadedBytes);
+    }
+
+    await writable.close();
+  } catch (err) {
+    try {
+      if (writable.abort) {
+        await writable.abort(err);
+      } else {
+        await writable.close();
+      }
+    } catch {
+      // Ignore abort errors
+    }
+    try {
+      await dir.removeEntry(fileName);
+    } catch {
+      // Ignore cleanup errors
+    }
+    throw err;
+  }
+
+  const file = await handle.getFile();
+  const record: SavedModelRecord = {
+    key,
+    label,
+    fileName,
+    sourceUrl: url,
+    bytes: file.size || loadedBytes,
+    savedAt: new Date().toISOString(),
+  };
+  upsertRecord(record);
+  return { file, record };
+}
+
+/**
+ * Streams a user-picked .litertlm File into persistent browser storage (OPFS)
+ * so the user doesn't have to re-pick it on future visits.
+ */
+export async function saveFileToLocalCache(params: {
+  key: string;
+  label: string;
+  file: File;
+  signal?: AbortSignal;
+  onProgress?: (loadedBytes: number, totalBytes: number) => void;
+}): Promise<{ file: File; record: SavedModelRecord }> {
+  const { key, label, file: inputFile, signal, onProgress } = params;
+  if (!isOpfsSupported()) {
+    throw new Error('This browser does not support persistent local file storage (OPFS).');
+  }
+
+  await requestPersistentStorage();
+
+  const fileName = sanitizeFileName(key);
+  const dir = await getModelsDir(true);
+  const handle = await dir.getFileHandle(fileName, { create: true });
+  const writable = await handle.createWritable();
+
+  let copied = 0;
+  const total = inputFile.size;
+  try {
+    const reader = inputFile.stream().getReader();
+    let lastEmit = 0;
+    while (true) {
+      if (signal?.aborted) {
+        throw new DOMException('Cancelled', 'AbortError');
+      }
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (value && value.byteLength > 0) {
+        await writable.write(value);
+        copied += value.byteLength;
+        const now = Date.now();
+        if (now - lastEmit > 120 || copied >= total) {
+          lastEmit = now;
+          onProgress?.(copied, total);
+        }
+      }
+    }
+    await writable.close();
+  } catch (err) {
+    try {
+      if (writable.abort) {
+        await writable.abort(err);
+      } else {
+        await writable.close();
+      }
+    } catch {
+      // Ignore
+    }
+    try {
+      await dir.removeEntry(fileName);
+    } catch {
+      // Ignore
+    }
+    throw err;
+  }
+
+  const savedFile = await handle.getFile();
+  const record: SavedModelRecord = {
+    key,
+    label,
+    fileName,
+    bytes: savedFile.size || copied,
+    savedAt: new Date().toISOString(),
+  };
+  upsertRecord(record);
+  return { file: savedFile, record };
+}
+
+export async function deleteSavedModel(key: string): Promise<void> {
+  const existing = readMetaMap();
+  const target = existing.find((r) => r.key === key);
+  if (target && isOpfsSupported()) {
+    try {
+      const dir = await getModelsDir(false);
+      await dir.removeEntry(target.fileName);
+    } catch {
+      // Ignore missing file
+    }
+  }
+  writeMetaMap(existing.filter((r) => r.key !== key));
+}
+
+export async function exportSavedModelToDownloads(key: string): Promise<boolean> {
+  const saved = await getSavedModelFile(key);
+  if (!saved) return false;
+  const url = URL.createObjectURL(saved.file);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = saved.record.fileName;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
+  return true;
+}

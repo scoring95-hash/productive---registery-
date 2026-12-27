@@ -1,18 +1,18 @@
 <!doctype html>
-<html lang="en" data-theme="calm">
+<html lang="en" data-theme="cyan" class="dark">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Productive Registry — Customizable Focus & Study OS</title>
     <meta
       name="description"
-      content="A distraction-free, local-first personal operating system built around a flexible 3-block daily routine, P.E.O.S. discipline, active-recall Grill Me drills, adaptive themes, and full customization."
+      content="A sleek, minimalist, local-first daily planner and focus OS with flexible daily blocks, customizable trackers, active recall drills, and effortless universal readability."
     />
-    <meta name="theme-color" content="#F6F4EF" />
+    <meta name="theme-color" content="#06090F" />
     <meta property="og:title" content="Productive Registry — Customizable Focus & Study OS" />
     <meta
       property="og:description"
-      content="A distraction-free, local-first personal operating system built around a flexible 3-block daily routine, P.E.O.S. discipline, active-recall Grill Me drills, adaptive themes, and full customization."
+      content="A sleek, minimalist, local-first daily planner and focus OS with flexible daily blocks, customizable trackers, active recall drills, and effortless universal readability."
     />
     <meta property="og:type" content="website" />
     <meta name="twitter:card" content="summary_large_image" />
@@ -21,7 +21,7 @@
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
-      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Orbitron:wght@500;700;900&family=Space+Mono:ital,wght@0,400;0,700;1,400&display=swap"
+      href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap"
       rel="stylesheet"
     />
     <script>
@@ -30,12 +30,12 @@
           var raw =
             localStorage.getItem('productive_registry_state_v1') ||
             localStorage.getItem('sthira_desk_state_v1');
-          var chosen = 'calm';
+          var chosen = 'cyan';
           if (raw) {
             var parsed = JSON.parse(raw);
             var preset = parsed && parsed.settings && parsed.settings.designPreset;
-            if (preset !== 'calm-main-v3') {
-              chosen = 'calm';
+            if (preset !== 'dark-aura-v6') {
+              chosen = 'cyan';
             } else {
               var t = parsed && parsed.settings && parsed.settings.theme;
               if (t === 'dark') t = 'night';
@@ -43,8 +43,8 @@
               if (t === 'harbor') t = 'cyan';
               if (t === 'parchment') t = 'magenta';
               if (t === 'sage') t = 'lime';
-              var valid = ['calm', 'paper', 'night', 'cyan', 'magenta', 'lime'];
-              chosen = valid.indexOf(t) >= 0 ? t : 'calm';
+              var valid = ['cyan', 'magenta', 'lime', 'calm', 'paper', 'night'];
+              chosen = valid.indexOf(t) >= 0 ? t : 'cyan';
             }
           }
           document.documentElement.setAttribute('data-theme', chosen);
@@ -54,12 +54,12 @@
             document.documentElement.classList.remove('dark');
           }
           var metaColor = {
-            calm: '#F6F4EF',
-            paper: '#FAFAFA',
-            night: '#0E0E10',
-            cyan: '#030813',
-            magenta: '#090410',
-            lime: '#050A06',
+            calm: '#F4F7FB',
+            paper: '#FFFFFF',
+            night: '#0A0D14',
+            cyan: '#06090F',
+            magenta: '#09070F',
+            lime: '#060B09',
           };
           var meta = document.querySelector('meta[name="theme-color"]');
           if (meta && metaColor[chosen]) meta.setAttribute('content', metaColor[chosen]);

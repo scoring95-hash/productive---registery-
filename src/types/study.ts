@@ -87,14 +87,19 @@ export interface BlockLog {
   note: string;
 }
 
+export interface ExecutionBlockDef {
+  id: string;
+  title: string;
+  subtitle: string;
+  peosLabel: string;
+  targetHours: number;
+  track: TrackCategory;
+  isRecovery?: boolean;
+}
+
 export interface DailyLog {
   date: string; // YYYY-MM-DD
-  blocks: {
-    block1: BlockLog;
-    block2: BlockLog;
-    gym: BlockLog;
-    block3: BlockLog;
-  };
+  blocks: Record<string, BlockLog>;
   mvdActive: boolean;
   mvdChecks: Record<string, boolean>;
   sundayChecks: {
@@ -104,6 +109,7 @@ export interface DailyLog {
     weeklyBuffer: boolean;
   };
   techMinutesUsed: number;
+  trackerMinutes?: Record<string, number>;
   pwLectures: PWLectureLog[];
   extraStudyMinutes: {
     main12: number;
@@ -154,6 +160,14 @@ export interface BlockTextConfig {
   title: string;
   subtitle: string;
   peosLabel: string;
+}
+
+export interface CustomBudgetTracker {
+  id: string;
+  label: string;
+  weekdayCapMin: number;
+  sundayCapMin: number;
+  stepMin: number;
 }
 
 export interface NavTabLabels {
@@ -244,9 +258,11 @@ export interface StudySettings {
   gymHours: number;
   techWeekdayCapMin: number;
   techSundayCapMin: number;
+  customTrackers?: CustomBudgetTracker[];
   block1Hours: number;
   block2Hours: number;
   block3Hours: number;
+  customBlocks?: ExecutionBlockDef[];
   pwLectureCap: number;
   main12SplitPct: number;
   weeklyLangPeTargetHrs: number;

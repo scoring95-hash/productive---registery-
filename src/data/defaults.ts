@@ -26,8 +26,8 @@ export function createDefaultState(): StudyOSState {
     version: STATE_VERSION,
     settings: {
       studentName: 'Independent Learner',
-      theme: 'calm',
-      designPreset: 'calm-main-v3',
+      theme: 'cyan',
+      designPreset: 'dark-aura-v6',
       sleepHours: 8.5,
       gymWindow: 'evening',
       gymTimeLabel: '4:00–6:00 PM',
@@ -126,7 +126,7 @@ export function createDefaultState(): StudyOSState {
         grillSubtitle: 'Active Recall Viva · Error Log Interrogation · Timed Pressure Drills',
         grillLevels: ['Board', 'JEE Main'],
         navLabels: {
-          today: 'Today (3-Block)',
+          today: 'Today',
           syllabus: 'Syllabus & Roadmap',
           tests: 'Tests & Error Log',
           grill: 'Grill Me',
@@ -196,7 +196,7 @@ export function createDefaultState(): StudyOSState {
             meta: 'Weekly bonus slot',
           },
           weeklyBuffer: {
-            title: 'Clear weekly target buffer & plan next 3-block week',
+            title: 'Clear weekly target buffer & plan next week',
             meta: 'Close any pending DPPs before Monday',
           },
         },

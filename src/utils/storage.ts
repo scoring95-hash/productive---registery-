@@ -1,5 +1,8 @@
 import {
+  BlockLog,
+  CustomBudgetTracker,
   DailyLog,
+  ExecutionBlockDef,
   StudyOSState,
   StudySettings,
   TrackCategory,
@@ -16,10 +19,120 @@ import { normalizeThemeId } from '../data/themes';
 
 export interface PersistedTimerState {
   dateKey: string;
-  slot: 'block1' | 'block2' | 'gym' | 'block3';
+  slot: string;
   running: boolean;
   accumulatedSec: number;
   startedAtMs: number | null;
+}
+
+export const EMPTY_BLOCK_LOG: BlockLog = {
+  completed: false,
+  minutesLogged: 0,
+  subject: '',
+  note: '',
+};
+
+export function getBlockLog(log: DailyLog | undefined, blockId: string): BlockLog {
+  if (!log?.blocks) return { ...EMPTY_BLOCK_LOG };
+  return log.blocks[blockId] ?? { ...EMPTY_BLOCK_LOG };
+}
+
+export function getExecutionBlocks(settings: StudySettings): ExecutionBlockDef[] {
+  if (Array.isArray(settings.customBlocks) && settings.customBlocks.length > 0) {
+    return settings.customBlocks.map((b) => ({
+      ...b,
+      targetHours:
+        typeof b.targetHours === 'number' && Number.isFinite(b.targetHours) && b.targetHours > 0
+          ? b.targetHours
+          : 1,
+      track:
+        b.track === 'bridgeOrBacklog' || b.track === 'langPe' ? b.track : 'main12',
+      isRecovery: Boolean(b.isRecovery),
+    }));
+  }
+
+  const ws = settings.workspace;
+  const showRecovery = ws?.features?.showRecoverySlot !== false;
+  const b1: ExecutionBlockDef = {
+    id: 'block1',
+    title: ws?.blocks?.block1?.title || 'Block 1',
+    subtitle: ws?.blocks?.block1?.subtitle || '',
+    peosLabel: ws?.blocks?.block1?.peosLabel || 'Prepare',
+    targetHours: settings.block1Hours,
+    track: ws?.blockTracks?.block1 || 'main12',
+  };
+  const b2: ExecutionBlockDef = {
+    id: 'block2',
+    title: ws?.blocks?.block2?.title || 'Block 2',
+    subtitle: ws?.blocks?.block2?.subtitle || '',
+    peosLabel: ws?.blocks?.block2?.peosLabel || 'Evaluate',
+    targetHours: settings.block2Hours,
+    track: ws?.blockTracks?.block2 || 'main12',
+  };
+  const gym: ExecutionBlockDef = {
+    id: 'gym',
+    title: ws?.blocks?.gym?.title || 'Break & Recharge',
+    subtitle: `${settings.gymTimeLabel} · ${ws?.blocks?.gym?.subtitle || 'Movement & rest'} (${settings.sleepHours}h sleep)`,
+    peosLabel: ws?.blocks?.gym?.peosLabel || 'Recharge',
+    targetHours: settings.gymHours,
+    track: 'langPe',
+    isRecovery: true,
+  };
+  const b3: ExecutionBlockDef = {
+    id: 'block3',
+    title: ws?.blocks?.block3?.title || 'Block 3',
+    subtitle: ws?.blocks?.block3?.subtitle || '',
+    peosLabel: ws?.blocks?.block3?.peosLabel || 'Overcome',
+    targetHours: settings.block3Hours,
+    track: ws?.blockTracks?.block3 || 'bridgeOrBacklog',
+  };
+
+  if (!showRecovery) {
+    return [b1, b2, b3];
+  }
+  return settings.gymWindow === 'morning' ? [gym, b1, b2, b3] : [b1, b2, gym, b3];
+}
+
+export function getBudgetTrackers(settings: StudySettings): CustomBudgetTracker[] {
+  if (Array.isArray(settings.customTrackers) && settings.customTrackers.length > 0) {
+    return settings.customTrackers.map((t) => ({
+      ...t,
+      label: t.label?.trim() || 'Daily Cap',
+      weekdayCapMin:
+        typeof t.weekdayCapMin === 'number' && Number.isFinite(t.weekdayCapMin)
+          ? Math.max(0, Math.min(720, Math.round(t.weekdayCapMin)))
+          : 60,
+      sundayCapMin:
+        typeof t.sundayCapMin === 'number' && Number.isFinite(t.sundayCapMin)
+          ? Math.max(0, Math.min(720, Math.round(t.sundayCapMin)))
+          : 90,
+      stepMin:
+        typeof t.stepMin === 'number' && Number.isFinite(t.stepMin) && t.stepMin >= 1
+          ? Math.min(120, Math.round(t.stepMin))
+          : 15,
+    }));
+  }
+
+  return [
+    {
+      id: 'tech',
+      label: settings.workspace?.techLabel || 'Screen Time',
+      weekdayCapMin: settings.techWeekdayCapMin,
+      sundayCapMin: settings.techSundayCapMin,
+      stepMin: 15,
+    },
+  ];
+}
+
+export function getTrackerMinutesUsed(
+  log: DailyLog | undefined,
+  trackerId: string
+): number {
+  if (!log) return 0;
+  if (trackerId === 'tech') {
+    return log.techMinutesUsed ?? log.trackerMinutes?.tech ?? 0;
+  }
+  return log.trackerMinutes?.[trackerId] ?? 0;
 }
 
 export function getTodayKey(): string {
@@ -125,12 +238,33 @@ export function getOrCreateDailyLog(
 export function compute24HourBudget(settings: StudySettings, isSunday: boolean) {
   const showRecovery = settings.workspace?.features?.showRecoverySlot !== false;
   const showTech = settings.workspace?.features?.showTechBudget !== false;
+  const blocks = getExecutionBlocks(settings);
+  const focusBlocks = blocks.filter((b) => !b.isRecovery);
+  const recoveryBlocks = blocks.filter((b) => b.isRecovery);
+  const hasCustomBlocks =
+    Array.isArray(settings.customBlocks) && settings.customBlocks.length > 0;
+
   const sleep = settings.sleepHours;
-  const gym = showRecovery ? settings.gymHours : 0;
-  const techCapHrs = showTech
-    ? (isSunday ? settings.techSundayCapMin : settings.techWeekdayCapMin) / 60
-    : 0;
-  const plannedBlocksHrs = settings.block1Hours + settings.block2Hours + settings.block3Hours;
+  const gym = hasCustomBlocks
+    ? recoveryBlocks.reduce((sum, b) => sum + b.targetHours, 0)
+    : showRecovery
+      ? settings.gymHours
+      : 0;
+  const trackers = getBudgetTrackers(settings);
+  const primaryTracker = trackers.find((t) => t.id === 'tech') ?? trackers[0];
+  const hasCustomTrackers =
+    Array.isArray(settings.customTrackers) && settings.customTrackers.length > 0;
+  const techCapMin = hasCustomTrackers
+    ? primaryTracker
+      ? isSunday
+        ? primaryTracker.sundayCapMin
+        : primaryTracker.weekdayCapMin
+      : 0
+    : isSunday
+      ? settings.techSundayCapMin
+      : settings.techWeekdayCapMin;
+  const techCapHrs = showTech ? techCapMin / 60 : 0;
+  const plannedBlocksHrs = focusBlocks.reduce((sum, b) => sum + b.targetHours, 0);
   const availableStudyHrs = Math.max(0, 24 - sleep - gym - techCapHrs);
   const bufferHrs = availableStudyHrs - plannedBlocksHrs;
   const lowStudyWarning = availableStudyHrs < plannedBlocksHrs;
@@ -140,6 +274,8 @@ export function compute24HourBudget(settings: StudySettings, isSunday: boolean) 
     gym,
     techCapHrs,
     plannedBlocksHrs,
+    focusBlockCount: focusBlocks.length,
+    recoveryBlockCount: recoveryBlocks.length,
     availableStudyHrs,
     bufferHrs,
     lowStudyWarning,
@@ -148,33 +284,71 @@ export function compute24HourBudget(settings: StudySettings, isSunday: boolean) 
 
 export function computeDayTotals(
   log: DailyLog,
-  blockTracks?: WorkspaceConfig['blockTracks']
+  blockTracks?: WorkspaceConfig['blockTracks'],
+  executionBlocks?: ExecutionBlockDef[]
 ) {
-  const tracks: Record<'block1' | 'block2' | 'block3', TrackCategory> = blockTracks ?? {
+  const fallbackTracks: Record<string, TrackCategory> = blockTracks ?? {
     block1: 'main12',
     block2: 'main12',
     block3: 'bridgeOrBacklog',
   };
 
-  let main12Min = log.extraStudyMinutes.main12;
-  let bridgeMin = log.extraStudyMinutes.bridgeOrBacklog;
-  let langPeMin = log.extraStudyMinutes.langPe;
+  let main12Min = log.extraStudyMinutes?.main12 || 0;
+  let bridgeMin = log.extraStudyMinutes?.bridgeOrBacklog || 0;
+  let langPeMin = log.extraStudyMinutes?.langPe || 0;
+  let gymMin = 0;
 
-  (['block1', 'block2', 'block3'] as const).forEach((slot) => {
-    const mins = log.blocks[slot].minutesLogged;
-    const bucket = tracks[slot] || 'main12';
-    if (bucket === 'main12') main12Min += mins;
-    else if (bucket === 'bridgeOrBacklog') bridgeMin += mins;
-    else langPeMin += mins;
-  });
+  const seenKeys = new Set<string>();
 
-  for (const lec of log.pwLectures) {
+  if (executionBlocks && executionBlocks.length > 0) {
+    for (const def of executionBlocks) {
+      seenKeys.add(def.id);
+      const mins = log.blocks?.[def.id]?.minutesLogged || 0;
+      if (def.isRecovery) {
+        gymMin += mins;
+      } else if (def.track === 'bridgeOrBacklog') {
+        bridgeMin += mins;
+      } else if (def.track === 'langPe') {
+        langPeMin += mins;
+      } else {
+        main12Min += mins;
+      }
+    }
+  } else {
+    (['block1', 'block2', 'block3'] as const).forEach((slot) => {
+      seenKeys.add(slot);
+      const mins = log.blocks?.[slot]?.minutesLogged || 0;
+      const bucket = fallbackTracks[slot] || 'main12';
+      if (bucket === 'main12') main12Min += mins;
+      else if (bucket === 'bridgeOrBacklog') bridgeMin += mins;
+      else langPeMin += mins;
+    });
+    seenKeys.add('gym');
+    gymMin += log.blocks?.gym?.minutesLogged || 0;
+  }
+
+  // Keep minutes logged on any other block keys (e.g., after removing/renaming a block)
+  if (log.blocks) {
+    for (const [key, entry] of Object.entries(log.blocks)) {
+      if (seenKeys.has(key)) continue;
+      if (key === 'gym') {
+        gymMin += entry?.minutesLogged || 0;
+      } else {
+        const mins = entry?.minutesLogged || 0;
+        const bucket = fallbackTracks[key] || 'main12';
+        if (bucket === 'bridgeOrBacklog') bridgeMin += mins;
+        else if (bucket === 'langPe') langPeMin += mins;
+        else main12Min += mins;
+      }
+    }
+  }
+
+  for (const lec of log.pwLectures || []) {
     if (lec.track === 'main12') main12Min += lec.durationMin;
     else if (lec.track === 'bridgeOrBacklog') bridgeMin += lec.durationMin;
     else langPeMin += lec.durationMin;
   }
 
-  const gymMin = log.blocks.gym.minutesLogged;
   const totalStudyMin = main12Min + bridgeMin + langPeMin;
 
   return {
@@ -191,20 +365,32 @@ export function isDayStreakComplete(
   log: DailyLog | undefined,
   mvdTaskIds: string[],
   minStudyMin = 120,
-  blockTracks?: WorkspaceConfig['blockTracks']
+  blockTracks?: WorkspaceConfig['blockTracks'],
+  executionBlocks?: ExecutionBlockDef[]
 ): boolean {
   if (!log) return false;
   if (log.mvdActive) {
     const doneCount = mvdTaskIds.filter((id) => log.mvdChecks[id]).length;
     return doneCount > 0 && doneCount >= mvdTaskIds.length;
   }
-  const studyBlocksDone =
-    Number(log.blocks.block1.completed) +
-    Number(log.blocks.block2.completed) +
-    Number(log.blocks.block3.completed);
+
+  const studyBlockIds =
+    executionBlocks && executionBlocks.length > 0
+      ? executionBlocks.filter((b) => !b.isRecovery).map((b) => b.id)
+      : ['block1', 'block2', 'block3'];
+
+  const studyBlocksDone = studyBlockIds.reduce(
+    (sum, id) => sum + Number(Boolean(log.blocks?.[id]?.completed)),
+    0
+  );
+  // Allow 1-block routines to hit streaks by finishing their single focus block
+  const requiredBlocks =
+    studyBlockIds.length > 0 ? Math.min(2, studyBlockIds.length) : 1;
+
   return (
-    studyBlocksDone >= 2 ||
-    computeDayTotals(log, blockTracks).totalStudyMin >= Math.max(15, minStudyMin)
+    studyBlocksDone >= requiredBlocks ||
+    computeDayTotals(log, blockTracks, executionBlocks).totalStudyMin >=
+      Math.max(15, minStudyMin)
   );
 }
 
@@ -213,18 +399,35 @@ export function computeStreak(
   anchorKey: string,
   mvdTaskIds: string[],
   minStudyMin = 120,
-  blockTracks?: WorkspaceConfig['blockTracks']
+  blockTracks?: WorkspaceConfig['blockTracks'],
+  executionBlocks?: ExecutionBlockDef[]
 ): number {
   let count = 0;
   let cursor = anchorKey;
 
   // Check from yesterday if today isn't complete yet so active streaks persist mid-day
-  if (!isDayStreakComplete(logs[cursor], mvdTaskIds, minStudyMin, blockTracks)) {
+  if (
+    !isDayStreakComplete(
+      logs[cursor],
+      mvdTaskIds,
+      minStudyMin,
+      blockTracks,
+      executionBlocks
+    )
+  ) {
     cursor = shiftDateKey(cursor, -1);
   }
 
   for (let i = 0; i < 365; i++) {
-    if (isDayStreakComplete(logs[cursor], mvdTaskIds, minStudyMin, blockTracks)) {
+    if (
+      isDayStreakComplete(
+        logs[cursor],
+        mvdTaskIds,
+        minStudyMin,
+        blockTracks,
+        executionBlocks
+      )
+    ) {
       count += 1;
       cursor = shiftDateKey(cursor, -1);
     } else {
@@ -256,12 +459,59 @@ export function normalizeState(parsed: StudyOSState): StudyOSState {
       ...def.settings,
       ...parsed.settings,
       theme:
-        parsed.settings?.designPreset === 'calm-main-v3'
+        parsed.settings?.designPreset === 'dark-aura-v6'
           ? normalizeThemeId(parsed.settings?.theme)
-          : 'calm',
-      designPreset: 'calm-main-v3',
+          : 'cyan',
+      designPreset: 'dark-aura-v6',
+      sleepHours:
+        typeof parsed.settings?.sleepHours === 'number' && Number.isFinite(parsed.settings.sleepHours)
+          ? Math.max(4, Math.min(14, parsed.settings.sleepHours))
+          : def.settings.sleepHours,
+      gymHours:
+        typeof parsed.settings?.gymHours === 'number' && Number.isFinite(parsed.settings.gymHours)
+          ? Math.max(0, Math.min(8, parsed.settings.gymHours))
+          : def.settings.gymHours,
+      techWeekdayCapMin:
+        typeof parsed.settings?.techWeekdayCapMin === 'number' &&
+        Number.isFinite(parsed.settings.techWeekdayCapMin)
+          ? Math.max(0, Math.min(720, Math.round(parsed.settings.techWeekdayCapMin)))
+          : def.settings.techWeekdayCapMin,
+      techSundayCapMin:
+        typeof parsed.settings?.techSundayCapMin === 'number' &&
+        Number.isFinite(parsed.settings.techSundayCapMin)
+          ? Math.max(0, Math.min(720, Math.round(parsed.settings.techSundayCapMin)))
+          : def.settings.techSundayCapMin,
+      block1Hours:
+        typeof parsed.settings?.block1Hours === 'number' &&
+        Number.isFinite(parsed.settings.block1Hours) &&
+        parsed.settings.block1Hours > 0
+          ? Math.min(16, Math.max(0.25, parsed.settings.block1Hours))
+          : def.settings.block1Hours,
+      block2Hours:
+        typeof parsed.settings?.block2Hours === 'number' &&
+        Number.isFinite(parsed.settings.block2Hours) &&
+        parsed.settings.block2Hours > 0
+          ? Math.min(16, Math.max(0.25, parsed.settings.block2Hours))
+          : def.settings.block2Hours,
+      block3Hours:
+        typeof parsed.settings?.block3Hours === 'number' &&
+        Number.isFinite(parsed.settings.block3Hours) &&
+        parsed.settings.block3Hours > 0
+          ? Math.min(16, Math.max(0.25, parsed.settings.block3Hours))
+          : def.settings.block3Hours,
+      pwLectureCap:
+        typeof parsed.settings?.pwLectureCap === 'number' &&
+        Number.isFinite(parsed.settings.pwLectureCap)
+          ? Math.max(1, Math.min(20, Math.round(parsed.settings.pwLectureCap)))
+          : def.settings.pwLectureCap,
+      main12SplitPct:
+        typeof parsed.settings?.main12SplitPct === 'number' &&
+        Number.isFinite(parsed.settings.main12SplitPct)
+          ? Math.max(50, Math.min(95, Math.round(parsed.settings.main12SplitPct)))
+          : def.settings.main12SplitPct,
       streakMinStudyMin:
         typeof parsed.settings?.streakMinStudyMin === 'number' &&
+        Number.isFinite(parsed.settings.streakMinStudyMin) &&
         parsed.settings.streakMinStudyMin >= 15
           ? parsed.settings.streakMinStudyMin
           : def.settings.streakMinStudyMin,
@@ -277,6 +527,60 @@ export function normalizeState(parsed: StudyOSState): StudyOSState {
         Array.isArray(parsed.settings?.phaseCards) && parsed.settings.phaseCards.length === 3
           ? parsed.settings.phaseCards
           : def.settings.phaseCards,
+      customBlocks:
+        Array.isArray(parsed.settings?.customBlocks) &&
+        parsed.settings.customBlocks.length > 0
+          ? parsed.settings.customBlocks
+              .filter(
+                (b): b is ExecutionBlockDef =>
+                  Boolean(b) &&
+                  typeof b.id === 'string' &&
+                  b.id.trim().length > 0 &&
+                  typeof b.title === 'string'
+              )
+              .map((b) => ({
+                id: b.id.trim(),
+                title: b.title.trim() || 'Execution Block',
+                subtitle: typeof b.subtitle === 'string' ? b.subtitle : '',
+                peosLabel: typeof b.peosLabel === 'string' ? b.peosLabel : 'Focus',
+                targetHours:
+                  typeof b.targetHours === 'number' &&
+                  Number.isFinite(b.targetHours) &&
+                  b.targetHours > 0
+                    ? Math.min(16, Math.max(0.25, b.targetHours))
+                    : 1,
+                track: pickTrack(b.track, 'main12'),
+                isRecovery: Boolean(b.isRecovery),
+              }))
+          : undefined,
+      customTrackers:
+        Array.isArray(parsed.settings?.customTrackers) &&
+        parsed.settings.customTrackers.length > 0
+          ? parsed.settings.customTrackers
+              .filter(
+                (t): t is CustomBudgetTracker =>
+                  Boolean(t) &&
+                  typeof t.id === 'string' &&
+                  t.id.trim().length > 0 &&
+                  typeof t.label === 'string'
+              )
+              .map((t) => ({
+                id: t.id.trim(),
+                label: t.label.trim() || 'Daily Cap',
+                weekdayCapMin:
+                  typeof t.weekdayCapMin === 'number' && Number.isFinite(t.weekdayCapMin)
+                    ? Math.max(0, Math.min(720, Math.round(t.weekdayCapMin)))
+                    : 60,
+                sundayCapMin:
+                  typeof t.sundayCapMin === 'number' && Number.isFinite(t.sundayCapMin)
+                    ? Math.max(0, Math.min(720, Math.round(t.sundayCapMin)))
+                    : 90,
+                stepMin:
+                  typeof t.stepMin === 'number' && Number.isFinite(t.stepMin) && t.stepMin >= 1
+                    ? Math.min(120, Math.round(t.stepMin))
+                    : 15,
+              }))
+          : undefined,
       examCards:
         Array.isArray(parsed.settings?.examCards) && parsed.settings.examCards.length === 3
           ? parsed.settings.examCards
@@ -392,7 +696,8 @@ export function loadTimerState(): PersistedTimerState | null {
     if (
       parsed &&
       typeof parsed.dateKey === 'string' &&
-      ['block1', 'block2', 'gym', 'block3'].includes(parsed.slot) &&
+      typeof parsed.slot === 'string' &&
+      parsed.slot.trim().length > 0 &&
       typeof parsed.running === 'boolean' &&
       typeof parsed.accumulatedSec === 'number'
     ) {

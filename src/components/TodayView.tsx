@@ -1,24 +1,32 @@
-import React, { useMemo } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   AlertTriangle,
+  ArrowDown,
+  ArrowUp,
   Check,
   ChevronLeft,
   ChevronRight,
   Pause,
+  Pencil,
   Play,
   Plus,
   RotateCcw,
   Trash2,
+  X,
 } from 'lucide-react';
-import { Subject } from '../types/study';
-import { TimerSlotKey, useStudy } from '../context/StudyContext';
+import { Subject, TrackCategory } from '../types/study';
+import { useStudy } from '../context/StudyContext';
 import {
   computeDayTotals,
   computeStreak,
   formatMinutesAsClock,
   formatReadableDate,
   formatSecondsTimer,
+  getBlockLog,
+  getBudgetTrackers,
+  getExecutionBlocks,
   getTodayKey,
+  getTrackerMinutesUsed,
   getWeekDateKeys,
   isDayStreakComplete,
   isSundayDate,
@@ -26,15 +34,6 @@ import {
 } from '../utils/storage';
 import { BudgetBar24h } from './BudgetBar24h';
 import { NumberInput } from './NumberInput';
-
-interface BlockMeta {
-  key: TimerSlotKey;
-  title: string;
-  subtitle: string;
-  peosLabel: string;
-  targetHours: number;
-  isRecovery?: boolean;
-}
 
 function makeButtonLabel(label: string, fallback: string): string {
   const cleaned = label
@@ -62,15 +61,45 @@ export function TodayView() {
     resetTimer,
     saveTimerToBlock,
     updateBlock,
+    addExecutionBlock,
+    updateExecutionBlock,
+    deleteExecutionBlock,
+    moveExecutionBlock,
     toggleMvdMode,
     toggleMvdCheck,
     toggleSundayCheck,
-    adjustTechMinutes,
+    addBudgetTracker,
+    updateBudgetTracker,
+    deleteBudgetTracker,
+    moveBudgetTracker,
+    adjustTrackerMinutes,
     addExtraStudyMinutes,
     togglePwLectureCheck,
     deletePwLecture,
     updateSettings,
+    updateWorkspace,
+    updateFeatures,
   } = useStudy();
+
+  const [editingBlocks, setEditingBlocks] = useState(false);
+  const [addingBlock, setAddingBlock] = useState(false);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [newBlockTitle, setNewBlockTitle] = useState('');
+  const [newBlockSubtitle, setNewBlockSubtitle] = useState('');
+  const [newBlockLabel, setNewBlockLabel] = useState('');
+  const [newBlockHours, setNewBlockHours] = useState(1);
+  const [newBlockIsRecovery, setNewBlockIsRecovery] = useState(false);
+  const [newBlockTrack, setNewBlockTrack] = useState<TrackCategory>('main12');
+
+  const [editingSessionDesk, setEditingSessionDesk] = useState(false);
+
+  const [editingTrackers, setEditingTrackers] = useState(false);
+  const [addingTracker, setAddingTracker] = useState(false);
+  const [confirmDeleteTrackerId, setConfirmDeleteTrackerId] = useState<string | null>(null);
+  const [newTrackerLabel, setNewTrackerLabel] = useState('');
+  const [newTrackerWeekdayCap, setNewTrackerWeekdayCap] = useState(60);
+  const [newTrackerSundayCap, setNewTrackerSundayCap] = useState(90);
+  const [newTrackerStep, setNewTrackerStep] = useState(15);
 
   const ws = state.settings.workspace;
   const features = ws.features;
@@ -80,9 +109,21 @@ export function TodayView() {
     features.showSundayReset &&
     (sundayPreviewOverride !== null ? sundayPreviewOverride : actualIsSunday);
 
+  const orderedBlocks = useMemo(
+    () => getExecutionBlocks(state.settings),
+    [state.settings]
+  );
+
+  const focusBlocks = useMemo(
+    () => orderedBlocks.filter((b) => !b.isRecovery),
+    [orderedBlocks]
+  );
+  const recoveryBlocksCount = orderedBlocks.length - focusBlocks.length;
+  const streakRequiredBlocks = Math.min(2, Math.max(1, focusBlocks.length));
+
   const dayTotals = useMemo(
-    () => computeDayTotals(activeLog, ws.blockTracks),
-    [activeLog, ws.blockTracks]
+    () => computeDayTotals(activeLog, ws.blockTracks, orderedBlocks),
+    [activeLog, ws.blockTracks, orderedBlocks]
   );
 
   const weekKeys = useMemo(() => getWeekDateKeys(selectedDate), [selectedDate]);
@@ -96,7 +137,7 @@ export function TodayView() {
     for (const key of weekKeys) {
       const log = state.dailyLogs[key];
       if (!log) continue;
-      const t = computeDayTotals(log, ws.blockTracks);
+      const t = computeDayTotals(log, ws.blockTracks, orderedBlocks);
       studyMin += t.totalStudyMin;
       main12Min += t.main12Min;
       bridgeMin += t.bridgeMin;
@@ -105,7 +146,7 @@ export function TodayView() {
       dppsDone += log.pwLectures.filter((l) => l.dppSolved).length;
     }
     return { studyMin, main12Min, bridgeMin, langPeMin, lectures, dppsDone };
-  }, [weekKeys, state.dailyLogs, ws.blockTracks]);
+  }, [weekKeys, state.dailyLogs, ws.blockTracks, orderedBlocks]);
 
   const mvdTaskIds = useMemo(
     () => state.settings.mvdTasks.map((t) => t.id),
@@ -119,75 +160,83 @@ export function TodayView() {
         todayKey,
         mvdTaskIds,
         state.settings.streakMinStudyMin,
-        ws.blockTracks
+        ws.blockTracks,
+        orderedBlocks
       ),
-    [state.dailyLogs, todayKey, mvdTaskIds, state.settings.streakMinStudyMin, ws.blockTracks]
+    [
+      state.dailyLogs,
+      todayKey,
+      mvdTaskIds,
+      state.settings.streakMinStudyMin,
+      ws.blockTracks,
+      orderedBlocks,
+    ]
   );
 
   const last14Days = useMemo(() => {
     return Array.from({ length: 14 }, (_, idx) => {
       const key = shiftDateKey(todayKey, idx - 13);
       const log = state.dailyLogs[key];
-      const mins = log ? computeDayTotals(log, ws.blockTracks).totalStudyMin : 0;
+      const mins = log ? computeDayTotals(log, ws.blockTracks, orderedBlocks).totalStudyMin : 0;
       const complete = isDayStreakComplete(
         log,
         mvdTaskIds,
         state.settings.streakMinStudyMin,
-        ws.blockTracks
+        ws.blockTracks,
+        orderedBlocks
       );
       return { key, mins, complete, dayNum: key.slice(8) };
     });
-  }, [todayKey, state.dailyLogs, ws.blockTracks, mvdTaskIds, state.settings.streakMinStudyMin]);
+  }, [
+    todayKey,
+    state.dailyLogs,
+    ws.blockTracks,
+    orderedBlocks,
+    mvdTaskIds,
+    state.settings.streakMinStudyMin,
+  ]);
 
-  const plannedDailyMin =
-    (state.settings.block1Hours + state.settings.block2Hours + state.settings.block3Hours) * 60;
+  const plannedDailyMin = useMemo(
+    () => focusBlocks.reduce((sum, b) => sum + b.targetHours * 60, 0),
+    [focusBlocks]
+  );
 
-  const orderedBlocks: BlockMeta[] = useMemo(() => {
-    const b1: BlockMeta = {
-      key: 'block1',
-      title: ws.blocks.block1.title,
-      subtitle: ws.blocks.block1.subtitle,
-      peosLabel: ws.blocks.block1.peosLabel,
-      targetHours: state.settings.block1Hours,
-    };
-    const b2: BlockMeta = {
-      key: 'block2',
-      title: ws.blocks.block2.title,
-      subtitle: ws.blocks.block2.subtitle,
-      peosLabel: ws.blocks.block2.peosLabel,
-      targetHours: state.settings.block2Hours,
-    };
-    const gym: BlockMeta = {
-      key: 'gym',
-      title: ws.blocks.gym.title,
-      subtitle: `${state.settings.gymTimeLabel} · ${ws.blocks.gym.subtitle} (${state.settings.sleepHours}h sleep)`,
-      peosLabel: ws.blocks.gym.peosLabel,
-      targetHours: state.settings.gymHours,
-      isRecovery: true,
-    };
-    const b3: BlockMeta = {
-      key: 'block3',
-      title: ws.blocks.block3.title,
-      subtitle: ws.blocks.block3.subtitle,
-      peosLabel: ws.blocks.block3.peosLabel,
-      targetHours: state.settings.block3Hours,
-    };
+  const handleCreateBlock = (e: React.FormEvent) => {
+    e.preventDefault();
+    addExecutionBlock({
+      title: newBlockTitle.trim() || undefined,
+      subtitle: newBlockSubtitle.trim() || undefined,
+      peosLabel: newBlockLabel.trim() || undefined,
+      targetHours: newBlockHours,
+      isRecovery: newBlockIsRecovery,
+      track: newBlockIsRecovery ? 'langPe' : newBlockTrack,
+    });
+    setNewBlockTitle('');
+    setNewBlockSubtitle('');
+    setNewBlockLabel('');
+    setNewBlockHours(newBlockIsRecovery ? 0.5 : 1);
+    setAddingBlock(false);
+  };
 
-    if (!features.showRecoverySlot) {
-      return [b1, b2, b3];
-    }
+  const budgetTrackers = useMemo(
+    () => getBudgetTrackers(state.settings),
+    [state.settings]
+  );
 
-    return state.settings.gymWindow === 'morning'
-      ? [gym, b1, b2, b3]
-      : [b1, b2, gym, b3];
-  }, [state.settings, ws, features.showRecoverySlot]);
-
-  const techCapMin = showSundayMode
-    ? state.settings.techSundayCapMin
-    : state.settings.techWeekdayCapMin;
-  const techPct = techCapMin > 0 ? Math.min(100, (activeLog.techMinutesUsed / techCapMin) * 100) : 0;
-  const techOver = activeLog.techMinutesUsed > techCapMin;
-  const techNear = !techOver && techPct >= 80;
+  const handleCreateTracker = (e: React.FormEvent) => {
+    e.preventDefault();
+    addBudgetTracker({
+      label: newTrackerLabel.trim() || undefined,
+      weekdayCapMin: newTrackerWeekdayCap,
+      sundayCapMin: newTrackerSundayCap,
+      stepMin: newTrackerStep,
+    });
+    setNewTrackerLabel('');
+    setNewTrackerWeekdayCap(60);
+    setNewTrackerSundayCap(90);
+    setNewTrackerStep(15);
+    setAddingTracker(false);
+  };
 
   const unfinishedDpps = activeLog.pwLectures.filter((l) => !l.dppSolved).length;
   const lectureCapReached =
@@ -261,7 +310,7 @@ export function TodayView() {
         {/* Streak + Mode Controls */}
         <div className="flex flex-wrap items-center gap-2">
           <div
-            title={`Counts any day with ≥2 blocks done, ≥${state.settings.streakMinStudyMin}m logged, or full MVD floor`}
+            title={`Counts any day with ${streakRequiredBlocks === 1 ? '1 focus block' : `≥${streakRequiredBlocks} focus blocks`} done, ≥${state.settings.streakMinStudyMin}m logged, or full MVD floor`}
             className="pr-btn-radius inline-flex items-center gap-1.5 border border-line bg-primary-soft/50 px-3 py-1.5 font-mono text-[11px] text-ink"
           >
             <span className="text-ink-secondary">Streak</span>
@@ -306,19 +355,19 @@ export function TodayView() {
         >
           {[
             {
-              pillar: ws.blocks.block1.peosLabel || 'Prepare',
+              pillar: focusBlocks[0]?.peosLabel || ws.blocks.block1.peosLabel || 'Prepare',
               metric: `${bridgeLeftCount} left`,
               detail: `${ws.bridgeTagLabel} ${ws.itemPlural} in ${ws.groupALabel}`,
               action: () => setActiveTab('syllabus'),
             },
             {
-              pillar: ws.blocks.block2.peosLabel || 'Evaluate',
+              pillar: focusBlocks[1]?.peosLabel || ws.blocks.block2.peosLabel || 'Evaluate',
               metric: `${activeLog.pwLectures.filter((l) => l.dppSolved).length}/${activeLog.pwLectures.length} paired`,
               detail: `${ws.sessionPlural} & ${ws.milestoneLabel}s`,
               action: () => setActiveTab('tests'),
             },
             {
-              pillar: ws.blocks.block3.peosLabel || 'Overcome',
+              pillar: focusBlocks[2]?.peosLabel || ws.blocks.block3.peosLabel || 'Overcome',
               metric: `${openErrorsCount} open`,
               detail: `Revisit in ${ws.errorLogTitle}`,
               action: () => setActiveTab('tests'),
@@ -416,7 +465,7 @@ export function TodayView() {
           hasRightColumn ? 'lg:grid-cols-[1.15fr_0.85fr]' : 'lg:grid-cols-1'
         }`}
       >
-        {/* Left Panel: Weekly Reset + 3-Block Execution + 14-Day Heatmap */}
+        {/* Left Panel: Weekly Reset + Daily Execution Blocks + 14-Day Heatmap */}
         <section className="pr-panel p-3.5 space-y-3 sm:p-4">
           {showSundayMode && (
             <div className="pr-card border-boards/45 bg-boards-soft p-3 space-y-2">
@@ -486,26 +535,226 @@ export function TodayView() {
             </div>
           )}
 
-          <div className="flex items-center justify-between border-b border-line pb-1.5">
-            <h2 className="pr-heading-sm text-xs font-bold text-ink sm:text-[13px]">
-              Daily 3-Block Execution
-            </h2>
-            <span className="font-mono text-[11px] tabular-nums text-primary">
-              {formatMinutesAsClock(dayTotals.totalStudyMin)} logged today
-            </span>
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line pb-2">
+            <div className="flex flex-wrap items-baseline gap-2">
+              <h2 className="pr-heading-sm text-sm font-bold text-ink">
+                Daily Blocks
+              </h2>
+              <span className="text-xs text-ink-secondary">
+                {focusBlocks.length} focus
+                {recoveryBlocksCount > 0 ? ` · ${recoveryBlocksCount} break` : ''}
+              </span>
+              <span className="font-mono text-[11px] tabular-nums text-primary">
+                · {formatMinutesAsClock(dayTotals.totalStudyMin)} logged today
+              </span>
+            </div>
+
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => {
+                  setEditingBlocks((v) => !v);
+                  setConfirmDeleteId(null);
+                }}
+                aria-expanded={editingBlocks}
+                className={`pr-btn-radius inline-flex items-center gap-1 border px-2.5 py-1 text-xs font-medium transition-colors cursor-pointer ${
+                  editingBlocks
+                    ? 'border-primary bg-primary text-primary-ink'
+                    : 'border-line bg-surface text-ink-secondary hover:border-line-strong hover:text-ink'
+                }`}
+              >
+                {editingBlocks ? (
+                  <>
+                    <Check className="h-3.5 w-3.5" aria-hidden="true" /> Done
+                  </>
+                ) : (
+                  <>
+                    <Pencil className="h-3 w-3" aria-hidden="true" /> Edit
+                  </>
+                )}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setAddingBlock((v) => !v);
+                  setConfirmDeleteId(null);
+                }}
+                aria-expanded={addingBlock}
+                className="pr-btn-radius inline-flex items-center gap-1 border border-primary/50 bg-primary-soft px-2.5 py-1 text-xs font-semibold text-primary transition-colors hover:bg-primary hover:text-primary-ink cursor-pointer"
+              >
+                {addingBlock ? (
+                  <>
+                    <X className="h-3.5 w-3.5" aria-hidden="true" /> Cancel
+                  </>
+                ) : (
+                  <>
+                    <Plus className="h-3.5 w-3.5" aria-hidden="true" /> Add Block
+                  </>
+                )}
+              </button>
+            </div>
           </div>
 
+          {addingBlock && (
+            <form
+              onSubmit={handleCreateBlock}
+              className="pr-card border-primary/40 bg-primary-soft/25 p-3.5 space-y-3 animate-soft-in"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="text-xs font-bold text-ink">
+                  Add a new block to your daily plan
+                </p>
+                <div className="inline-flex border border-line bg-surface pr-btn-radius overflow-hidden">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setNewBlockIsRecovery(false);
+                      if (newBlockHours < 0.5) setNewBlockHours(1);
+                    }}
+                    className={`px-2.5 py-1 text-xs font-medium cursor-pointer ${
+                      !newBlockIsRecovery
+                        ? 'bg-primary text-primary-ink'
+                        : 'text-ink-secondary hover:text-ink'
+                    }`}
+                  >
+                    Focus
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setNewBlockIsRecovery(true);
+                      if (newBlockHours > 1) setNewBlockHours(0.5);
+                    }}
+                    className={`px-2.5 py-1 text-xs font-medium cursor-pointer ${
+                      newBlockIsRecovery
+                        ? 'bg-recovery text-recovery-ink'
+                        : 'text-ink-secondary hover:text-ink'
+                    }`}
+                  >
+                    Break / Rest
+                  </button>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                <input
+                  type="text"
+                  value={newBlockTitle}
+                  onChange={(e) => setNewBlockTitle(e.target.value)}
+                  placeholder={
+                    newBlockIsRecovery
+                      ? 'Name (e.g. Afternoon Walk)'
+                      : 'Name (e.g. Reading Practice)'
+                  }
+                  className="pr-control px-2.5 py-1.5 text-xs sm:col-span-2 placeholder:text-ink-muted"
+                />
+                <input
+                  type="text"
+                  value={newBlockLabel}
+                  onChange={(e) => setNewBlockLabel(e.target.value)}
+                  placeholder={newBlockIsRecovery ? 'Tag (e.g. Recharge)' : 'Tag (e.g. Focus)'}
+                  className="pr-control px-2.5 py-1.5 text-xs placeholder:text-ink-muted"
+                />
+              </div>
+
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-[1fr_auto_auto] sm:items-center">
+                <input
+                  type="text"
+                  value={newBlockSubtitle}
+                  onChange={(e) => setNewBlockSubtitle(e.target.value)}
+                  placeholder="Short description (optional)"
+                  className="pr-control px-2.5 py-1.5 text-xs placeholder:text-ink-muted"
+                />
+
+                {!newBlockIsRecovery && (
+                  <select
+                    value={newBlockTrack}
+                    onChange={(e) => setNewBlockTrack(e.target.value as TrackCategory)}
+                    aria-label="Which goal this block counts toward"
+                    className="pr-control px-2 py-1.5 text-xs"
+                  >
+                    <option value="main12" className="bg-surface text-ink">
+                      {ws.primaryTrackLabel}
+                    </option>
+                    <option value="bridgeOrBacklog" className="bg-surface text-ink">
+                      {ws.secondaryTrackLabel}
+                    </option>
+                    <option value="langPe" className="bg-surface text-ink">
+                      {ws.bonusTrackLabel}
+                    </option>
+                  </select>
+                )}
+
+                <div className="flex items-center gap-1.5">
+                  <NumberInput
+                    min={0.25}
+                    max={12}
+                    step={0.25}
+                    value={newBlockHours}
+                    onCommit={(val) => setNewBlockHours(val)}
+                    aria-label="Target hours"
+                    className="pr-control w-16 px-2 py-1.5 text-right font-mono text-xs tabular-nums"
+                  />
+                  <span className="text-xs text-ink-secondary">hrs</span>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="text-[11px] text-ink-muted">Quick length:</span>
+                  {[
+                    { label: '15m', hrs: 0.25 },
+                    { label: '30m', hrs: 0.5 },
+                    { label: '1h', hrs: 1 },
+                    { label: '1.5h', hrs: 1.5 },
+                    { label: '2h', hrs: 2 },
+                    { label: '3h', hrs: 3 },
+                  ].map((preset) => (
+                    <button
+                      key={preset.label}
+                      type="button"
+                      onClick={() => setNewBlockHours(preset.hrs)}
+                      className={`pr-btn-radius border px-2 py-0.5 font-mono text-[11px] cursor-pointer transition-colors ${
+                        Math.abs(newBlockHours - preset.hrs) < 0.01
+                          ? 'border-primary bg-primary text-primary-ink font-bold'
+                          : 'border-line bg-surface text-ink-secondary hover:border-line-strong hover:text-ink'
+                      }`}
+                    >
+                      {preset.label}
+                    </button>
+                  ))}
+                </div>
+
+                <button
+                  type="submit"
+                  className="pr-btn-radius inline-flex items-center gap-1 bg-primary px-3 py-1.5 text-xs font-semibold text-primary-ink hover:opacity-90 cursor-pointer"
+                >
+                  <Plus className="h-3.5 w-3.5" aria-hidden="true" /> Save Block
+                </button>
+              </div>
+            </form>
+          )}
+
+          {editingBlocks && (
+            <p className="text-xs text-ink-secondary">
+              You can have as many daily blocks as you need. Rename any block, change its time, switch between Focus and Break, reorder with arrows, or remove extras.
+            </p>
+          )}
+
           <div className="space-y-2.5">
-            {orderedBlocks.map((meta) => {
-              const block = activeLog.blocks[meta.key];
+            {orderedBlocks.map((meta, idx) => {
+              const block = getBlockLog(activeLog, meta.id);
               const isTimerForThis =
-                timer && timer.slot === meta.key && timer.dateKey === selectedDate;
+                timer && timer.slot === meta.id && timer.dateKey === selectedDate;
               const targetMin = meta.targetHours * 60;
               const pct = targetMin > 0 ? Math.min(100, (block.minutesLogged / targetMin) * 100) : 0;
+              const isOnlyBlock = orderedBlocks.length <= 1;
+              const isConfirmingDelete = confirmDeleteId === meta.id;
 
               return (
                 <article
-                  key={meta.key}
+                  key={meta.id}
                   className={`pr-card px-3 py-2.5 space-y-2 ${
                     meta.isRecovery
                       ? 'border-recovery/45 bg-recovery-soft'
@@ -514,12 +763,169 @@ export function TodayView() {
                         : 'bg-canvas/55'
                   }`}
                 >
+                  {editingBlocks && (
+                    <div className="space-y-2 border-b border-line/70 pb-2.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-1">
+                          <button
+                            type="button"
+                            disabled={idx === 0}
+                            onClick={() => moveExecutionBlock(meta.id, 'up')}
+                            aria-label={`Move ${meta.title} up`}
+                            className="pr-btn-radius border border-line bg-surface p-1 text-ink-secondary hover:text-ink disabled:opacity-35 cursor-pointer disabled:cursor-not-allowed"
+                          >
+                            <ArrowUp className="h-3.5 w-3.5" aria-hidden="true" />
+                          </button>
+                          <button
+                            type="button"
+                            disabled={idx === orderedBlocks.length - 1}
+                            onClick={() => moveExecutionBlock(meta.id, 'down')}
+                            aria-label={`Move ${meta.title} down`}
+                            className="pr-btn-radius border border-line bg-surface p-1 text-ink-secondary hover:text-ink disabled:opacity-35 cursor-pointer disabled:cursor-not-allowed"
+                          >
+                            <ArrowDown className="h-3.5 w-3.5" aria-hidden="true" />
+                          </button>
+                          <span className="ml-1 text-[11px] font-medium text-ink-secondary">
+                            #{idx + 1}
+                          </span>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              updateExecutionBlock(meta.id, {
+                                isRecovery: !meta.isRecovery,
+                              })
+                            }
+                            className={`pr-btn-radius border px-2 py-0.5 text-[11px] font-medium cursor-pointer ${
+                              meta.isRecovery
+                                ? 'border-recovery bg-recovery text-recovery-ink'
+                                : 'border-primary/40 bg-primary-soft text-primary'
+                            }`}
+                          >
+                            {meta.isRecovery ? 'Break / Rest' : 'Focus'}
+                          </button>
+
+                          {!meta.isRecovery && (
+                            <select
+                              value={meta.track}
+                              onChange={(e) =>
+                                updateExecutionBlock(meta.id, {
+                                  track: e.target.value as TrackCategory,
+                                })
+                              }
+                              aria-label={`${meta.title} track bucket`}
+                              className="pr-control px-2 py-0.5 text-[11px]"
+                            >
+                              <option value="main12" className="bg-surface text-ink">
+                                {ws.primaryTrackLabel}
+                              </option>
+                              <option value="bridgeOrBacklog" className="bg-surface text-ink">
+                                {ws.secondaryTrackLabel}
+                              </option>
+                              <option value="langPe" className="bg-surface text-ink">
+                                {ws.bonusTrackLabel}
+                              </option>
+                            </select>
+                          )}
+
+                          {isConfirmingDelete ? (
+                            <div className="inline-flex items-center gap-1">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  deleteExecutionBlock(meta.id);
+                                  setConfirmDeleteId(null);
+                                }}
+                                className="pr-btn-radius bg-alert px-2 py-0.5 text-[11px] font-semibold text-white cursor-pointer"
+                              >
+                                Remove
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setConfirmDeleteId(null)}
+                                className="pr-btn-radius border border-line bg-surface px-2 py-0.5 text-[11px] text-ink-secondary cursor-pointer"
+                              >
+                                Keep
+                              </button>
+                            </div>
+                          ) : (
+                            <button
+                              type="button"
+                              disabled={isOnlyBlock}
+                              onClick={() => setConfirmDeleteId(meta.id)}
+                              aria-label={`Remove ${meta.title}`}
+                              title={
+                                isOnlyBlock
+                                  ? 'Keep at least 1 block in your day'
+                                  : `Remove ${meta.title}`
+                              }
+                              className="pr-btn-radius inline-flex items-center gap-1 border border-line bg-surface px-2 py-0.5 text-[11px] text-ink-secondary hover:border-alert/50 hover:text-alert disabled:opacity-35 cursor-pointer disabled:cursor-not-allowed"
+                            >
+                              <Trash2 className="h-3 w-3" aria-hidden="true" />
+                              Remove
+                            </button>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-1 gap-2 sm:grid-cols-[1fr_110px_96px]">
+                        <input
+                          type="text"
+                          value={meta.title}
+                          onChange={(e) =>
+                            updateExecutionBlock(meta.id, { title: e.target.value })
+                          }
+                          aria-label="Block name"
+                          placeholder="Block name"
+                          className="pr-control px-2.5 py-1 text-xs font-medium"
+                        />
+                        <input
+                          type="text"
+                          value={meta.peosLabel}
+                          onChange={(e) =>
+                            updateExecutionBlock(meta.id, { peosLabel: e.target.value })
+                          }
+                          aria-label="Block tag"
+                          placeholder="Tag"
+                          className="pr-control px-2.5 py-1 text-xs"
+                        />
+                        <div className="flex items-center gap-1">
+                          <NumberInput
+                            min={0.25}
+                            max={12}
+                            step={0.25}
+                            value={meta.targetHours}
+                            onCommit={(val) =>
+                              updateExecutionBlock(meta.id, { targetHours: val })
+                            }
+                            aria-label={`${meta.title} target hours`}
+                            className="pr-control w-full px-2 py-1 text-right font-mono text-xs tabular-nums"
+                          />
+                          <span className="text-[11px] text-ink-secondary">hrs</span>
+                        </div>
+                      </div>
+
+                      <input
+                        type="text"
+                        value={meta.subtitle}
+                        onChange={(e) =>
+                          updateExecutionBlock(meta.id, { subtitle: e.target.value })
+                        }
+                        aria-label="Block description"
+                        placeholder="Short description (e.g. Math homework, coding, walk...)"
+                        className="pr-control w-full px-2.5 py-1 text-xs placeholder:text-ink-muted"
+                      />
+                    </div>
+                  )}
+
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex items-center gap-2.5">
                       <button
                         type="button"
                         onClick={() =>
-                          updateBlock(selectedDate, meta.key, {
+                          updateBlock(selectedDate, meta.id, {
                             completed: !block.completed,
                             minutesLogged:
                               !block.completed && block.minutesLogged === 0
@@ -554,11 +960,11 @@ export function TodayView() {
                           {meta.title}
                         </h3>
                         <p className="mt-0.5 text-[11px] text-ink-secondary">
-                          {meta.peosLabel} · Target{' '}
+                          {meta.peosLabel} · Goal{' '}
                           <span className="font-mono tabular-nums">
                             {formatMinutesAsClock(targetMin)}
-                          </span>{' '}
-                          · {meta.subtitle}
+                          </span>
+                          {meta.subtitle ? ` · ${meta.subtitle}` : ''}
                         </p>
                       </div>
                     </div>
@@ -581,7 +987,7 @@ export function TodayView() {
                       ) : (
                         <button
                           type="button"
-                          onClick={() => startTimer(meta.key)}
+                          onClick={() => startTimer(meta.id)}
                           className={`pr-btn-radius inline-flex items-center gap-1 border px-2 py-1 font-mono text-[11px] transition-colors cursor-pointer ${
                             meta.isRecovery
                               ? 'border-recovery bg-recovery-soft text-recovery hover:bg-recovery hover:text-recovery-ink'
@@ -589,7 +995,7 @@ export function TodayView() {
                           }`}
                         >
                           <Play className="h-2.5 w-2.5" />
-                          {isTimerForThis ? 'Resume' : 'Focus'}
+                          {isTimerForThis ? 'Resume' : 'Start'}
                         </button>
                       )}
                       {isTimerForThis && (
@@ -620,7 +1026,7 @@ export function TodayView() {
                       <select
                         value={block.subject}
                         onChange={(e) =>
-                          updateBlock(selectedDate, meta.key, {
+                          updateBlock(selectedDate, meta.id, {
                             subject: e.target.value as Subject | '',
                           })
                         }
@@ -628,7 +1034,7 @@ export function TodayView() {
                         className="pr-control px-2 py-1 text-xs sm:w-40"
                       >
                         <option value="" className="bg-surface text-ink">
-                          Select category...
+                          Pick subject...
                         </option>
                         {ws.subjects.map((s) => (
                           <option key={s} value={s} className="bg-surface text-ink">
@@ -647,12 +1053,12 @@ export function TodayView() {
                       type="text"
                       value={block.note}
                       onChange={(e) =>
-                        updateBlock(selectedDate, meta.key, { note: e.target.value })
+                        updateBlock(selectedDate, meta.id, { note: e.target.value })
                       }
                       placeholder={
                         meta.isRecovery
-                          ? 'Workout, sport, walk, or rest note...'
-                          : 'Active task, chapter, skill, or target note...'
+                          ? 'What did you do? (walk, workout, rest...)'
+                          : 'What are you working on today?'
                       }
                       className="pr-control flex-1 px-2 py-1 text-xs placeholder:text-ink-muted"
                     />
@@ -665,7 +1071,7 @@ export function TodayView() {
                         fallback={0}
                         value={block.minutesLogged}
                         onCommit={(val) =>
-                          updateBlock(selectedDate, meta.key, { minutesLogged: val })
+                          updateBlock(selectedDate, meta.id, { minutesLogged: val })
                         }
                         aria-label={`${meta.title} minutes logged`}
                         className="pr-control w-16 px-2 py-1 text-right font-mono text-xs tabular-nums"
@@ -729,23 +1135,165 @@ export function TodayView() {
             {/* Session & Practice Desk */}
             {features.showSessionDesk && (
               <section className="pr-panel p-3.5 space-y-2.5 sm:p-4">
-                <div className="flex items-center justify-between border-b border-line pb-1.5">
-                  <h2 className="pr-heading-sm text-xs font-bold text-ink sm:text-[13px]">
-                    {ws.sessionSingular} & Practice Desk
-                  </h2>
-                  <span
-                    className={`font-mono text-[11px] tabular-nums whitespace-nowrap ${
-                      lectureCapReached && unfinishedDpps > 0 ? 'text-boards' : 'text-primary'
-                    }`}
-                  >
-                    {activeLog.pwLectures.length}
-                    {features.enableSessionCapGate ? ` / ${state.settings.pwLectureCap}` : ''}{' '}
-                    {ws.sessionPlural}
-                  </span>
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line pb-2">
+                  <div className="flex flex-wrap items-baseline gap-2">
+                    <h2 className="pr-heading-sm text-sm font-bold text-ink">
+                      {ws.sessionSingular} & Practice Desk
+                    </h2>
+                    <span
+                      className={`font-mono text-[11px] tabular-nums whitespace-nowrap ${
+                        lectureCapReached && unfinishedDpps > 0 ? 'text-boards' : 'text-primary'
+                      }`}
+                    >
+                      {activeLog.pwLectures.length}
+                      {features.enableSessionCapGate ? ` / ${state.settings.pwLectureCap}` : ''}{' '}
+                      {ws.sessionPlural}
+                    </span>
+                  </div>
+
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setEditingSessionDesk((v) => !v)}
+                      aria-expanded={editingSessionDesk}
+                      className={`pr-btn-radius inline-flex items-center gap-1 border px-2 py-1 text-xs font-medium transition-colors cursor-pointer ${
+                        editingSessionDesk
+                          ? 'border-primary bg-primary text-primary-ink'
+                          : 'border-line bg-surface text-ink-secondary hover:border-line-strong hover:text-ink'
+                      }`}
+                    >
+                      {editingSessionDesk ? (
+                        <>
+                          <Check className="h-3.5 w-3.5" aria-hidden="true" /> Done
+                        </>
+                      ) : (
+                        <>
+                          <Pencil className="h-3 w-3" aria-hidden="true" /> Edit
+                        </>
+                      )}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => openQuickLog('lecture')}
+                      className="pr-btn-radius inline-flex items-center gap-1 border border-primary/40 bg-primary-soft px-2 py-1 text-xs font-semibold text-primary hover:bg-primary hover:text-primary-ink cursor-pointer"
+                    >
+                      <Plus className="h-3.5 w-3.5" aria-hidden="true" /> Log
+                    </button>
+                  </div>
                 </div>
 
+                {editingSessionDesk && (
+                  <div className="pr-card border-primary/35 bg-primary-soft/20 p-3 space-y-2.5 animate-soft-in">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-xs font-semibold text-ink">
+                        Daily {ws.sessionSingular.toLowerCase()} limit
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          updateFeatures({
+                            enableSessionCapGate: !features.enableSessionCapGate,
+                          })
+                        }
+                        className={`pr-btn-radius border px-2.5 py-0.5 text-[11px] font-medium cursor-pointer ${
+                          features.enableSessionCapGate
+                            ? 'border-primary bg-primary text-primary-ink'
+                            : 'border-line bg-surface text-ink-secondary hover:text-ink'
+                        }`}
+                      >
+                        {features.enableSessionCapGate ? 'Limit On' : 'No Limit'}
+                      </button>
+                    </div>
+
+                    {features.enableSessionCapGate && (
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {[1, 2, 3, 4, 5, 6].map((n) => (
+                          <button
+                            key={n}
+                            type="button"
+                            onClick={() => updateSettings({ pwLectureCap: n })}
+                            className={`pr-btn-radius border px-2.5 py-0.5 font-mono text-xs cursor-pointer ${
+                              state.settings.pwLectureCap === n
+                                ? 'border-primary bg-primary text-primary-ink font-bold'
+                                : 'border-line bg-surface text-ink-secondary hover:border-line-strong hover:text-ink'
+                            }`}
+                          >
+                            {n}
+                          </button>
+                        ))}
+                        <div className="flex items-center gap-1 ml-1">
+                          <NumberInput
+                            min={1}
+                            max={20}
+                            step={1}
+                            value={state.settings.pwLectureCap}
+                            onCommit={(val) => updateSettings({ pwLectureCap: val })}
+                            aria-label="Daily session limit"
+                            className="pr-control w-14 px-2 py-0.5 text-right font-mono text-xs tabular-nums"
+                          />
+                          <span className="text-[11px] text-ink-secondary">/ day</span>
+                        </div>
+                      </div>
+                    )}
+
+                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                      <label className="space-y-1 text-[11px] text-ink-secondary">
+                        <span>Name (singular)</span>
+                        <input
+                          type="text"
+                          value={ws.sessionSingular}
+                          onChange={(e) =>
+                            updateWorkspace({ sessionSingular: e.target.value })
+                          }
+                          placeholder="Session"
+                          className="pr-control w-full px-2 py-1 text-xs"
+                        />
+                      </label>
+                      <label className="space-y-1 text-[11px] text-ink-secondary">
+                        <span>Name (plural)</span>
+                        <input
+                          type="text"
+                          value={ws.sessionPlural}
+                          onChange={(e) =>
+                            updateWorkspace({ sessionPlural: e.target.value })
+                          }
+                          placeholder="Sessions"
+                          className="pr-control w-full px-2 py-1 text-xs"
+                        />
+                      </label>
+                    </div>
+
+                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                      <label className="space-y-1 text-[11px] text-ink-secondary">
+                        <span>Check 1 label</span>
+                        <input
+                          type="text"
+                          value={ws.pairCheck1Label}
+                          onChange={(e) =>
+                            updateWorkspace({ pairCheck1Label: e.target.value })
+                          }
+                          placeholder="Notes done"
+                          className="pr-control w-full px-2 py-1 text-xs"
+                        />
+                      </label>
+                      <label className="space-y-1 text-[11px] text-ink-secondary">
+                        <span>Check 2 label</span>
+                        <input
+                          type="text"
+                          value={ws.pairCheck2Label}
+                          onChange={(e) =>
+                            updateWorkspace({ pairCheck2Label: e.target.value })
+                          }
+                          placeholder="Practice done"
+                          className="pr-control w-full px-2 py-1 text-xs"
+                        />
+                      </label>
+                    </div>
+                  </div>
+                )}
+
                 <p className="text-[11px] text-ink-secondary">
-                  Pairs each logged {ws.sessionSingular} with follow-through checks.
+                  Pairs each logged {ws.sessionSingular.toLowerCase()} with quick follow-through checks.
                 </p>
 
                 {lectureCapReached && unfinishedDpps > 0 && (
@@ -755,8 +1303,8 @@ export function TodayView() {
                       aria-hidden="true"
                     />
                     <span>
-                      Soft cap reached with <strong>{unfinishedDpps}</strong> unchecked{' '}
-                      {ws.pairCheck2Label}. Wrap up before stacking another {ws.sessionSingular}.
+                      Daily limit reached with <strong>{unfinishedDpps}</strong> unchecked{' '}
+                      {ws.pairCheck2Label}. Finish them before adding another {ws.sessionSingular.toLowerCase()}.
                     </span>
                   </div>
                 )}
@@ -764,7 +1312,7 @@ export function TodayView() {
                 {activeLog.pwLectures.length === 0 ? (
                   <div className="pr-card border-dashed bg-primary-soft/15 px-4 py-4 text-center">
                     <p className="text-xs text-ink-secondary">
-                      No {ws.sessionPlural} logged for this date yet.
+                      No {ws.sessionPlural.toLowerCase()} logged for this date yet.
                     </p>
                     <button
                       type="button"
@@ -845,66 +1393,331 @@ export function TodayView() {
               </section>
             )}
 
-            {/* Leisure / Screen Cap Tracker */}
+            {/* Customizable Daily Limit Trackers */}
             {features.showTechBudget && (
-              <section className="pr-panel p-3.5 space-y-2.5 sm:p-4">
-                <div className="flex items-center justify-between border-b border-line pb-1.5">
-                  <h2 className="pr-heading-sm text-xs font-bold text-ink sm:text-[13px]">
-                    {ws.techLabel}
-                  </h2>
-                  <span
-                    className={`font-mono text-[11px] font-bold tabular-nums ${
-                      techOver ? 'text-alert' : techNear ? 'text-boards' : 'text-primary'
-                    }`}
+              <section className="pr-panel p-3.5 space-y-3 sm:p-4">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line pb-2">
+                  <div className="flex flex-wrap items-baseline gap-2">
+                    <h2 className="pr-heading-sm text-sm font-bold text-ink">
+                      {budgetTrackers.length === 1 ? budgetTrackers[0].label : 'Daily Limits'}
+                    </h2>
+                    <span className="text-xs text-ink-secondary">
+                      {budgetTrackers.length}{' '}
+                      {budgetTrackers.length === 1 ? 'tracker' : 'trackers'}
+                    </span>
+                  </div>
+
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditingTrackers((v) => !v);
+                        setConfirmDeleteTrackerId(null);
+                      }}
+                      aria-expanded={editingTrackers}
+                      className={`pr-btn-radius inline-flex items-center gap-1 border px-2 py-1 text-xs font-medium transition-colors cursor-pointer ${
+                        editingTrackers
+                          ? 'border-primary bg-primary text-primary-ink'
+                          : 'border-line bg-surface text-ink-secondary hover:border-line-strong hover:text-ink'
+                      }`}
+                    >
+                      {editingTrackers ? (
+                        <>
+                          <Check className="h-3.5 w-3.5" aria-hidden="true" /> Done
+                        </>
+                      ) : (
+                        <>
+                          <Pencil className="h-3 w-3" aria-hidden="true" /> Edit
+                        </>
+                      )}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAddingTracker((v) => !v);
+                        setConfirmDeleteTrackerId(null);
+                      }}
+                      aria-expanded={addingTracker}
+                      className="pr-btn-radius inline-flex items-center gap-1 border border-primary/40 bg-primary-soft px-2 py-1 text-xs font-semibold text-primary hover:bg-primary hover:text-primary-ink cursor-pointer"
+                    >
+                      {addingTracker ? (
+                        <>
+                          <X className="h-3.5 w-3.5" aria-hidden="true" /> Cancel
+                        </>
+                      ) : (
+                        <>
+                          <Plus className="h-3.5 w-3.5" aria-hidden="true" /> Add
+                        </>
+                      )}
+                    </button>
+                  </div>
+                </div>
+
+                {addingTracker && (
+                  <form
+                    onSubmit={handleCreateTracker}
+                    className="pr-card border-primary/35 bg-primary-soft/20 p-3 space-y-2.5 animate-soft-in"
                   >
-                    {activeLog.techMinutesUsed} / {techCapMin} min
-                  </span>
-                </div>
+                    <p className="text-xs font-bold text-ink">
+                      Add a daily limit or time tracker
+                    </p>
+                    <div className="flex flex-wrap gap-1.5">
+                      {[
+                        { label: 'Gaming', wd: 45, sun: 90, step: 15 },
+                        { label: 'Social Media', wd: 30, sun: 45, step: 10 },
+                        { label: 'Reading', wd: 30, sun: 60, step: 15 },
+                        { label: 'TV / Videos', wd: 45, sun: 90, step: 15 },
+                      ].map((p) => (
+                        <button
+                          key={p.label}
+                          type="button"
+                          onClick={() => {
+                            setNewTrackerLabel(p.label);
+                            setNewTrackerWeekdayCap(p.wd);
+                            setNewTrackerSundayCap(p.sun);
+                            setNewTrackerStep(p.step);
+                          }}
+                          className="pr-btn-radius border border-line bg-surface px-2 py-0.5 text-[11px] text-ink-secondary hover:border-line-strong hover:text-ink cursor-pointer"
+                        >
+                          {p.label}
+                        </button>
+                      ))}
+                    </div>
 
-                <p className="text-[11px] text-ink-secondary">
-                  {showSundayMode ? 'Sunday extended cap limit' : 'Mon–Sat reward / screen cap'}
-                </p>
+                    <input
+                      type="text"
+                      value={newTrackerLabel}
+                      onChange={(e) => setNewTrackerLabel(e.target.value)}
+                      placeholder="Name (e.g. Phone, Gaming, Reading)"
+                      className="pr-control w-full px-2.5 py-1.5 text-xs placeholder:text-ink-muted"
+                    />
 
-                <div className="pr-progress-track h-1.5 w-full">
-                  <div
-                    style={{ width: `${techPct}%` }}
-                    className={`h-full transition-[width] duration-200 ${
-                      techOver ? 'bg-alert' : techNear ? 'bg-boards' : 'hud-glow-bar bg-primary'
-                    }`}
-                  />
-                </div>
+                    <div className="grid grid-cols-3 gap-2">
+                      <label className="space-y-1 text-[11px] text-ink-secondary">
+                        <span>Mon–Sat (m)</span>
+                        <NumberInput
+                          min={0}
+                          max={720}
+                          step={5}
+                          value={newTrackerWeekdayCap}
+                          onCommit={(val) => setNewTrackerWeekdayCap(val)}
+                          className="pr-control w-full px-2 py-1 text-right font-mono text-xs tabular-nums"
+                        />
+                      </label>
+                      <label className="space-y-1 text-[11px] text-ink-secondary">
+                        <span>Sunday (m)</span>
+                        <NumberInput
+                          min={0}
+                          max={720}
+                          step={5}
+                          value={newTrackerSundayCap}
+                          onCommit={(val) => setNewTrackerSundayCap(val)}
+                          className="pr-control w-full px-2 py-1 text-right font-mono text-xs tabular-nums"
+                        />
+                      </label>
+                      <label className="space-y-1 text-[11px] text-ink-secondary">
+                        <span>Step (m)</span>
+                        <NumberInput
+                          min={1}
+                          max={120}
+                          step={5}
+                          value={newTrackerStep}
+                          onCommit={(val) => setNewTrackerStep(val)}
+                          className="pr-control w-full px-2 py-1 text-right font-mono text-xs tabular-nums"
+                        />
+                      </label>
+                    </div>
 
-                {techOver && (
-                  <p className="text-[11px] text-alert">
-                    Over cap by {activeLog.techMinutesUsed - techCapMin} min — wrap up and protect rest.
-                  </p>
+                    <div className="flex justify-end">
+                      <button
+                        type="submit"
+                        className="pr-btn-radius inline-flex items-center gap-1 bg-primary px-3 py-1.5 text-xs font-semibold text-primary-ink hover:opacity-90 cursor-pointer"
+                      >
+                        <Plus className="h-3.5 w-3.5" aria-hidden="true" /> Save Tracker
+                      </button>
+                    </div>
+                  </form>
                 )}
 
-                <div className="flex flex-wrap items-center gap-1.5">
-                  {[15, 30].map((m) => (
-                    <button
-                      key={m}
-                      type="button"
-                      onClick={() => adjustTechMinutes(selectedDate, m)}
-                      className="pr-btn-radius border border-line bg-primary-soft/45 px-2.5 py-1 font-mono text-[11px] tabular-nums text-primary hover:border-line-strong cursor-pointer"
-                    >
-                      +{m}m
-                    </button>
-                  ))}
-                  <button
-                    type="button"
-                    onClick={() => adjustTechMinutes(selectedDate, -15)}
-                    className="pr-btn-radius border border-line bg-primary-soft/45 px-2.5 py-1 font-mono text-[11px] tabular-nums text-primary hover:border-line-strong cursor-pointer"
-                  >
-                    -15m
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => adjustTechMinutes(selectedDate, 0, true)}
-                    className="ml-auto font-mono text-[11px] text-ink-muted hover:text-ink cursor-pointer"
-                  >
-                    Reset
-                  </button>
+                <div className="space-y-3 divide-y divide-line">
+                  {budgetTrackers.map((trk, idx) => {
+                    const used = getTrackerMinutesUsed(activeLog, trk.id);
+                    const cap = showSundayMode ? trk.sundayCapMin : trk.weekdayCapMin;
+                    const pct = cap > 0 ? Math.min(100, (used / cap) * 100) : used > 0 ? 100 : 0;
+                    const over = cap > 0 && used > cap;
+                    const near = !over && cap > 0 && pct >= 80;
+                    const isOnly = budgetTrackers.length <= 1;
+                    const confirming = confirmDeleteTrackerId === trk.id;
+
+                    return (
+                      <div key={trk.id} className="space-y-2 pt-3 first:pt-0">
+                        {editingTrackers && (
+                          <div className="space-y-2 rounded-lg border border-line/80 bg-canvas/55 p-2.5">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <div className="flex items-center gap-1">
+                                <button
+                                  type="button"
+                                  disabled={idx === 0}
+                                  onClick={() => moveBudgetTracker(trk.id, 'up')}
+                                  aria-label={`Move ${trk.label} up`}
+                                  className="pr-btn-radius border border-line bg-surface p-1 text-ink-secondary hover:text-ink disabled:opacity-35 cursor-pointer disabled:cursor-not-allowed"
+                                >
+                                  <ArrowUp className="h-3 w-3" aria-hidden="true" />
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={idx === budgetTrackers.length - 1}
+                                  onClick={() => moveBudgetTracker(trk.id, 'down')}
+                                  aria-label={`Move ${trk.label} down`}
+                                  className="pr-btn-radius border border-line bg-surface p-1 text-ink-secondary hover:text-ink disabled:opacity-35 cursor-pointer disabled:cursor-not-allowed"
+                                >
+                                  <ArrowDown className="h-3 w-3" aria-hidden="true" />
+                                </button>
+                              </div>
+
+                              {confirming ? (
+                                <div className="inline-flex items-center gap-1">
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      deleteBudgetTracker(trk.id);
+                                      setConfirmDeleteTrackerId(null);
+                                    }}
+                                    className="pr-btn-radius bg-alert px-2 py-0.5 text-[11px] font-semibold text-white cursor-pointer"
+                                  >
+                                    Remove
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => setConfirmDeleteTrackerId(null)}
+                                    className="pr-btn-radius border border-line bg-surface px-2 py-0.5 text-[11px] text-ink-secondary cursor-pointer"
+                                  >
+                                    Keep
+                                  </button>
+                                </div>
+                              ) : (
+                                <button
+                                  type="button"
+                                  disabled={isOnly}
+                                  onClick={() => setConfirmDeleteTrackerId(trk.id)}
+                                  aria-label={`Remove ${trk.label}`}
+                                  title={isOnly ? 'Keep at least 1 tracker' : `Remove ${trk.label}`}
+                                  className="pr-btn-radius inline-flex items-center gap-1 border border-line bg-surface px-2 py-0.5 text-[11px] text-ink-secondary hover:border-alert/50 hover:text-alert disabled:opacity-35 cursor-pointer disabled:cursor-not-allowed"
+                                >
+                                  <Trash2 className="h-3 w-3" aria-hidden="true" /> Remove
+                                </button>
+                              )}
+                            </div>
+
+                            <input
+                              type="text"
+                              value={trk.label}
+                              onChange={(e) =>
+                                updateBudgetTracker(trk.id, { label: e.target.value })
+                              }
+                              aria-label="Tracker name"
+                              className="pr-control w-full px-2 py-1 text-xs font-medium"
+                            />
+
+                            <div className="grid grid-cols-3 gap-2">
+                              <label className="space-y-0.5 text-[10px] text-ink-secondary">
+                                <span>Mon–Sat (m)</span>
+                                <NumberInput
+                                  min={0}
+                                  max={720}
+                                  step={5}
+                                  value={trk.weekdayCapMin}
+                                  onCommit={(val) =>
+                                    updateBudgetTracker(trk.id, { weekdayCapMin: val })
+                                  }
+                                  className="pr-control w-full px-2 py-1 text-right font-mono text-xs tabular-nums"
+                                />
+                              </label>
+                              <label className="space-y-0.5 text-[10px] text-ink-secondary">
+                                <span>Sunday (m)</span>
+                                <NumberInput
+                                  min={0}
+                                  max={720}
+                                  step={5}
+                                  value={trk.sundayCapMin}
+                                  onCommit={(val) =>
+                                    updateBudgetTracker(trk.id, { sundayCapMin: val })
+                                  }
+                                  className="pr-control w-full px-2 py-1 text-right font-mono text-xs tabular-nums"
+                                />
+                              </label>
+                              <label className="space-y-0.5 text-[10px] text-ink-secondary">
+                                <span>Step (m)</span>
+                                <NumberInput
+                                  min={1}
+                                  max={120}
+                                  step={5}
+                                  value={trk.stepMin}
+                                  onCommit={(val) =>
+                                    updateBudgetTracker(trk.id, { stepMin: val })
+                                  }
+                                  className="pr-control w-full px-2 py-1 text-right font-mono text-xs tabular-nums"
+                                />
+                              </label>
+                            </div>
+                          </div>
+                        )}
+
+                        <div className="flex items-center justify-between gap-2 text-xs">
+                          <span className="font-semibold text-ink">{trk.label}</span>
+                          <span
+                            className={`font-mono text-[11px] font-bold tabular-nums ${
+                              over ? 'text-alert' : near ? 'text-boards' : 'text-primary'
+                            }`}
+                          >
+                            {used} / {cap} min
+                          </span>
+                        </div>
+
+                        <div className="pr-progress-track h-1.5 w-full">
+                          <div
+                            style={{ width: `${pct}%` }}
+                            className={`h-full transition-[width] duration-200 ${
+                              over ? 'bg-alert' : near ? 'bg-boards' : 'hud-glow-bar bg-primary'
+                            }`}
+                          />
+                        </div>
+
+                        {over && (
+                          <p className="text-[11px] text-alert">
+                            Over limit by {used - cap} min — time to wrap up.
+                          </p>
+                        )}
+
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {[trk.stepMin, trk.stepMin * 2].map((m) => (
+                            <button
+                              key={m}
+                              type="button"
+                              onClick={() => adjustTrackerMinutes(selectedDate, trk.id, m)}
+                              className="pr-btn-radius border border-line bg-primary-soft/55 px-2.5 py-1 font-mono text-[11px] tabular-nums text-primary hover:border-line-strong cursor-pointer"
+                            >
+                              +{m}m
+                            </button>
+                          ))}
+                          <button
+                            type="button"
+                            onClick={() => adjustTrackerMinutes(selectedDate, trk.id, -trk.stepMin)}
+                            className="pr-btn-radius border border-line bg-primary-soft/55 px-2.5 py-1 font-mono text-[11px] tabular-nums text-primary hover:border-line-strong cursor-pointer"
+                          >
+                            -{trk.stepMin}m
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => adjustTrackerMinutes(selectedDate, trk.id, 0, true)}
+                            className="ml-auto font-mono text-[11px] text-ink-muted hover:text-ink cursor-pointer"
+                          >
+                            Reset
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
                 </div>
               </section>
             )}

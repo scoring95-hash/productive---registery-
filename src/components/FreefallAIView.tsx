@@ -53,7 +53,7 @@ export function FreefallAIView() {
               {aiLabel}
             </h1>
             <p className="mt-0.5 text-xs text-ink-secondary">
-              Free-first workspace with YouTube Focus, NotebookLM Studio, on-device tablet WebGPU AI, and OpenJarvis.
+              Chat with AI, learn from YouTube videos, organize your notes, or run private AI on your device.
             </p>
           </div>
           <button

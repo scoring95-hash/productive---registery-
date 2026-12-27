@@ -1,3 +1,17 @@
+import {
+  deleteSavedModel,
+  downloadUrlToLocalCache,
+  exportSavedModelToDownloads,
+  getSavedModelFile,
+  getStorageEstimate,
+  isOpfsSupported,
+  listSavedModelRecords,
+  SavedModelRecord,
+  saveFileToLocalCache,
+  StorageEstimateInfo,
+  syncSavedModels,
+} from './modelFileCache';
+
 export type WebEdgeStatus =
   | 'idle'
   | 'checking'
@@ -47,11 +61,16 @@ export interface WebEdgeSnapshot {
   loadedBytes: number;
   totalBytes: number | null;
   progressPct: number | null;
+  speedBps: number | null;
+  etaSec: number | null;
   message: string;
   error: string | null;
   webGpuSupported: boolean | null;
   webGpuDetail: string | null;
   busyGenerating: boolean;
+  savedModels: SavedModelRecord[];
+  storageInfo: StorageEstimateInfo;
+  loadedFromCache: boolean;
 }
 
 interface LiteRtContentPart {
@@ -99,11 +118,21 @@ let snapshot: WebEdgeSnapshot = {
   loadedBytes: 0,
   totalBytes: null,
   progressPct: null,
+  speedBps: null,
+  etaSec: null,
   message: '',
   error: null,
   webGpuSupported: null,
   webGpuDetail: null,
   busyGenerating: false,
+  savedModels: listSavedModelRecords(),
+  storageInfo: {
+    supported: isOpfsSupported(),
+    persisted: false,
+    usedBytes: 0,
+    quotaBytes: 0,
+  },
+  loadedFromCache: false,
 };
 
 let engineRef: LiteRtEngine | null = null;
@@ -168,12 +197,43 @@ export function formatBytesMb(bytes: number): string {
   return `${Math.round(mb)} MB`;
 }
 
+export function getModelCacheKey(source: string | File, fallbackLabel?: string): string {
+  if (typeof source === 'object') {
+    return `file:${source.name}`;
+  }
+  const trimmed = source.trim();
+  const preset = WEB_EDGE_PRESETS.find((p) => p.url && p.url === trimmed);
+  if (preset) return preset.id;
+  const tail = trimmed.split('/').pop()?.split('?')[0] || fallbackLabel || 'custom-model';
+  return `url:${tail}`;
+}
+
+export async function refreshSavedWebEdgeModels(): Promise<void> {
+  const [savedModels, storageInfo] = await Promise.all([
+    syncSavedModels(),
+    getStorageEstimate(),
+  ]);
+  emit({ savedModels, storageInfo });
+}
+
+export async function deleteCachedWebEdgeModel(key: string): Promise<void> {
+  await deleteSavedModel(key);
+  await refreshSavedWebEdgeModels();
+}
+
+export async function exportCachedWebEdgeModel(key: string): Promise<boolean> {
+  return exportSavedModelToDownloads(key);
+}
+
 export async function loadWebEdgeModel(params: {
   source: string | File;
   label: string;
+  cacheKey?: string;
   accessToken?: string;
+  saveLocalCopy?: boolean;
 }): Promise<boolean> {
-  const { source, label, accessToken } = params;
+  const { source, label, accessToken, saveLocalCopy = false } = params;
+  const resolvedKey = params.cacheKey || getModelCacheKey(source, label);
 
   if (snapshot.status === 'downloading' || snapshot.status === 'initializing') {
     return false;
@@ -182,10 +242,13 @@ export async function loadWebEdgeModel(params: {
   emit({
     status: 'checking',
     error: null,
-    message: 'Checking tablet WebGPU support…',
+    message: 'Checking browser graphics support…',
     loadedBytes: 0,
     totalBytes: null,
     progressPct: null,
+    speedBps: null,
+    etaSec: null,
+    loadedFromCache: false,
   });
 
   const gpu = await checkWebGpuSupport();
@@ -199,11 +262,21 @@ export async function loadWebEdgeModel(params: {
 
   const controller = new AbortController();
   loadAbortController = controller;
+  const startedAt = Date.now();
+  const calcRate = (loadedBytes: number, totalBytes: number | null) => {
+    const elapsedSec = Math.max(0.25, (Date.now() - startedAt) / 1000);
+    const speedBps = loadedBytes > 0 ? loadedBytes / elapsedSec : null;
+    const etaSec =
+      speedBps && totalBytes && totalBytes > loadedBytes
+        ? Math.round((totalBytes - loadedBytes) / speedBps)
+        : null;
+    return { speedBps, etaSec };
+  };
 
   emit({
     status: 'downloading',
     loadedLabel: label,
-    message: 'Loading Google AI Edge WebGPU runtime…',
+    message: 'Checking saved local model files…',
     error: null,
     loadedBytes: 0,
     totalBytes: typeof source === 'object' ? source.size : null,
@@ -211,6 +284,141 @@ export async function loadWebEdgeModel(params: {
   });
 
   try {
+    let modelFile: File | null = null;
+    let fromCache = false;
+
+    // 1. Check persistent local browser file storage (OPFS) first when loading by URL/key
+    if (typeof source === 'string' && isOpfsSupported()) {
+      const cached = await getSavedModelFile(resolvedKey);
+      if (cached) {
+        modelFile = cached.file;
+        fromCache = true;
+        emit({
+          status: 'initializing',
+          loadedBytes: cached.file.size,
+          totalBytes: cached.file.size,
+          progressPct: 100,
+          loadedFromCache: true,
+          message: `Found ${label} in local storage (${formatBytesMb(cached.file.size)}) — loading offline…`,
+        });
+      }
+    }
+
+    // 2. If user picked a File and asked to keep a copy in browser storage, persist it once
+    if (!modelFile && typeof source === 'object') {
+      if (saveLocalCopy && isOpfsSupported()) {
+        emit({
+          status: 'downloading',
+          message: `Saving ${label} to browser storage for instant reuse…`,
+          totalBytes: source.size,
+        });
+        const saved = await saveFileToLocalCache({
+          key: resolvedKey,
+          label,
+          file: source,
+          signal: controller.signal,
+          onProgress: (loadedBytes, totalBytes) => {
+            const pct = totalBytes > 0 ? Math.min(100, Math.round((loadedBytes / totalBytes) * 100)) : null;
+            const { speedBps, etaSec } = calcRate(loadedBytes, totalBytes);
+            emit({
+              status: 'downloading',
+              loadedBytes,
+              totalBytes,
+              progressPct: pct,
+              speedBps,
+              etaSec,
+              message: `Saving locally: ${formatBytesMb(loadedBytes)} / ${formatBytesMb(totalBytes)}`,
+            });
+          },
+        });
+        modelFile = saved.file;
+        fromCache = true;
+        void refreshSavedWebEdgeModels();
+      } else {
+        modelFile = source;
+      }
+    }
+
+    // 3. Remote HTTP(S) URL not cached yet: stream directly to OPFS disk storage so it downloads only ONCE
+    let modelInput: string | File | { url: string; accessToken?: string } | null = modelFile;
+    if (!modelInput && typeof source === 'string') {
+      const isHttpUrl = /^https?:\/\//i.test(source.trim());
+      if (isHttpUrl && isOpfsSupported()) {
+        try {
+          emit({
+            status: 'downloading',
+            message: `Downloading ${label} into local browser storage (one-time)…`,
+          });
+          const saved = await downloadUrlToLocalCache({
+            key: resolvedKey,
+            label,
+            url: source.trim(),
+            accessToken,
+            signal: controller.signal,
+            onProgress: (loadedBytes, totalBytes) => {
+              const pct =
+                totalBytes && totalBytes > 0
+                  ? Math.min(100, Math.round((loadedBytes / totalBytes) * 100))
+                  : null;
+              const { speedBps, etaSec } = calcRate(loadedBytes, totalBytes);
+              emit({
+                status: 'downloading',
+                loadedBytes,
+                totalBytes,
+                progressPct: pct,
+                speedBps,
+                etaSec,
+                message: `Downloading & saving locally: ${formatBytesMb(loadedBytes)}${
+                  totalBytes ? ` / ${formatBytesMb(totalBytes)}` : ''
+                }`,
+              });
+            },
+          });
+          modelInput = saved.file;
+          fromCache = true;
+          void refreshSavedWebEdgeModels();
+        } catch (dlErr) {
+          if (
+            (dlErr instanceof DOMException && dlErr.name === 'AbortError') ||
+            controller.signal.aborted
+          ) {
+            throw dlErr;
+          }
+          const msg = dlErr instanceof Error ? dlErr.message : '';
+          if (/401|403|unauthorized/i.test(msg)) {
+            throw dlErr;
+          }
+          emit({
+            status: 'downloading',
+            message: `Local file cache unavailable (${msg || 'storage/CORS limit'}) — loading directly…`,
+          });
+          modelInput = accessToken?.trim()
+            ? { url: source.trim(), accessToken: accessToken.trim() }
+            : source.trim();
+        }
+      } else {
+        if (/^saved:\/\//i.test(source.trim())) {
+          void refreshSavedWebEdgeModels();
+          throw new Error(
+            'This saved model file is no longer in browser storage. Please choose the file again or re-download it.'
+          );
+        }
+        modelInput = accessToken?.trim()
+          ? { url: source.trim(), accessToken: accessToken.trim() }
+          : source.trim();
+      }
+    }
+
+    if (controller.signal.aborted) {
+      throw new DOMException('Cancelled', 'AbortError');
+    }
+
+    emit({
+      status: 'initializing',
+      message: 'Starting Google AI Edge WebGPU runtime…',
+      loadedFromCache: fromCache,
+    });
+
     const mod = (await import(
       /* @vite-ignore */ LITERT_LM_CDN_URL
     )) as LiteRtModule;
@@ -219,21 +427,8 @@ export async function loadWebEdgeModel(params: {
       throw new DOMException('Cancelled', 'AbortError');
     }
 
-    emit({
-      status: 'downloading',
-      message:
-        typeof source === 'object'
-          ? `Reading ${label} from tablet storage…`
-          : `Downloading ${label} (cached in Chrome for offline reuse)…`,
-    });
-
-    const modelInput =
-      typeof source === 'string' && accessToken?.trim()
-        ? { url: source, accessToken: accessToken.trim() }
-        : source;
-
     const engine = await mod.Engine.create({
-      model: modelInput,
+      model: modelInput!,
       // Conservative KV cache cap keeps memory comfortable on 8 GB RAM Android tablets
       maxNumTokens: 2048,
       signal: controller.signal,
@@ -245,10 +440,9 @@ export async function loadWebEdgeModel(params: {
           loadedBytes,
           totalBytes: knownTotal,
           progressPct: pct,
-          message:
-            pct !== null && pct >= 100
-              ? 'Preparing model on tablet GPU…'
-              : `Loading ${formatBytesMb(loadedBytes)}${knownTotal ? ` / ${formatBytesMb(knownTotal)}` : ''}`,
+          message: fromCache
+            ? `Preparing saved model on GPU…${pct !== null ? ` (${pct}%)` : ''}`
+            : `Loading ${formatBytesMb(loadedBytes)}${knownTotal ? ` / ${formatBytesMb(knownTotal)}` : ''}`,
         });
       },
     });
@@ -263,7 +457,12 @@ export async function loadWebEdgeModel(params: {
       status: 'ready',
       loadedLabel: label,
       progressPct: 100,
-      message: `${label} is loaded on this device and ready to chat offline.`,
+      speedBps: null,
+      etaSec: null,
+      loadedFromCache: fromCache,
+      message: fromCache
+        ? `${label} loaded from local storage (zero re-download) and ready offline.`
+        : `${label} is loaded on this device and ready to chat offline.`,
       error: null,
     });
     return true;
@@ -278,6 +477,8 @@ export async function loadWebEdgeModel(params: {
         loadedBytes: 0,
         totalBytes: null,
         progressPct: null,
+        speedBps: null,
+        etaSec: null,
         message: 'Download cancelled.',
         error: null,
       });
@@ -297,6 +498,8 @@ export async function loadWebEdgeModel(params: {
       status: 'error',
       loadedLabel: '',
       progressPct: null,
+      speedBps: null,
+      etaSec: null,
       message: '',
       error: friendly,
     });

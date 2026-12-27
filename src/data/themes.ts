@@ -3,66 +3,74 @@ export type ThemeId = 'calm' | 'paper' | 'night' | 'cyan' | 'magenta' | 'lime';
 export interface ThemeMeta {
   id: ThemeId;
   name: string;
-  mode: 'main · light' | 'minimal · light' | 'minimal · dark' | 'neon ai · dark';
+  mode:
+    | 'main · dark sky'
+    | 'dark · soft orchid'
+    | 'dark · fresh mint'
+    | 'light · aura'
+    | 'light · classic'
+    | 'dark · minimal';
   description: string;
   swatches: [string, string, string]; // canvas, surface, primary
   themeColor: string;
-  isNeon?: boolean;
+  isSoftAura?: boolean;
   isDefault?: boolean;
 }
 
+export const MAIN_THEME_IDS: ThemeId[] = ['cyan', 'magenta', 'lime', 'calm'];
+
 export const THEMES: ThemeMeta[] = [
   {
-    id: 'calm',
-    name: 'Calm Studio',
-    mode: 'main · light',
-    description: 'Soft, friendly daylight layout designed to be clear and effortless for everyone.',
-    swatches: ['#F6F4EF', '#FFFFFF', '#356B5E'],
-    themeColor: '#F6F4EF',
+    id: 'cyan',
+    name: 'Sky Aura',
+    mode: 'main · dark sky',
+    description: 'Deep black frosted glass with soft sky-blue glow for calm, optimistic focus.',
+    swatches: ['#06090F', '#101622', '#38BDF8'],
+    themeColor: '#06090F',
+    isSoftAura: true,
     isDefault: true,
   },
   {
-    id: 'paper',
-    name: 'Minimal Paper',
-    mode: 'minimal · light',
-    description: 'Clean soft-rounded alabaster canvas with crisp graphite ink.',
-    swatches: ['#FAFAFA', '#FFFFFF', '#18181B'],
-    themeColor: '#FAFAFA',
-  },
-  {
-    id: 'night',
-    name: 'Minimal Obsidian',
-    mode: 'minimal · dark',
-    description: 'Soft-rounded matte charcoal with calm monochrome contrast.',
-    swatches: ['#0E0E10', '#161619', '#F4F4F5'],
-    themeColor: '#0E0E10',
-  },
-  {
-    id: 'cyan',
-    name: 'Neural Cyan',
-    mode: 'neon ai · dark',
-    description: 'Sharp void-steel HUD lit by electric cyan telemetry.',
-    swatches: ['#030813', '#071326', '#00f3ff'],
-    themeColor: '#030813',
-    isNeon: true,
-  },
-  {
     id: 'magenta',
-    name: 'Synthetic Pulse',
-    mode: 'neon ai · dark',
-    description: 'Sharp AI cockpit with plasma magenta and hyper-violet.',
-    swatches: ['#090410', '#140B21', '#FF2BD6'],
-    themeColor: '#090410',
-    isNeon: true,
+    name: 'Bloom Aura',
+    mode: 'dark · soft orchid',
+    description: 'Velvet black glass with uplifting soft lavender and warm horizon light.',
+    swatches: ['#09070F', '#151122', '#A78BFA'],
+    themeColor: '#09070F',
+    isSoftAura: true,
   },
   {
     id: 'lime',
-    name: 'Mecha Lime',
-    mode: 'neon ai · dark',
-    description: 'Sharp autonomous terminal HUD with phosphor lime precision.',
-    swatches: ['#050A06', '#0D170F', '#B6FF00'],
-    themeColor: '#050A06',
-    isNeon: true,
+    name: 'Solace Mint',
+    mode: 'dark · fresh mint',
+    description: 'Obsidian black glass with gentle emerald-mint light for steady focus.',
+    swatches: ['#060B09', '#101A16', '#34D399'],
+    themeColor: '#060B09',
+    isSoftAura: true,
+  },
+  {
+    id: 'calm',
+    name: 'Cloud White',
+    mode: 'light · aura',
+    description: 'Bright airy white glass with crisp blue accents for clean daytime clarity.',
+    swatches: ['#F4F7FB', '#FFFFFF', '#0B6FF2'],
+    themeColor: '#F4F7FB',
+  },
+  {
+    id: 'paper',
+    name: 'Pure Minimal',
+    mode: 'light · classic',
+    description: 'Crisp Swiss white canvas with clean dark text and zero distractions.',
+    swatches: ['#FAFAFB', '#FFFFFF', '#111827'],
+    themeColor: '#FAFAFB',
+  },
+  {
+    id: 'night',
+    name: 'Obsidian Air',
+    mode: 'dark · minimal',
+    description: 'Sleek midnight slate glass with soft sky-blue accents for calm night focus.',
+    swatches: ['#0A0D14', '#121722', '#5AA9FF'],
+    themeColor: '#0A0D14',
   },
 ];
 
@@ -82,7 +90,7 @@ export function normalizeThemeId(value: unknown): ThemeId {
   ) {
     return value;
   }
-  return 'calm';
+  return 'cyan';
 }
 
 export function isDarkTheme(id: ThemeId): boolean {

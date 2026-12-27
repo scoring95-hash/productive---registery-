@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { AlertTriangle, Check, Pencil } from 'lucide-react';
 import { StudySettings } from '../types/study';
-import { compute24HourBudget } from '../utils/storage';
+import { compute24HourBudget, getBudgetTrackers, getExecutionBlocks } from '../utils/storage';
 import { NumberInput } from './NumberInput';
 
 interface BudgetBar24hProps {
@@ -19,7 +19,13 @@ export function BudgetBar24h({
 }: BudgetBar24hProps) {
   const [editing, setEditing] = useState(false);
 
-  const showRecovery = settings.workspace?.features?.showRecoverySlot !== false;
+  const allBlocks = getExecutionBlocks(settings);
+  const recoveryBlocks = allBlocks.filter((b) => b.isRecovery);
+  const hasCustomBlocks =
+    Array.isArray(settings.customBlocks) && settings.customBlocks.length > 0;
+  const showRecovery = hasCustomBlocks
+    ? recoveryBlocks.length > 0
+    : settings.workspace?.features?.showRecoverySlot !== false;
   const showTech = settings.workspace?.features?.showTechBudget !== false;
 
   const budget = compute24HourBudget(settings, isSunday);
@@ -34,9 +40,31 @@ export function BudgetBar24h({
   };
 
   const gymShort =
-    settings.workspace?.blocks?.gym?.title?.split(/[&·]/)[0]?.trim() || 'Recovery';
+    recoveryBlocks[0]?.title?.split(/[&·]/)[0]?.trim() ||
+    settings.workspace?.blocks?.gym?.title?.split(/[&·]/)[0]?.trim() ||
+    'Breaks';
+  const trackers = getBudgetTrackers(settings);
+  const primaryTracker = trackers.find((t) => t.id === 'tech') ?? trackers[0];
   const techShort =
-    settings.workspace?.techLabel?.replace(/budget|cap|time/gi, '').trim() || 'Leisure';
+    (primaryTracker?.label || settings.workspace?.techLabel || 'Leisure')
+      .replace(/budget|cap|time/gi, '')
+      .trim() || 'Leisure';
+
+  const handleBlockHoursCommit = (blockId: string, val: number) => {
+    if (!onUpdateSettings) return;
+    const nextList = allBlocks.map((b) =>
+      b.id === blockId ? { ...b, targetHours: val } : b
+    );
+    const legacyPatch: Partial<StudySettings> = {};
+    if (blockId === 'block1') legacyPatch.block1Hours = val;
+    if (blockId === 'block2') legacyPatch.block2Hours = val;
+    if (blockId === 'block3') legacyPatch.block3Hours = val;
+    if (blockId === 'gym') legacyPatch.gymHours = val;
+    onUpdateSettings({
+      ...legacyPatch,
+      customBlocks: nextList,
+    });
+  };
 
   return (
     <div className={compact ? 'space-y-2' : 'space-y-3'}>
@@ -60,7 +88,10 @@ export function BudgetBar24h({
               {fmtHrs(budget.availableStudyHrs)} focus available
             </span>
             <span className="mx-1.5 text-ink-muted">·</span>
-            <span>{fmtHrs(budget.plannedBlocksHrs)} planned in 3 blocks</span>
+            <span>
+              {fmtHrs(budget.plannedBlocksHrs)} planned in {budget.focusBlockCount}{' '}
+              {budget.focusBlockCount === 1 ? 'block' : 'blocks'}
+            </span>
           </div>
 
           {onUpdateSettings && (
@@ -182,7 +213,7 @@ export function BudgetBar24h({
               />
             </label>
 
-            {showRecovery && (
+            {showRecovery && !hasCustomBlocks && (
               <label className="space-y-1 font-mono text-[10px] uppercase tracking-wider text-ink-secondary">
                 <span className="block truncate">{gymShort} (hrs)</span>
                 <NumberInput
@@ -196,7 +227,7 @@ export function BudgetBar24h({
               </label>
             )}
 
-            {showTech && (
+            {showTech && primaryTracker && (
               <label className="space-y-1 font-mono text-[10px] uppercase tracking-wider text-ink-secondary">
                 <span className="block truncate">
                   {isSunday ? 'Sun Cap (min)' : 'Day Cap (min)'}
@@ -205,52 +236,47 @@ export function BudgetBar24h({
                   min={0}
                   max={480}
                   step={15}
-                  value={isSunday ? settings.techSundayCapMin : settings.techWeekdayCapMin}
-                  onCommit={(val) =>
-                    onUpdateSettings(
-                      isSunday ? { techSundayCapMin: val } : { techWeekdayCapMin: val }
-                    )
-                  }
+                  value={isSunday ? primaryTracker.sundayCapMin : primaryTracker.weekdayCapMin}
+                  onCommit={(val) => {
+                    const nextTrackers = trackers.map((t) =>
+                      t.id === primaryTracker.id
+                        ? isSunday
+                          ? { ...t, sundayCapMin: val }
+                          : { ...t, weekdayCapMin: val }
+                        : t
+                    );
+                    onUpdateSettings({
+                      customTrackers: nextTrackers,
+                      ...(primaryTracker.id === 'tech'
+                        ? isSunday
+                          ? { techSundayCapMin: val }
+                          : { techWeekdayCapMin: val }
+                        : {}),
+                    });
+                  }}
                   className="pr-control w-full px-2 py-1 font-mono text-xs tabular-nums"
                 />
               </label>
             )}
 
-            <label className="space-y-1 font-mono text-[10px] uppercase tracking-wider text-ink-secondary">
-              <span>Block 1 (hrs)</span>
-              <NumberInput
-                min={0.25}
-                max={8}
-                step={0.25}
-                value={settings.block1Hours}
-                onCommit={(val) => onUpdateSettings({ block1Hours: val })}
-                className="pr-control w-full px-2 py-1 font-mono text-xs tabular-nums"
-              />
-            </label>
-
-            <label className="space-y-1 font-mono text-[10px] uppercase tracking-wider text-ink-secondary">
-              <span>Block 2 (hrs)</span>
-              <NumberInput
-                min={0.25}
-                max={8}
-                step={0.25}
-                value={settings.block2Hours}
-                onCommit={(val) => onUpdateSettings({ block2Hours: val })}
-                className="pr-control w-full px-2 py-1 font-mono text-xs tabular-nums"
-              />
-            </label>
-
-            <label className="space-y-1 font-mono text-[10px] uppercase tracking-wider text-ink-secondary">
-              <span>Block 3 (hrs)</span>
-              <NumberInput
-                min={0.25}
-                max={8}
-                step={0.25}
-                value={settings.block3Hours}
-                onCommit={(val) => onUpdateSettings({ block3Hours: val })}
-                className="pr-control w-full px-2 py-1 font-mono text-xs tabular-nums"
-              />
-            </label>
+            {allBlocks.map((block) => (
+              <label
+                key={block.id}
+                className="space-y-1 font-mono text-[10px] uppercase tracking-wider text-ink-secondary"
+              >
+                <span className="block truncate" title={block.title}>
+                  {block.title.split('·')[0]?.trim() || 'Block'} (hrs)
+                </span>
+                <NumberInput
+                  min={0.25}
+                  max={12}
+                  step={0.25}
+                  value={block.targetHours}
+                  onCommit={(val) => handleBlockHoursCommit(block.id, val)}
+                  className="pr-control w-full px-2 py-1 font-mono text-xs tabular-nums"
+                />
+              </label>
+            ))}
           </div>
           <p className="text-[11px] text-ink-muted">
             Supports routines from 15-minute kid sessions to 8-hour deep work blocks. Updates weekly targets instantly.
