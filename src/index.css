@@ -34,6 +34,58 @@
   --color-recovery-ink: var(--accent-recovery-ink);
 }
 
+/* Theme 0: Calm Studio — Soft, Minimal, Universal Main Theme (Default Light) */
+:root:not([data-theme]),
+[data-theme="calm"] {
+  color-scheme: light;
+  --bg-canvas: #F6F4EF;
+  --bg-surface: #FFFFFF;
+  --bg-surface-muted: #EFECE6;
+  --bg-input: #FAF9F6;
+  --border-subtle: #E6E2DA;
+  --border-strong: #CFC9BE;
+
+  --text-primary: #232825;
+  --text-secondary: #525A55;
+  --text-muted: #6C736E;
+
+  --accent-primary: #356B5E;
+  --accent-primary-hover: #29564B;
+  --accent-primary-soft: #E8F1EE;
+  --accent-primary-ink: #FFFFFF;
+
+  --accent-boards: #9B6B2E;
+  --accent-boards-soft: #F8F1E5;
+  --accent-boards-ink: #FFFFFF;
+
+  --accent-jee: #4C6B8A;
+  --accent-jee-soft: #EAF0F6;
+
+  --accent-alert: #B5483A;
+  --accent-alert-soft: #FAECE9;
+  --accent-alert-ink: #FFFFFF;
+
+  --accent-recovery: #4C7C68;
+  --accent-recovery-soft: #E9F3EE;
+  --accent-recovery-ink: #FFFFFF;
+
+  --accent-glow: rgba(53, 107, 94, 0.14);
+  --header-bg: rgba(246, 244, 239, 0.92);
+  --footer-bg: #F1EEE8;
+
+  /* Adaptive geometry & typography: extra soft, calm, everyday friendly */
+  --radius-panel: 20px;
+  --radius-card: 14px;
+  --radius-control: 10px;
+  --radius-pill: 9999px;
+  --font-heading: var(--font-sans);
+  --heading-transform: none;
+  --heading-tracking: -0.02em;
+  --panel-shadow: 0 2px 12px -4px rgba(34, 42, 38, 0.08), 0 1px 2px rgba(34, 42, 38, 0.04);
+  --header-backdrop: blur(12px);
+  --panel-backdrop: none;
+}
+
 /* Theme 1: Minimal Paper (Clean Soft Light) */
 [data-theme="paper"] {
   color-scheme: light;
@@ -137,8 +189,7 @@
   --panel-backdrop: none;
 }
 
-/* Theme 3: Neural Cyan — Sharp Glowing AI HUD (Default) */
-:root:not([data-theme]),
+/* Theme 3: Neural Cyan — Sharp Glowing AI HUD */
 [data-theme="cyan"],
 .dark[data-theme="cyan"] {
   color-scheme: dark;
@@ -328,7 +379,6 @@
 }
 
 /* Futuristic HUD atmosphere exclusively for neon AI themes */
-:root:not([data-theme]) body,
 [data-theme="cyan"] body,
 [data-theme="magenta"] body,
 [data-theme="lime"] body {
@@ -340,9 +390,59 @@
   background-attachment: fixed;
 }
 
+[data-theme="calm"] body,
 [data-theme="paper"] body,
 [data-theme="night"] body {
   background-image: none;
+}
+
+/* Gentle everyday typography & soft polish for Calm Studio (friendly for non-tech users) */
+[data-theme="calm"] .pr-glyph {
+  display: none;
+}
+
+[data-theme="calm"] .hud-footer {
+  font-family: var(--font-sans);
+  text-transform: none;
+  letter-spacing: normal;
+  font-size: 12px;
+}
+
+[data-theme="calm"] header nav[aria-label="Primary"] button {
+  font-family: var(--font-sans);
+  letter-spacing: -0.005em;
+  font-size: 13px;
+}
+
+[data-theme="calm"] header nav[aria-label="Mobile navigation"] button {
+  font-family: var(--font-sans);
+  letter-spacing: 0;
+  font-size: 11px;
+}
+
+[data-theme="calm"] main section p.uppercase {
+  font-family: var(--font-sans);
+  text-transform: none;
+  letter-spacing: normal;
+  font-size: 13px;
+}
+
+[data-theme="calm"] .hud-peos-card {
+  padding-left: 1.125rem;
+}
+
+[data-theme="calm"] .hud-peos-card::before {
+  top: 12px;
+  bottom: 12px;
+  left: 6px;
+  height: auto;
+  width: 3px;
+  border-radius: 9999px;
+  opacity: 0.65;
+}
+
+[data-theme="calm"] .pr-progress-track {
+  background-color: var(--bg-surface-muted);
 }
 
 /* Adaptive unified design-system primitives */

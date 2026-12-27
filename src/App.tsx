@@ -11,6 +11,7 @@ import { TodayView } from './components/TodayView';
 import { SyllabusRoadmapView } from './components/SyllabusRoadmapView';
 import { TestsErrorLogView } from './components/TestsErrorLogView';
 import { GrillMeView } from './components/GrillMeView';
+import { FreefallAIView } from './components/FreefallAIView';
 import { CustomizeView } from './components/CustomizeView';
 import { QuickLogModal } from './components/QuickLogModal';
 import { Toast } from './components/Toast';
@@ -44,13 +45,15 @@ function StudyShell() {
         {activeTab === 'syllabus' && <SyllabusRoadmapView />}
         {activeTab === 'tests' && <TestsErrorLogView />}
         {activeTab === 'grill' && <GrillMeView />}
+        {activeTab === 'ai' && <FreefallAIView />}
         {activeTab === 'customize' && <CustomizeView />}
       </main>
 
       <footer className="hud-footer border-t border-line px-4 py-2.5 font-mono text-[10px] uppercase tracking-[0.08em] text-ink-secondary sm:px-7">
         <div className="mx-auto flex max-w-[1560px] flex-wrap items-center justify-between gap-2">
           <span>
-            ◈ {appName}
+            <span className="pr-glyph" aria-hidden="true">◈ </span>
+            {appName}
             {ws.profileTag ? ` · ${ws.profileTag}` : ''}
             {ws.features.showPeosStrip ? ' · Discipline Active' : ''}
           </span>

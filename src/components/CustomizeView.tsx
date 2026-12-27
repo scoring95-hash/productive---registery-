@@ -302,7 +302,7 @@ export function CustomizeView() {
           <div>
             <h2 className="pr-heading-sm text-sm font-bold text-ink">Adaptive Themes</h2>
             <p className="text-xs text-ink-secondary">
-              Minimal palettes use clean soft-rounded styling; Neon AI themes switch the whole app into a sharp glowing HUD.
+              Calm Studio is the soft, everyday main theme. Switch anytime to 2 minimal palettes or 3 neon AI themes.
             </p>
           </div>
           <span className="font-mono text-xs text-primary">
@@ -310,7 +310,7 @@ export function CustomizeView() {
           </span>
         </div>
 
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5">
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
           {THEMES.map((t) => {
             const selected = t.id === activeTheme;
             return (
@@ -318,7 +318,7 @@ export function CustomizeView() {
                 key={t.id}
                 type="button"
                 onClick={() => setTheme(t.id)}
-                className={`pr-card p-3.5 text-left transition-colors cursor-pointer ${
+                className={`pr-card p-4 text-left transition-colors cursor-pointer ${
                   selected
                     ? 'border-primary bg-primary-soft/45'
                     : 'bg-canvas hover:border-line-strong'
@@ -344,7 +344,14 @@ export function CustomizeView() {
                     </span>
                   )}
                 </div>
-                <p className="mt-3 text-sm font-semibold text-ink">{t.name}</p>
+                <div className="mt-3 flex items-baseline justify-between gap-2">
+                  <p className="text-sm font-semibold text-ink">{t.name}</p>
+                  {t.isDefault && (
+                    <span className="text-[11px] font-medium text-primary">
+                      Main
+                    </span>
+                  )}
+                </div>
                 <p
                   className={`mt-0.5 font-mono text-[10px] uppercase tracking-wider ${
                     t.isNeon ? 'text-primary' : 'text-ink-muted'
@@ -352,7 +359,7 @@ export function CustomizeView() {
                 >
                   {t.mode}
                 </p>
-                <p className="mt-1 text-xs leading-snug text-ink-secondary">
+                <p className="mt-1 text-xs leading-relaxed text-ink-secondary">
                   {t.description}
                 </p>
               </button>
@@ -526,12 +533,12 @@ export function CustomizeView() {
         {/* Navigation Tab Names */}
         <div className="border-t border-line pt-4 space-y-2.5">
           <p className="text-xs font-semibold text-ink">Navigation Tab Labels</p>
-          <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-5">
-            {(['today', 'syllabus', 'tests', 'grill', 'customize'] as NavTab[]).map((tab) => (
+          <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-6">
+            {(['today', 'syllabus', 'tests', 'grill', 'ai', 'customize'] as NavTab[]).map((tab) => (
               <label key={tab} className="space-y-1 text-[11px] text-ink-secondary capitalize">
-                <span>{tab} tab</span>
+                <span>{tab === 'ai' ? 'AI hub tab' : `${tab} tab`}</span>
                 <input
-                  value={ws.navLabels[tab]}
+                  value={ws.navLabels[tab] || (tab === 'ai' ? 'Freefall AI' : '')}
                   onChange={(e) => updateNavLabels({ [tab]: e.target.value })}
                   className="pr-control w-full px-2.5 py-1.5 text-xs"
                 />

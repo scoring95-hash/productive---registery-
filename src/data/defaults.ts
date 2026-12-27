@@ -26,8 +26,8 @@ export function createDefaultState(): StudyOSState {
     version: STATE_VERSION,
     settings: {
       studentName: 'Independent Learner',
-      theme: 'cyan',
-      designPreset: 'adaptive-v2',
+      theme: 'calm',
+      designPreset: 'calm-main-v3',
       sleepHours: 8.5,
       gymWindow: 'evening',
       gymTimeLabel: '4:00–6:00 PM',
@@ -130,6 +130,7 @@ export function createDefaultState(): StudyOSState {
           syllabus: 'Syllabus & Roadmap',
           tests: 'Tests & Error Log',
           grill: 'Grill Me',
+          ai: 'Freefall AI',
           customize: 'Customize',
         },
         statusLabels: {
@@ -612,5 +613,6 @@ export function createDefaultState(): StudyOSState {
       },
     ],
     customGrillCards: [],
+    youtubeSources: [],
   };
 }

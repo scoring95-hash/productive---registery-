@@ -1,16 +1,26 @@
-export type ThemeId = 'paper' | 'night' | 'cyan' | 'magenta' | 'lime';
+export type ThemeId = 'calm' | 'paper' | 'night' | 'cyan' | 'magenta' | 'lime';
 
 export interface ThemeMeta {
   id: ThemeId;
   name: string;
-  mode: 'minimal · light' | 'minimal · dark' | 'neon ai · dark';
+  mode: 'main · light' | 'minimal · light' | 'minimal · dark' | 'neon ai · dark';
   description: string;
   swatches: [string, string, string]; // canvas, surface, primary
   themeColor: string;
   isNeon?: boolean;
+  isDefault?: boolean;
 }
 
 export const THEMES: ThemeMeta[] = [
+  {
+    id: 'calm',
+    name: 'Calm Studio',
+    mode: 'main · light',
+    description: 'Soft, friendly daylight layout designed to be clear and effortless for everyone.',
+    swatches: ['#F6F4EF', '#FFFFFF', '#356B5E'],
+    themeColor: '#F6F4EF',
+    isDefault: true,
+  },
   {
     id: 'paper',
     name: 'Minimal Paper',
@@ -63,6 +73,7 @@ export function normalizeThemeId(value: unknown): ThemeId {
   if (value === 'parchment') return 'magenta';
   if (value === 'sage') return 'lime';
   if (
+    value === 'calm' ||
     value === 'paper' ||
     value === 'night' ||
     value === 'cyan' ||
@@ -71,13 +82,13 @@ export function normalizeThemeId(value: unknown): ThemeId {
   ) {
     return value;
   }
-  return 'cyan';
+  return 'calm';
 }
 
 export function isDarkTheme(id: ThemeId): boolean {
-  return id !== 'paper';
+  return id !== 'calm' && id !== 'paper';
 }
 
 export function getThemeMeta(id: ThemeId): ThemeMeta {
-  return THEMES.find((t) => t.id === id) || THEMES[2];
+  return THEMES.find((t) => t.id === id) || THEMES[0];
 }

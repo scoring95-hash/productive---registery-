@@ -255,8 +255,11 @@ export function normalizeState(parsed: StudyOSState): StudyOSState {
     settings: {
       ...def.settings,
       ...parsed.settings,
-      theme: normalizeThemeId(parsed.settings?.theme),
-      designPreset: 'adaptive-v2',
+      theme:
+        parsed.settings?.designPreset === 'calm-main-v3'
+          ? normalizeThemeId(parsed.settings?.theme)
+          : 'calm',
+      designPreset: 'calm-main-v3',
       streakMinStudyMin:
         typeof parsed.settings?.streakMinStudyMin === 'number' &&
         parsed.settings.streakMinStudyMin >= 15
@@ -342,6 +345,9 @@ export function normalizeState(parsed: StudyOSState): StudyOSState {
         : def.phase3Milestones,
     customGrillCards: Array.isArray(parsed.customGrillCards)
       ? parsed.customGrillCards
+      : [],
+    youtubeSources: Array.isArray(parsed.youtubeSources)
+      ? parsed.youtubeSources
       : [],
   };
 }

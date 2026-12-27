@@ -18,7 +18,7 @@ export type ErrorStatus = 'Revisit' | 'Resolved';
 
 export type TestType = string;
 
-export type NavTab = 'today' | 'syllabus' | 'tests' | 'grill' | 'customize';
+export type NavTab = 'today' | 'syllabus' | 'tests' | 'grill' | 'ai' | 'customize';
 
 export type CardAccent = 'primary' | 'boards' | 'jee' | 'alert';
 
@@ -161,6 +161,7 @@ export interface NavTabLabels {
   syllabus: string;
   tests: string;
   grill: string;
+  ai?: string;
   customize: string;
 }
 
@@ -266,6 +267,55 @@ export interface StudySettings {
   activePhase: 1 | 2 | 3;
 }
 
+export interface AiCitation {
+  url: string;
+  title?: string;
+}
+
+export interface YouTubeFlashcard {
+  question: string;
+  answer: string;
+  formulaCue?: string;
+  level?: string;
+}
+
+export interface YouTubeSource {
+  id: string;
+  videoId: string;
+  url: string;
+  title: string;
+  author: string;
+  thumbnailUrl: string;
+  subject: Subject;
+  chapter: string;
+  userNotes: string;
+  summary: string;
+  keyConcepts: string[];
+  actionPlan: string[];
+  notebookNotes: string;
+  flashcards: YouTubeFlashcard[];
+  citations: AiCitation[];
+  watched: boolean;
+  createdAt: string;
+}
+
+export type AiActionName =
+  | 'logStudySession'
+  | 'addChapterItem'
+  | 'addErrorLogEntry'
+  | 'addGrillCard'
+  | 'addScheduledTest'
+  | 'setMvdMode'
+  | 'logTechMinutes';
+
+export interface AiProposedAction {
+  id: string;
+  name: AiActionName;
+  args: Record<string, unknown>;
+  summary: string;
+  status?: 'pending' | 'applied' | 'dismissed';
+}
+
 export interface StudyOSState {
   version: number;
   settings: StudySettings;
@@ -275,4 +325,5 @@ export interface StudyOSState {
   errorLog: ErrorLogEntry[];
   phase3Milestones: Phase3Milestone[];
   customGrillCards: CustomGrillCard[];
+  youtubeSources?: YouTubeSource[];
 }

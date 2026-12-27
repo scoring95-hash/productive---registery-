@@ -8,6 +8,7 @@ import React, {
   useState,
 } from 'react';
 import {
+  AiProposedAction,
   BlockLog,
   BlockTextConfig,
   ChapterItem,
@@ -28,6 +29,7 @@ import {
   StudySettings,
   TrackCategory,
   WorkspaceConfig,
+  YouTubeSource,
 } from '../types/study';
 import { createDefaultState } from '../data/defaults';
 import { getThemeMeta, isDarkTheme, normalizeThemeId, ThemeId } from '../data/themes';
@@ -159,6 +161,13 @@ interface StudyContextValue {
   addGrillCard: (entry: Omit<CustomGrillCard, 'id'>) => void;
   updateGrillCard: (id: string, partial: Partial<CustomGrillCard>) => void;
   deleteGrillCard: (id: string) => void;
+
+  // YouTube Study Library & Freefall AI Action Runner
+  addYouTubeSource: (entry: Omit<YouTubeSource, 'id' | 'createdAt'>) => void;
+  updateYouTubeSource: (id: string, partial: Partial<YouTubeSource>) => void;
+  toggleYouTubeWatched: (id: string) => void;
+  deleteYouTubeSource: (id: string) => void;
+  applyProposedAction: (action: AiProposedAction) => { ok: boolean; message: string };
 
   // Backup / Reset
   importJsonState: (rawText: string) => { ok: boolean; error?: string };
@@ -440,7 +449,7 @@ export function StudyProvider({ children }: { children: React.ReactNode }) {
         ...prev,
         settings: {
           ...prev.settings,
-          theme: isDarkTheme(cur) ? 'paper' : 'cyan',
+          theme: isDarkTheme(cur) ? 'calm' : 'night',
         },
       };
     });
@@ -1182,6 +1191,237 @@ export function StudyProvider({ children }: { children: React.ReactNode }) {
     [showToast]
   );
 
+  const addYouTubeSource = useCallback(
+    (entry: Omit<YouTubeSource, 'id' | 'createdAt'>) => {
+      const item: YouTubeSource = {
+        ...entry,
+        id: makeId('yt'),
+        createdAt: new Date().toISOString(),
+      };
+      setState((prev) => {
+        const list = prev.youtubeSources ?? [];
+        const existingIdx = list.findIndex((x) => x.videoId === item.videoId);
+        if (existingIdx >= 0) {
+          const updated = [...list];
+          updated[existingIdx] = { ...updated[existingIdx], ...entry };
+          return { ...prev, youtubeSources: updated };
+        }
+        return { ...prev, youtubeSources: [item, ...list] };
+      });
+      showToast('Saved to YouTube Study Library.', 'success');
+    },
+    [showToast]
+  );
+
+  const updateYouTubeSource = useCallback(
+    (id: string, partial: Partial<YouTubeSource>) => {
+      setState((prev) => ({
+        ...prev,
+        youtubeSources: (prev.youtubeSources ?? []).map((x) =>
+          x.id === id ? { ...x, ...partial } : x
+        ),
+      }));
+    },
+    []
+  );
+
+  const toggleYouTubeWatched = useCallback((id: string) => {
+    setState((prev) => ({
+      ...prev,
+      youtubeSources: (prev.youtubeSources ?? []).map((x) =>
+        x.id === id ? { ...x, watched: !x.watched } : x
+      ),
+    }));
+  }, []);
+
+  const deleteYouTubeSource = useCallback(
+    (id: string) => {
+      const list = latestStateRef.current.youtubeSources ?? [];
+      const removed = list.find((x) => x.id === id);
+      setState((prev) => ({
+        ...prev,
+        youtubeSources: (prev.youtubeSources ?? []).filter((x) => x.id !== id),
+      }));
+      if (removed) {
+        showToast('Removed video from library.', 'info', {
+          label: 'Undo',
+          onClick: () => {
+            setState((prev) => {
+              const cur = prev.youtubeSources ?? [];
+              if (cur.some((x) => x.id === removed.id)) return prev;
+              return { ...prev, youtubeSources: [removed, ...cur] };
+            });
+          },
+        });
+      }
+    },
+    [showToast]
+  );
+
+  const applyProposedAction = useCallback(
+    (action: AiProposedAction): { ok: boolean; message: string } => {
+      const curState = latestStateRef.current;
+      const defaultSubject = curState.settings.workspace.subjects[0] || 'General';
+      const defaultLevel = curState.settings.workspace.grillLevels[0] || 'Core';
+      const defaultMistake = curState.settings.workspace.mistakeTypes[0] || 'Conceptual';
+      const defaultTestType = curState.settings.workspace.testTypes[0] || 'Mock';
+      const args = action.args || {};
+      const dateKey = selectedDate || getTodayKey();
+
+      switch (action.name) {
+        case 'logStudySession': {
+          const subject = typeof args.subject === 'string' && args.subject.trim() ? args.subject.trim() : defaultSubject;
+          const chapter = typeof args.chapter === 'string' && args.chapter.trim() ? args.chapter.trim() : 'General';
+          const topic = typeof args.topic === 'string' && args.topic.trim() ? args.topic.trim() : chapter;
+          const durationMin = Math.max(5, Math.min(600, Number(args.durationMin) || 60));
+          const trackRaw = args.track;
+          const track: TrackCategory =
+            trackRaw === 'bridgeOrBacklog' || trackRaw === 'langPe' ? trackRaw : 'main12';
+          const entry: PWLectureLog = {
+            id: makeId('pw'),
+            subject,
+            chapter,
+            topic,
+            durationMin,
+            track,
+            notesRevised: Boolean(args.notesRevised),
+            dppSolved: Boolean(args.dppSolved),
+            createdAt: new Date().toISOString(),
+          };
+          setState((prev) => {
+            const log = getOrCreateDailyLog(prev.dailyLogs, dateKey);
+            return {
+              ...prev,
+              dailyLogs: {
+                ...prev.dailyLogs,
+                [dateKey]: { ...log, pwLectures: [entry, ...log.pwLectures] },
+              },
+            };
+          });
+          showToast(`Logged ${durationMin}m ${subject} session.`, 'success');
+          return { ok: true, message: `Logged ${durationMin}m session in ${subject}.` };
+        }
+        case 'addChapterItem': {
+          const title = typeof args.title === 'string' && args.title.trim() ? args.title.trim() : 'New Topic';
+          const subject = typeof args.subject === 'string' && args.subject.trim() ? args.subject.trim() : defaultSubject;
+          const statusRaw = args.status;
+          const status: ChapterStatus =
+            statusRaw === 'Done' ||
+            statusRaw === 'Needs Practice' ||
+            statusRaw === 'Priority Pending' ||
+            statusRaw === 'Backlog'
+              ? statusRaw
+              : 'Priority Pending';
+          const classLevel: 11 | 12 = Number(args.classLevel) === 11 ? 11 : 12;
+          const item: ChapterItem = {
+            id: makeId('ch'),
+            subject,
+            classLevel,
+            title,
+            status,
+            isBridge: classLevel === 11 ? Boolean(args.isBridge ?? true) : false,
+            highRoi: Boolean(args.highRoi),
+          };
+          setState((prev) => ({ ...prev, chapters: [item, ...prev.chapters] }));
+          showToast(`Added "${title}" to roadmap.`, 'success');
+          return { ok: true, message: `Added "${title}" (${subject}).` };
+        }
+        case 'addErrorLogEntry': {
+          const entry: ErrorLogEntry = {
+            id: makeId('err'),
+            date: dateKey,
+            subject: typeof args.subject === 'string' && args.subject.trim() ? args.subject.trim() : defaultSubject,
+            chapter: typeof args.chapter === 'string' && args.chapter.trim() ? args.chapter.trim() : 'General',
+            summary: typeof args.summary === 'string' && args.summary.trim() ? args.summary.trim() : 'Logged mistake',
+            mistakeType:
+              typeof args.mistakeType === 'string' && args.mistakeType.trim()
+                ? args.mistakeType.trim()
+                : defaultMistake,
+            takeaway:
+              typeof args.takeaway === 'string' && args.takeaway.trim()
+                ? args.takeaway.trim()
+                : 'Review before next test.',
+            status: 'Revisit',
+          };
+          setState((prev) => ({ ...prev, errorLog: [entry, ...prev.errorLog] }));
+          showToast('Added entry to Error Log.', 'success');
+          return { ok: true, message: 'Added entry to Error Log.' };
+        }
+        case 'addGrillCard': {
+          const card: CustomGrillCard = {
+            id: makeId('gr'),
+            subject: typeof args.subject === 'string' && args.subject.trim() ? args.subject.trim() : defaultSubject,
+            chapter: typeof args.chapter === 'string' && args.chapter.trim() ? args.chapter.trim() : 'General',
+            level: typeof args.level === 'string' && args.level.trim() ? args.level.trim() : defaultLevel,
+            question: typeof args.question === 'string' ? args.question.trim() : 'Recall question',
+            answer: typeof args.answer === 'string' ? args.answer.trim() : 'Answer',
+            formulaCue: typeof args.formulaCue === 'string' && args.formulaCue.trim() ? args.formulaCue.trim() : undefined,
+          };
+          setState((prev) => ({
+            ...prev,
+            customGrillCards: [card, ...prev.customGrillCards],
+          }));
+          showToast('Added flashcard to Grill Me.', 'success');
+          return { ok: true, message: 'Added flashcard to Grill Me.' };
+        }
+        case 'addScheduledTest': {
+          const dateStr =
+            typeof args.scheduledDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(args.scheduledDate)
+              ? args.scheduledDate
+              : getTodayKey();
+          const test: ScheduledTest = {
+            id: makeId('test'),
+            title: typeof args.title === 'string' && args.title.trim() ? args.title.trim() : 'Checkpoint Test',
+            type: typeof args.type === 'string' && args.type.trim() ? args.type.trim() : defaultTestType,
+            scope: typeof args.scope === 'string' && args.scope.trim() ? args.scope.trim() : 'Selected topics',
+            originalDate: dateStr,
+            scheduledDate: dateStr,
+            rescheduleCount: 0,
+            status: 'Upcoming',
+          };
+          setState((prev) => ({ ...prev, tests: [...prev.tests, test] }));
+          showToast(`Scheduled "${test.title}" for ${dateStr}.`, 'success');
+          return { ok: true, message: `Scheduled "${test.title}".` };
+        }
+        case 'setMvdMode': {
+          const enabled = Boolean(args.enabled);
+          setState((prev) => {
+            const log = getOrCreateDailyLog(prev.dailyLogs, dateKey);
+            return {
+              ...prev,
+              dailyLogs: {
+                ...prev.dailyLogs,
+                [dateKey]: { ...log, mvdActive: enabled },
+              },
+            };
+          });
+          showToast(enabled ? 'MVD mode turned on.' : 'Returned to normal 3-block day.', 'info');
+          return { ok: true, message: enabled ? 'MVD mode enabled.' : 'MVD mode disabled.' };
+        }
+        case 'logTechMinutes': {
+          const minutes = Math.max(0, Math.round(Number(args.minutes) || 0));
+          const exact = args.mode === 'set';
+          setState((prev) => {
+            const log = getOrCreateDailyLog(prev.dailyLogs, dateKey);
+            const nextVal = exact ? minutes : Math.max(0, log.techMinutesUsed + minutes);
+            return {
+              ...prev,
+              dailyLogs: {
+                ...prev.dailyLogs,
+                [dateKey]: { ...log, techMinutesUsed: nextVal },
+              },
+            };
+          });
+          showToast('Updated daily Tech & AI time.', 'success');
+          return { ok: true, message: 'Updated daily Tech & AI time.' };
+        }
+        default:
+          return { ok: false, message: `Unknown action: ${String(action.name)}` };
+      }
+    },
+    [selectedDate, showToast]
+  );
+
   const importJsonState = useCallback(
     (rawText: string): { ok: boolean; error?: string } => {
       try {
@@ -1280,6 +1520,11 @@ export function StudyProvider({ children }: { children: React.ReactNode }) {
     addGrillCard,
     updateGrillCard,
     deleteGrillCard,
+    addYouTubeSource,
+    updateYouTubeSource,
+    toggleYouTubeWatched,
+    deleteYouTubeSource,
+    applyProposedAction,
     importJsonState,
     resetAllData,
   };

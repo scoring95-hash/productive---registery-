@@ -5,7 +5,7 @@ import { useStudy } from '../context/StudyContext';
 import { isDarkTheme, normalizeThemeId } from '../data/themes';
 import { formatSecondsTimer } from '../utils/storage';
 
-const TAB_ORDER: NavTab[] = ['today', 'syllabus', 'tests', 'grill', 'customize'];
+const TAB_ORDER: NavTab[] = ['today', 'syllabus', 'tests', 'grill', 'ai', 'customize'];
 
 function makeShortLabel(label: string): string {
   const trimmed = label.trim();
@@ -31,11 +31,14 @@ export function TopBar() {
   const ws = state.settings.workspace;
   const dark = isDarkTheme(normalizeThemeId(state.settings.theme));
 
-  const navItems = TAB_ORDER.map((id) => ({
-    id,
-    label: ws.navLabels[id] || id,
-    shortLabel: makeShortLabel(ws.navLabels[id] || id),
-  }));
+  const navItems = TAB_ORDER.map((id) => {
+    const rawLabel = ws.navLabels[id] || (id === 'ai' ? 'Freefall AI' : id);
+    return {
+      id,
+      label: rawLabel,
+      shortLabel: makeShortLabel(rawLabel),
+    };
+  });
 
   const timerSlotTitle = timer ? ws.blocks[timer.slot]?.title.split('·')[0]?.trim() : '';
 
@@ -48,7 +51,7 @@ export function TopBar() {
           onClick={() => setActiveTab('today')}
           className="pr-brand hud-glow-text inline-flex items-center gap-2 text-sm font-bold text-ink whitespace-nowrap shrink-0 cursor-pointer sm:text-base"
         >
-          <span className="text-primary text-lg leading-none" aria-hidden="true">
+          <span className="pr-glyph text-primary text-lg leading-none" aria-hidden="true">
             ◈
           </span>
           <span className="max-w-[180px] truncate sm:max-w-none">
@@ -118,7 +121,7 @@ export function TopBar() {
             type="button"
             onClick={toggleTheme}
             aria-label={dark ? 'Switch to light theme' : 'Switch to dark theme'}
-            title={dark ? 'Switch to Minimal Paper (light)' : 'Switch to Neural Cyan (dark)'}
+            title={dark ? 'Switch to Calm Studio (light)' : 'Switch to Minimal Obsidian (dark)'}
             className="pr-btn-radius inline-flex h-8 w-8 items-center justify-center border border-line bg-surface text-ink-secondary transition-colors hover:border-line-strong hover:text-ink cursor-pointer"
           >
             {dark ? <Sun className="h-3.5 w-3.5" /> : <Moon className="h-3.5 w-3.5" />}

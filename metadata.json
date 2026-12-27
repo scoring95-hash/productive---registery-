@@ -2,5 +2,5 @@
   "name": "Productive Registry",
   "description": "A customizable, local-first daily operating system for students from Class 1 to Higher Studies as well as disciplined independent workers, creators, and professionals.",
   "requestFramePermissions": [],
-  "majorCapabilities": []
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }
