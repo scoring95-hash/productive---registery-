@@ -138,7 +138,7 @@
 }
 
 /* Theme 3: Neural Cyan — Sharp Glowing AI HUD (Default) */
-:root,
+:root:not([data-theme]),
 [data-theme="cyan"],
 .dark[data-theme="cyan"] {
   color-scheme: dark;
@@ -328,7 +328,7 @@
 }
 
 /* Futuristic HUD atmosphere exclusively for neon AI themes */
-:root body,
+:root:not([data-theme]) body,
 [data-theme="cyan"] body,
 [data-theme="magenta"] body,
 [data-theme="lime"] body {

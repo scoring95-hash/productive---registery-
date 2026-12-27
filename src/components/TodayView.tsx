@@ -740,12 +740,12 @@ export function TodayView() {
                   >
                     {activeLog.pwLectures.length}
                     {features.enableSessionCapGate ? ` / ${state.settings.pwLectureCap}` : ''}{' '}
-                    {ws.sessionPlural.toLowerCase()}
+                    {ws.sessionPlural}
                   </span>
                 </div>
 
                 <p className="text-[11px] text-ink-secondary">
-                  Pairs each logged {ws.sessionSingular.toLowerCase()} with follow-through checks.
+                  Pairs each logged {ws.sessionSingular} with follow-through checks.
                 </p>
 
                 {lectureCapReached && unfinishedDpps > 0 && (
@@ -756,8 +756,7 @@ export function TodayView() {
                     />
                     <span>
                       Soft cap reached with <strong>{unfinishedDpps}</strong> unchecked{' '}
-                      {ws.pairCheck2Label.toLowerCase()}. Wrap up before stacking another{' '}
-                      {ws.sessionSingular.toLowerCase()}.
+                      {ws.pairCheck2Label}. Wrap up before stacking another {ws.sessionSingular}.
                     </span>
                   </div>
                 )}
@@ -765,7 +764,7 @@ export function TodayView() {
                 {activeLog.pwLectures.length === 0 ? (
                   <div className="pr-card border-dashed bg-primary-soft/15 px-4 py-4 text-center">
                     <p className="text-xs text-ink-secondary">
-                      No {ws.sessionPlural.toLowerCase()} logged for this date yet.
+                      No {ws.sessionPlural} logged for this date yet.
                     </p>
                     <button
                       type="button"
