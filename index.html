@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en" data-theme="cyan" class="dark">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>My own Registery — Customizable Focus & Study OS</title>
+    <meta
+      name="description"
+      content="A distraction-free, local-first personal operating system built around a flexible 3-block daily routine, P.E.O.S. discipline, active-recall Grill Me drills, multiple themes, and full customization."
+    />
+    <meta property="og:title" content="My own Registery — Customizable Focus & Study OS" />
+    <meta
+      property="og:description"
+      content="A distraction-free, local-first personal operating system built around a flexible 3-block daily routine, P.E.O.S. discipline, active-recall Grill Me drills, multiple themes, and full customization."
+    />
+    <meta property="og:type" content="website" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Orbitron:wght@500;700;900&family=Space+Mono:ital,wght@0,400;0,700;1,400&display=swap"
+      rel="stylesheet"
+    />
+    <script>
+      (function () {
+        try {
+          var raw = localStorage.getItem('sthira_desk_state_v1');
+          var chosen = 'cyan';
+          if (raw) {
+            var parsed = JSON.parse(raw);
+            var t = parsed && parsed.settings && parsed.settings.theme;
+            var preset = parsed && parsed.settings && parsed.settings.designPreset;
+            if (!preset) {
+              chosen = 'cyan';
+            } else {
+              if (t === 'dark') t = 'night';
+              if (t === 'light') t = 'paper';
+              if (t === 'harbor') t = 'cyan';
+              if (t === 'parchment') t = 'magenta';
+              if (t === 'sage') t = 'lime';
+              var valid = ['paper', 'night', 'cyan', 'magenta', 'lime'];
+              chosen = valid.indexOf(t) >= 0 ? t : 'cyan';
+            }
+          }
+          document.documentElement.setAttribute('data-theme', chosen);
+          if (chosen !== 'paper') {
+            document.documentElement.classList.add('dark');
+          } else {
+            document.documentElement.classList.remove('dark');
+          }
+        } catch (e) {}
+      })();
+    </script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

@@ -1,0 +1,235 @@
+import { ThemeId } from '../data/themes';
+
+export type Subject = string;
+
+export type ChapterStatus =
+  | 'Done'
+  | 'Needs Practice'
+  | 'Priority Pending'
+  | 'Backlog';
+
+export type ClassLevel = 11 | 12;
+
+export type TrackCategory = 'main12' | 'bridgeOrBacklog' | 'langPe';
+
+export type MistakeType = string;
+
+export type ErrorStatus = 'Revisit' | 'Resolved';
+
+export type TestType = string;
+
+export type NavTab = 'today' | 'syllabus' | 'tests' | 'grill' | 'customize';
+
+export type CardAccent = 'primary' | 'boards' | 'jee' | 'alert';
+
+export interface PhaseCardConfig {
+  phase: 1 | 2 | 3;
+  eyebrow: string;
+  title: string;
+  description: string;
+  accent: CardAccent;
+}
+
+export interface ExamCardConfig {
+  id: 'halfYearly' | 'cbseBoards' | 'jeeMain';
+  label: string;
+  note: string;
+  accent: CardAccent;
+}
+
+export interface CustomGrillCard {
+  id: string;
+  subject: Subject;
+  chapter: string;
+  level: string;
+  question: string;
+  answer: string;
+  formulaCue?: string;
+}
+
+export type GymWindow = 'morning' | 'evening';
+
+export type PeosPillar = 'Prepare' | 'Evaluate' | 'Overcome' | 'Succeed';
+
+export interface ChapterTimeBox {
+  daysBudget: number;
+  startDate: string; // YYYY-MM-DD
+}
+
+export interface ChapterItem {
+  id: string;
+  subject: Subject;
+  classLevel: ClassLevel;
+  title: string;
+  status: ChapterStatus;
+  isBridge: boolean;
+  highRoi: boolean;
+  notes?: string;
+  timeBox?: ChapterTimeBox;
+}
+
+export interface PWLectureLog {
+  id: string;
+  subject: Subject;
+  chapter: string;
+  topic: string;
+  durationMin: number;
+  track: TrackCategory;
+  notesRevised: boolean;
+  dppSolved: boolean;
+  createdAt: string;
+}
+
+export interface BlockLog {
+  completed: boolean;
+  minutesLogged: number;
+  subject: Subject | '';
+  note: string;
+}
+
+export interface DailyLog {
+  date: string; // YYYY-MM-DD
+  blocks: {
+    block1: BlockLog;
+    block2: BlockLog;
+    gym: BlockLog;
+    block3: BlockLog;
+  };
+  mvdActive: boolean;
+  mvdChecks: Record<string, boolean>;
+  sundayChecks: {
+    milestoneTest: boolean;
+    errorLogReview: boolean;
+    englishPe: boolean;
+    weeklyBuffer: boolean;
+  };
+  techMinutesUsed: number;
+  pwLectures: PWLectureLog[];
+  extraStudyMinutes: {
+    main12: number;
+    bridgeOrBacklog: number;
+    langPe: number;
+  };
+}
+
+export interface ScheduledTest {
+  id: string;
+  title: string;
+  type: TestType;
+  scope: string;
+  originalDate: string; // YYYY-MM-DD
+  scheduledDate: string; // YYYY-MM-DD
+  rescheduleCount: number;
+  status: 'Upcoming' | 'Completed';
+  score?: number;
+  maxScore?: number;
+  notes?: string;
+}
+
+export interface ErrorLogEntry {
+  id: string;
+  date: string; // YYYY-MM-DD
+  subject: Subject;
+  chapter: string;
+  summary: string;
+  mistakeType: MistakeType;
+  takeaway: string;
+  status: ErrorStatus;
+}
+
+export interface Phase3Milestone {
+  id: string;
+  label: string;
+  group: string;
+  done: boolean;
+}
+
+export interface MvdTaskItem {
+  id: string;
+  label: string;
+  minutes: number;
+}
+
+export interface BlockTextConfig {
+  title: string;
+  subtitle: string;
+  peosLabel: string;
+}
+
+export interface WorkspaceConfig {
+  appName: string;
+  subtitle: string;
+  primaryTrackLabel: string;
+  secondaryTrackLabel: string;
+  bonusTrackLabel: string;
+  groupALabel: string;
+  groupBLabel: string;
+  sessionSingular: string;
+  sessionPlural: string;
+  pairCheck1Label: string;
+  pairCheck2Label: string;
+  techLabel: string;
+  itemPlural: string;
+  milestoneLabel: string;
+  errorLogTitle: string;
+  subjects: string[];
+  mistakeTypes: string[];
+  testTypes: string[];
+  blocks: {
+    block1: BlockTextConfig;
+    block2: BlockTextConfig;
+    gym: BlockTextConfig;
+    block3: BlockTextConfig;
+  };
+  sundayTitle: string;
+  sundaySubtitle: string;
+  sundayTasks: {
+    milestoneTest: { title: string; meta: string };
+    errorLogReview: { title: string; meta: string };
+    englishPe: { title: string; meta: string };
+    weeklyBuffer: { title: string; meta: string };
+  };
+}
+
+export interface StudySettings {
+  studentName: string;
+  theme: ThemeId;
+  designPreset?: string;
+  sleepHours: number;
+  gymWindow: GymWindow;
+  gymTimeLabel: string;
+  gymHours: number;
+  techWeekdayCapMin: number;
+  techSundayCapMin: number;
+  block1Hours: number;
+  block2Hours: number;
+  block3Hours: number;
+  pwLectureCap: number;
+  main12SplitPct: number;
+  weeklyLangPeTargetHrs: number;
+  defaultTimeBoxDays: number;
+  testLockIntervalDays: number;
+  maxPostponeDays: number;
+  mvdFloorHours: number;
+  mvdTasks: MvdTaskItem[];
+  examDates: {
+    halfYearly: string;
+    jeeMain: string;
+    cbseBoards: string;
+  };
+  phaseCards: PhaseCardConfig[];
+  examCards: ExamCardConfig[];
+  workspace: WorkspaceConfig;
+  activePhase: 1 | 2 | 3;
+}
+
+export interface StudyOSState {
+  version: number;
+  settings: StudySettings;
+  chapters: ChapterItem[];
+  dailyLogs: Record<string, DailyLog>;
+  tests: ScheduledTest[];
+  errorLog: ErrorLogEntry[];
+  phase3Milestones: Phase3Milestone[];
+  customGrillCards: CustomGrillCard[];
+}
