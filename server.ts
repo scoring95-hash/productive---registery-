@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { GoogleGenAI } from '@google/genai';
+import { mountMcpRoutes } from './server/mcp.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -296,6 +297,7 @@ function summarizeProposedAction(name: string, args: Record<string, unknown>): s
 async function startServer() {
   const app = express();
   app.use(express.json({ limit: '4mb' }));
+  mountMcpRoutes(app);
 
   // Lightweight bounded TTL caches for instant repeat YouTube loads & searches
   type CachedMeta = {
