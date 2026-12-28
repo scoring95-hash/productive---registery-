@@ -38,6 +38,15 @@ import {
   saveAiThreads,
   WELCOME_MESSAGE,
 } from '../../utils/aiChatStorage';
+import {
+  loadByokGeminiConfig,
+  sendByokGeminiChat,
+} from '../../utils/byokGemini';
+import {
+  callMcpTool,
+  loadMcpServers,
+  McpServerEntry,
+} from '../../utils/mcpClient';
 import { LocalArtifact, runLocalCoach } from '../../utils/localCoach';
 import { loadLocalCustomNotes } from '../../utils/notebookEngine';
 import {
@@ -89,10 +98,10 @@ const PROVIDER_META: Record<
     hint: 'Connects to OpenJarvis, Ollama, or LiteRT-LM on a laptop/PC',
   },
   'server-gemini': {
-    label: 'Gemini Cloud',
+    label: 'Gemini',
     short: 'Gemini',
-    badge: 'Optional API',
-    hint: 'Uses a Gemini API key when running locally or in AI Studio',
+    badge: 'BYOK / Cloud',
+    hint: 'Uses your free Google AI Studio key (or server key) with MCP tools',
   },
 };
 
@@ -119,12 +128,23 @@ export function AiAssistantTab({
 
   const [provider, setProvider] = useState<AiProviderId>(() => loadOpenJarvisConfig().provider);
   const [ojConfig, setOjConfig] = useState(() => loadOpenJarvisConfig());
+  const [byokConfig, setByokConfig] = useState(() => loadByokGeminiConfig());
+  const [mcpServers, setMcpServers] = useState<McpServerEntry[]>(() => loadMcpServers());
   const [geminiAvailable, setGeminiAvailable] = useState<boolean | null>(null);
   const [geminiModel, setGeminiModel] = useState<'gemini-helium' | 'gemini-4-hydrogen' | 'gemini-4-carbon'>('gemini-helium');
   const [webEdgeSnap, setWebEdgeSnap] = useState(() => getWebEdgeSnapshot());
 
   useEffect(() => {
-    return subscribeWebEdge(() => setWebEdgeSnap(getWebEdgeSnapshot()));
+    const unsubEdge = subscribeWebEdge(() => setWebEdgeSnap(getWebEdgeSnapshot()));
+    const onByok = () => setByokConfig(loadByokGeminiConfig());
+    const onMcp = () => setMcpServers(loadMcpServers());
+    window.addEventListener('pr-byok-gemini-updated', onByok);
+    window.addEventListener('pr-mcp-servers-updated', onMcp);
+    return () => {
+      unsubEdge();
+      window.removeEventListener('pr-byok-gemini-updated', onByok);
+      window.removeEventListener('pr-mcp-servers-updated', onMcp);
+    };
   }, []);
 
   const [assistantMode, setAssistantMode] = useState<AssistantMode>('general');
@@ -343,6 +363,42 @@ export function AiAssistantTab({
     setChatBusy(true);
 
     try {
+      // Direct /mcp <tool_name> [json_args] command works across every engine
+      if (prompt.toLowerCase().startsWith('/mcp ')) {
+        const rest = prompt.slice(5).trim();
+        const spaceIdx = rest.indexOf(' ');
+        const toolName = (spaceIdx === -1 ? rest : rest.slice(0, spaceIdx)).trim();
+        const rawArgs = spaceIdx === -1 ? '{}' : rest.slice(spaceIdx + 1).trim();
+        let parsedArgs: Record<string, unknown> = {};
+        if (rawArgs) {
+          try {
+            parsedArgs = JSON.parse(rawArgs) as Record<string, unknown>;
+          } catch {
+            throw new Error('Invalid JSON arguments after tool name. Example: /mcp list_profiles {"category":"Work"}');
+          }
+        }
+        const targetSrv = mcpServers.find(
+          (s) => s.enabled && s.tools.some((t) => t.name === toolName)
+        ) || mcpServers.find((s) => s.enabled);
+        if (!targetSrv) {
+          throw new Error('No enabled MCP server found. Connect one in AI → Local AI.');
+        }
+        const mcpRes = await callMcpTool(targetSrv.url, toolName, parsedArgs, controller.signal);
+        updateActiveMessages((prev) => [
+          ...prev,
+          {
+            id: `a-${Date.now()}`,
+            role: 'assistant',
+            provider: chosenProvider,
+            model: `MCP · ${toolName}`,
+            content: mcpRes.text,
+            error: mcpRes.isError,
+            createdAt: new Date().toISOString(),
+          },
+        ]);
+        return;
+      }
+
       if (chosenProvider === 'local-coach') {
         const localRes = runLocalCoach({
           prompt,
@@ -512,6 +568,44 @@ export function AiAssistantTab({
           setActiveArtifact(artifact);
           setArtifactView('preview');
         }
+        return;
+      }
+
+      // Gemini: use server route if configured, otherwise browser BYOK key + MCP tools
+      if (!geminiAvailable && byokConfig.apiKey) {
+        const scopedCtx = buildScopedContext();
+        const sysPrompt = [
+          `You are a calm, helpful study & productivity assistant inside ${ws.appName}.`,
+          `Mode: ${chosenMode}. Use clean Markdown when helpful.`,
+          `Workspace context: ${JSON.stringify(scopedCtx).slice(0, 6000)}`,
+        ].join('\n\n');
+
+        const byokRes = await sendByokGeminiChat({
+          apiKey: byokConfig.apiKey,
+          model: byokConfig.model,
+          systemPrompt: sysPrompt,
+          history: historySnapshot.slice(-8).map((m) => ({
+            role: m.role,
+            content: m.content,
+          })),
+          prompt,
+          mcpServers,
+          signal: controller.signal,
+        });
+
+        updateActiveMessages((prev) => [
+          ...prev,
+          {
+            id: `a-${Date.now()}`,
+            role: 'assistant',
+            provider: 'server-gemini',
+            model: byokRes.toolsUsed.length > 0
+              ? `${byokConfig.model} · MCP (${byokRes.toolsUsed.join(', ')})`
+              : `${byokConfig.model} · BYOK`,
+            content: byokRes.reply,
+            createdAt: new Date().toISOString(),
+          },
+        ]);
         return;
       }
 
@@ -743,8 +837,12 @@ export function AiAssistantTab({
                 const meta = PROVIDER_META[pid];
                 const active = provider === pid;
                 const badgeText =
-                  pid === 'server-gemini' && geminiAvailable === false
-                    ? 'Key Off'
+                  pid === 'server-gemini'
+                    ? geminiAvailable
+                      ? 'Cloud Ready'
+                      : byokConfig.apiKey
+                        ? 'BYOK Ready'
+                        : 'Add Free Key'
                     : pid === 'browser-edge'
                       ? webEdgeSnap.status === 'ready'
                         ? 'Loaded'
