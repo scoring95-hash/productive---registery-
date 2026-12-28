@@ -3,8 +3,8 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { Suspense, useEffect, useState } from 'react';
-import { AlertTriangle, Loader2 } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { AlertTriangle } from 'lucide-react';
 import { StudyProvider, useStudy } from './context/StudyContext';
 import { TopBar } from './components/TopBar';
 import { TodayView } from './components/TodayView';
@@ -14,11 +14,8 @@ import { GrillMeView } from './components/GrillMeView';
 import { CustomizeView } from './components/CustomizeView';
 import { QuickLogModal } from './components/QuickLogModal';
 import { FreefallQuickModal } from './components/FreefallQuickModal';
+import { FreefallAIView } from './components/FreefallAIView';
 import { Toast } from './components/Toast';
-
-const FreefallAIView = React.lazy(() =>
-  import('./components/FreefallAIView').then((m) => ({ default: m.FreefallAIView }))
-);
 
 function StudyShell() {
   const { state, activeTab, storageWarning } = useStudy();
@@ -64,18 +61,7 @@ function StudyShell() {
         {activeTab === 'syllabus' && <SyllabusRoadmapView />}
         {activeTab === 'tests' && <TestsErrorLogView />}
         {activeTab === 'grill' && <GrillMeView />}
-        {activeTab === 'ai' && (
-          <Suspense
-            fallback={
-              <div className="pr-panel flex items-center justify-center gap-2 p-10 text-sm text-ink-secondary">
-                <Loader2 className="h-4 w-4 animate-spin text-primary" aria-hidden="true" />
-                <span>Loading {ws.navLabels.ai || 'AI'}…</span>
-              </div>
-            }
-          >
-            <FreefallAIView />
-          </Suspense>
-        )}
+        {activeTab === 'ai' && <FreefallAIView />}
         {activeTab === 'customize' && <CustomizeView />}
       </main>
 
