@@ -67,22 +67,22 @@ export function BudgetBar24h({
   };
 
   return (
-    <div className={compact ? 'space-y-2' : 'space-y-3'}>
-      <div className="flex flex-wrap items-baseline justify-between gap-2 font-mono text-xs">
+    <div className={compact ? 'space-y-2.5' : 'space-y-3.5'}>
+      <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
         <div className="flex flex-wrap items-baseline gap-2">
-          <h3 className="font-bold text-ink">24-Hour Daily Budget</h3>
-          <span className="text-[11px] text-ink-secondary">
-            [{isSunday ? 'Sunday Cap' : 'Mon–Sat Cap'}]
+          <h3 className="text-[13.5px] font-semibold text-ink">24-Hour Daily Budget</h3>
+          <span className="text-xs text-ink-muted">
+            {isSunday ? 'Sunday cap' : 'Mon–Sat cap'}
           </span>
         </div>
 
         <div className="flex flex-wrap items-center gap-3">
-          <div className="tabular-nums text-[11px] text-ink-secondary">
+          <div className="tabular-nums text-xs text-ink-secondary">
             <span
               className={
                 budget.lowStudyWarning
-                  ? 'font-bold text-alert'
-                  : 'font-bold text-primary'
+                  ? 'font-semibold text-alert'
+                  : 'font-semibold text-ink'
               }
             >
               {fmtHrs(budget.availableStudyHrs)} focus available
@@ -100,10 +100,10 @@ export function BudgetBar24h({
               onClick={() => setEditing((v) => !v)}
               aria-expanded={editing}
               aria-label={editing ? 'Close budget editor' : 'Customize 24-hour daily budget'}
-              className={`pr-btn-radius inline-flex items-center gap-1 border px-2 py-0.5 font-mono text-[10px] uppercase tracking-wider whitespace-nowrap transition-colors cursor-pointer ${
+              className={`pr-pill inline-flex items-center gap-1.5 border px-3 py-1 text-xs font-medium whitespace-nowrap transition-colors cursor-pointer ${
                 editing
-                  ? 'hud-glow-btn border-primary bg-primary font-bold text-primary-ink'
-                  : 'border-line bg-primary-soft/40 text-primary hover:border-line-strong'
+                  ? 'border-primary bg-primary font-semibold text-primary-ink'
+                  : 'border-line bg-surface-muted/70 text-ink-secondary hover:border-line-strong hover:text-ink'
               }`}
             >
               {editing ? (
@@ -112,7 +112,7 @@ export function BudgetBar24h({
                 </>
               ) : (
                 <>
-                  <Pencil className="h-2.5 w-2.5" /> Edit
+                  <Pencil className="h-3 w-3" /> Edit
                 </>
               )}
             </button>
@@ -122,86 +122,86 @@ export function BudgetBar24h({
 
       {/* Segmented horizontal bar */}
       <div
-        className="pr-progress-track flex h-2 w-full border border-line"
+        className="pr-progress-track flex h-2.5 w-full gap-[2px] bg-surface-muted"
         role="img"
         aria-label={`24-hour budget: ${fmtHrs(budget.sleep)} sleep, ${showRecovery ? `${fmtHrs(budget.gym)} ${gymShort}, ` : ''}${showTech ? `${fmtHrs(budget.techCapHrs)} ${techShort}, ` : ''}${fmtHrs(budget.availableStudyHrs)} focus`}
       >
         <div
           style={{ width: `${sleepPct}%` }}
-          className="bg-ink-muted/55 transition-[width] duration-200"
+          className="h-full rounded-l-full bg-ink-muted/35 transition-[width] duration-200"
           title={`Sleep: ${fmtHrs(budget.sleep)}`}
         />
         {showRecovery && (
           <div
             style={{ width: `${gymPct}%` }}
-            className="bg-recovery transition-[width] duration-200"
+            className="h-full bg-recovery transition-[width] duration-200"
             title={`${gymShort}: ${fmtHrs(budget.gym)}`}
           />
         )}
         {showTech && (
           <div
             style={{ width: `${techPct}%` }}
-            className="bg-jee transition-[width] duration-200"
+            className="h-full bg-ink-muted/65 transition-[width] duration-200"
             title={`${techShort}: ${fmtHrs(budget.techCapHrs)}`}
           />
         )}
         <div
           style={{ width: `${studyPct}%` }}
-          className={`${
-            budget.lowStudyWarning ? 'bg-alert' : 'bg-primary hud-glow-bar'
+          className={`h-full rounded-r-full ${
+            budget.lowStudyWarning ? 'bg-alert' : 'bg-primary'
           } transition-[width] duration-200`}
           title={`Focus Space: ${fmtHrs(budget.availableStudyHrs)}`}
         />
       </div>
 
       {/* Legend */}
-      <div className="flex flex-wrap items-center gap-x-5 gap-y-1 text-[11px] text-ink-secondary">
+      <div className="flex flex-wrap items-center gap-x-5 gap-y-1.5 text-xs text-ink-secondary">
         <span className="inline-flex items-center gap-1.5">
-          <span className="h-[7px] w-[7px] rounded-[1px] bg-ink-muted/55" aria-hidden="true" />
-          Sleep <span className="font-mono tabular-nums text-ink">{fmtHrs(budget.sleep)}</span>
+          <span className="h-2 w-2 rounded-full bg-ink-muted/35" aria-hidden="true" />
+          Sleep <span className="font-mono font-medium tabular-nums text-ink">{fmtHrs(budget.sleep)}</span>
         </span>
         {showRecovery && (
           <span className="inline-flex items-center gap-1.5">
-            <span className="h-[7px] w-[7px] rounded-[1px] bg-recovery" aria-hidden="true" />
+            <span className="h-2 w-2 rounded-full bg-recovery" aria-hidden="true" />
             {gymShort}{' '}
-            <span className="font-mono tabular-nums text-ink">{fmtHrs(budget.gym)}</span>
+            <span className="font-mono font-medium tabular-nums text-ink">{fmtHrs(budget.gym)}</span>
           </span>
         )}
         {showTech && (
           <span className="inline-flex items-center gap-1.5">
-            <span className="h-[7px] w-[7px] rounded-[1px] bg-jee" aria-hidden="true" />
+            <span className="h-2 w-2 rounded-full bg-ink-muted/65" aria-hidden="true" />
             {techShort}{' '}
-            <span className="font-mono tabular-nums text-ink">{fmtHrs(budget.techCapHrs)}</span>
+            <span className="font-mono font-medium tabular-nums text-ink">{fmtHrs(budget.techCapHrs)}</span>
           </span>
         )}
         <span className="inline-flex items-center gap-1.5">
           <span
-            className={`h-[7px] w-[7px] rounded-[1px] ${
+            className={`h-2 w-2 rounded-full ${
               budget.lowStudyWarning ? 'bg-alert' : 'bg-primary'
             }`}
             aria-hidden="true"
           />
-          Focus Space{' '}
-          <span className="font-mono tabular-nums text-ink">
+          Focus{' '}
+          <span className="font-mono font-medium tabular-nums text-ink">
             {fmtHrs(budget.availableStudyHrs)}
           </span>
         </span>
         {budget.bufferHrs >= 0 ? (
-          <span className="ml-auto font-mono text-[11px] text-ink-muted">
-            {fmtHrs(budget.bufferHrs)} margin (meals, breaks, life)
+          <span className="ml-auto text-xs text-ink-muted tabular-nums">
+            {fmtHrs(budget.bufferHrs)} margin
           </span>
         ) : (
-          <span className="ml-auto font-mono text-[11px] font-bold text-alert">
-            Over budget by {fmtHrs(Math.abs(budget.bufferHrs))}
+          <span className="ml-auto text-xs font-semibold text-alert tabular-nums">
+            Over by {fmtHrs(Math.abs(budget.bufferHrs))}
           </span>
         )}
       </div>
 
       {/* Inline quick editor */}
       {editing && onUpdateSettings && (
-        <div className="pr-card mt-2 bg-canvas/75 p-3.5 space-y-2.5 animate-soft-in">
+        <div className="rounded-2xl bg-surface-muted/70 p-4 space-y-2.5 animate-soft-in">
           <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-6">
-            <label className="space-y-1 font-mono text-[10px] uppercase tracking-wider text-ink-secondary">
+            <label className="space-y-1 text-[11px] font-medium text-ink-secondary">
               <span>Sleep (hrs)</span>
               <NumberInput
                 min={4}
@@ -214,7 +214,7 @@ export function BudgetBar24h({
             </label>
 
             {showRecovery && !hasCustomBlocks && (
-              <label className="space-y-1 font-mono text-[10px] uppercase tracking-wider text-ink-secondary">
+              <label className="space-y-1 text-[11px] font-medium text-ink-secondary">
                 <span className="block truncate">{gymShort} (hrs)</span>
                 <NumberInput
                   min={0}
@@ -222,13 +222,13 @@ export function BudgetBar24h({
                   step={0.25}
                   value={settings.gymHours}
                   onCommit={(val) => onUpdateSettings({ gymHours: val })}
-                  className="pr-control w-full px-2 py-1 font-mono text-xs tabular-nums"
+                  className="pr-control w-full px-2.5 py-1.5 font-mono text-xs tabular-nums"
                 />
               </label>
             )}
 
             {showTech && primaryTracker && (
-              <label className="space-y-1 font-mono text-[10px] uppercase tracking-wider text-ink-secondary">
+              <label className="space-y-1 text-[11px] font-medium text-ink-secondary">
                 <span className="block truncate">
                   {isSunday ? 'Sun Cap (min)' : 'Day Cap (min)'}
                 </span>
@@ -254,7 +254,7 @@ export function BudgetBar24h({
                         : {}),
                     });
                   }}
-                  className="pr-control w-full px-2 py-1 font-mono text-xs tabular-nums"
+                  className="pr-control w-full px-2.5 py-1.5 font-mono text-xs tabular-nums"
                 />
               </label>
             )}
@@ -262,7 +262,7 @@ export function BudgetBar24h({
             {allBlocks.map((block) => (
               <label
                 key={block.id}
-                className="space-y-1 font-mono text-[10px] uppercase tracking-wider text-ink-secondary"
+                className="space-y-1 text-[11px] font-medium text-ink-secondary"
               >
                 <span className="block truncate" title={block.title}>
                   {block.title.split('·')[0]?.trim() || 'Block'} (hrs)
@@ -273,7 +273,7 @@ export function BudgetBar24h({
                   step={0.25}
                   value={block.targetHours}
                   onCommit={(val) => handleBlockHoursCommit(block.id, val)}
-                  className="pr-control w-full px-2 py-1 font-mono text-xs tabular-nums"
+                  className="pr-control w-full px-2.5 py-1.5 font-mono text-xs tabular-nums"
                 />
               </label>
             ))}

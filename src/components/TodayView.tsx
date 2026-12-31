@@ -265,11 +265,11 @@ export function TodayView() {
     features.showSessionDesk || features.showTechBudget || features.showWeeklyTargets;
 
   return (
-    <div className="space-y-3.5 animate-soft-in">
+    <div className="space-y-4 animate-soft-in">
       {/* Status Header */}
-      <section className="flex flex-col gap-3 border-l-2 border-primary pl-3.5 md:flex-row md:items-end md:justify-between">
+      <section className="flex flex-col gap-3 md:flex-row md:items-end md:justify-between">
         <div>
-          <p className="font-mono text-[11px] uppercase tracking-[0.1em] text-primary">
+          <p className="text-xs font-medium text-ink-muted">
             {ws.subtitle} · Stage {state.settings.activePhase}
             {state.settings.studentName && state.settings.studentName !== 'Independent Learner'
               ? ` · ${state.settings.studentName}`
@@ -279,19 +279,19 @@ export function TodayView() {
             <h1 className="pr-heading text-xl font-bold text-ink sm:text-2xl">
               {selectedDate === todayKey ? 'Today’s Desk' : formatReadableDate(selectedDate)}
             </h1>
-            <div className="pr-card inline-flex items-center bg-surface">
+            <div className="pr-pill inline-flex items-center border border-line bg-surface px-1 py-0.5">
               <button
                 type="button"
                 onClick={() => setSelectedDate(shiftDateKey(selectedDate, -1))}
                 aria-label="Previous day"
-                className="px-2 py-1 text-ink-secondary hover:text-primary cursor-pointer"
+                className="rounded-full p-1 text-ink-secondary hover:bg-surface-muted hover:text-ink cursor-pointer"
               >
                 <ChevronLeft className="h-3.5 w-3.5" />
               </button>
               <button
                 type="button"
                 onClick={() => setSelectedDate(todayKey)}
-                className="px-2 py-1 font-mono text-[11px] tabular-nums text-ink hover:text-primary cursor-pointer"
+                className="px-2 py-0.5 text-xs font-medium tabular-nums text-ink hover:text-ink-secondary cursor-pointer"
               >
                 {selectedDate === todayKey ? formatReadableDate(selectedDate) : 'Jump to Today'}
               </button>
@@ -299,7 +299,7 @@ export function TodayView() {
                 type="button"
                 onClick={() => setSelectedDate(shiftDateKey(selectedDate, 1))}
                 aria-label="Next day"
-                className="px-2 py-1 text-ink-secondary hover:text-primary cursor-pointer"
+                className="rounded-full p-1 text-ink-secondary hover:bg-surface-muted hover:text-ink cursor-pointer"
               >
                 <ChevronRight className="h-3.5 w-3.5" />
               </button>
@@ -311,10 +311,10 @@ export function TodayView() {
         <div className="flex flex-wrap items-center gap-2">
           <div
             title={`Counts any day with ${streakRequiredBlocks === 1 ? '1 focus block' : `≥${streakRequiredBlocks} focus blocks`} done, ≥${state.settings.streakMinStudyMin}m logged, or full MVD floor`}
-            className="pr-btn-radius inline-flex items-center gap-1.5 border border-line bg-primary-soft/50 px-3 py-1.5 font-mono text-[11px] text-ink"
+            className="pr-pill inline-flex items-center gap-1.5 border border-line bg-surface px-3.5 py-1.5 text-xs text-ink"
           >
-            <span className="text-ink-secondary">Streak</span>
-            <strong className="tabular-nums text-primary">
+            <span className="text-ink-muted">Streak</span>
+            <strong className="font-mono tabular-nums text-ink">
               {streak} {streak === 1 ? 'day' : 'days'}
             </strong>
           </div>
@@ -323,10 +323,10 @@ export function TodayView() {
             <button
               type="button"
               onClick={() => setSundayPreviewOverride(showSundayMode ? false : true)}
-              className={`pr-btn-radius border px-3 py-1.5 font-mono text-[11px] whitespace-nowrap transition-colors cursor-pointer ${
+              className={`pr-pill border px-3.5 py-1.5 text-xs font-medium whitespace-nowrap transition-colors cursor-pointer ${
                 showSundayMode
-                  ? 'hud-glow-amber border-boards bg-boards-soft text-boards'
-                  : 'border-line bg-primary-soft/35 text-ink-secondary hover:text-ink'
+                  ? 'border-boards bg-boards-soft text-boards'
+                  : 'border-line bg-surface text-ink-secondary hover:border-line-strong hover:text-ink'
               }`}
             >
               Weekly Reset {showSundayMode ? 'On' : 'Off'}
@@ -336,10 +336,10 @@ export function TodayView() {
           <button
             type="button"
             onClick={() => toggleMvdMode(selectedDate)}
-            className={`pr-btn-radius border px-3 py-1.5 font-mono text-[11px] whitespace-nowrap transition-colors cursor-pointer ${
+            className={`pr-pill border px-3.5 py-1.5 text-xs font-medium whitespace-nowrap transition-colors cursor-pointer ${
               activeLog.mvdActive
-                ? 'hud-glow-btn border-primary bg-primary font-bold text-primary-ink'
-                : 'border-line bg-primary-soft/35 text-ink-secondary hover:text-ink'
+                ? 'border-primary bg-primary font-semibold text-primary-ink'
+                : 'border-line bg-surface text-ink-secondary hover:border-line-strong hover:text-ink'
             }`}
           >
             MVD Floor ({state.settings.mvdFloorHours}h) {activeLog.mvdActive ? 'Active' : 'Off'}
@@ -351,7 +351,7 @@ export function TodayView() {
       {features.showPeosStrip && (
         <section
           aria-label="Progress Summary"
-          className="grid grid-cols-2 gap-2.5 sm:grid-cols-4"
+          className="grid grid-cols-2 gap-3.5 sm:grid-cols-4"
         >
           {[
             {
@@ -385,17 +385,17 @@ export function TodayView() {
               key={item.pillar}
               type="button"
               onClick={item.action}
-              className="pr-panel hud-peos-card relative overflow-hidden px-3.5 py-2.5 text-left transition-colors hover:border-line-strong cursor-pointer"
+              className="pr-panel hud-peos-card relative overflow-hidden px-5 py-4 text-left cursor-pointer"
             >
-              <div className="flex items-baseline justify-between gap-2">
-                <span className="pr-heading-sm text-xs font-bold text-ink">
-                  {item.pillar}
-                </span>
-                <span className="hud-glow-text font-mono text-xs font-bold tabular-nums text-primary">
-                  {item.metric}
-                </span>
-              </div>
-              <p className="mt-1 truncate text-[11px] text-ink-secondary">{item.detail}</p>
+              <span className="pr-kpi-label block text-xs font-medium text-ink-muted">
+                {item.pillar}
+              </span>
+              <span className="pr-kpi-value mt-1.5 block font-sans text-2xl font-bold tracking-tight tabular-nums text-ink">
+                {item.metric}
+              </span>
+              <p className="pr-kpi-detail mt-1.5 truncate text-xs font-medium text-ink-secondary">
+                {item.detail}
+              </p>
             </button>
           ))}
         </section>
@@ -403,7 +403,7 @@ export function TodayView() {
 
       {/* 24-Hour Daily Budget Bar */}
       {features.showBudgetBar && (
-        <section className="pr-panel px-4 py-2.5">
+        <section className="pr-panel px-5 py-4">
           <BudgetBar24h
             settings={state.settings}
             isSunday={showSundayMode}
@@ -461,12 +461,12 @@ export function TodayView() {
 
       {/* Main Split Deck */}
       <div
-        className={`grid grid-cols-1 gap-3 ${
-          hasRightColumn ? 'lg:grid-cols-[1.15fr_0.85fr]' : 'lg:grid-cols-1'
+        className={`grid grid-cols-1 gap-4 ${
+          hasRightColumn ? 'lg:grid-cols-[1.18fr_0.82fr]' : 'lg:grid-cols-1'
         }`}
       >
         {/* Left Panel: Weekly Reset + Daily Execution Blocks + 14-Day Heatmap */}
-        <section className="pr-panel p-3.5 space-y-3 sm:p-4">
+        <section className="pr-panel p-4 space-y-4 sm:p-5">
           {showSundayMode && (
             <div className="pr-card border-boards/45 bg-boards-soft p-3 space-y-2">
               <div className="flex flex-wrap items-baseline justify-between gap-2">
@@ -535,17 +535,18 @@ export function TodayView() {
             </div>
           )}
 
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line pb-2">
+          <div className="flex flex-wrap items-center justify-between gap-2 pb-1">
             <div className="flex flex-wrap items-baseline gap-2">
-              <h2 className="pr-heading-sm text-sm font-bold text-ink">
+              <h2 className="pr-heading-sm text-[15px] font-bold text-ink">
                 Daily Blocks
               </h2>
-              <span className="text-xs text-ink-secondary">
+              <span className="text-xs text-ink-muted">
                 {focusBlocks.length} focus
                 {recoveryBlocksCount > 0 ? ` · ${recoveryBlocksCount} break` : ''}
-              </span>
-              <span className="font-mono text-[11px] tabular-nums text-primary">
-                · {formatMinutesAsClock(dayTotals.totalStudyMin)} logged today
+                {' · '}
+                <span className="font-mono font-medium tabular-nums text-ink-secondary">
+                  {formatMinutesAsClock(dayTotals.totalStudyMin)} logged
+                </span>
               </span>
             </div>
 
@@ -557,10 +558,10 @@ export function TodayView() {
                   setConfirmDeleteId(null);
                 }}
                 aria-expanded={editingBlocks}
-                className={`pr-btn-radius inline-flex items-center gap-1 border px-2.5 py-1 text-xs font-medium transition-colors cursor-pointer ${
+                className={`pr-pill inline-flex items-center gap-1.5 border px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer ${
                   editingBlocks
-                    ? 'border-primary bg-primary text-primary-ink'
-                    : 'border-line bg-surface text-ink-secondary hover:border-line-strong hover:text-ink'
+                    ? 'border-primary bg-primary font-semibold text-primary-ink'
+                    : 'border-line bg-surface-muted/60 text-ink-secondary hover:border-line-strong hover:text-ink'
                 }`}
               >
                 {editingBlocks ? (
@@ -581,7 +582,7 @@ export function TodayView() {
                   setConfirmDeleteId(null);
                 }}
                 aria-expanded={addingBlock}
-                className="pr-btn-radius inline-flex items-center gap-1 border border-primary/50 bg-primary-soft px-2.5 py-1 text-xs font-semibold text-primary transition-colors hover:bg-primary hover:text-primary-ink cursor-pointer"
+                className="pr-pill inline-flex items-center gap-1 bg-primary px-3 py-1.5 text-xs font-semibold text-primary-ink transition-opacity hover:opacity-90 cursor-pointer"
               >
                 {addingBlock ? (
                   <>
@@ -755,12 +756,10 @@ export function TodayView() {
               return (
                 <article
                   key={meta.id}
-                  className={`pr-card px-3 py-2.5 space-y-2 ${
-                    meta.isRecovery
-                      ? 'border-recovery/45 bg-recovery-soft'
-                      : block.completed
-                        ? 'border-primary/45 bg-primary-soft/55'
-                        : 'bg-canvas/55'
+                  className={`rounded-2xl px-3.5 py-3.5 space-y-2.5 transition-colors ${
+                    block.completed
+                      ? 'bg-surface-muted/45 opacity-85'
+                      : 'bg-surface-muted/70'
                   }`}
                 >
                   {editingBlocks && (
@@ -934,33 +933,35 @@ export function TodayView() {
                           })
                         }
                         aria-label={`Mark ${meta.title} ${block.completed ? 'incomplete' : 'complete'}`}
-                        className={`pr-btn-radius flex h-5 w-5 shrink-0 items-center justify-center border transition-colors cursor-pointer ${
+                        className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full border transition-colors cursor-pointer ${
                           meta.isRecovery
                             ? block.completed
                               ? 'border-recovery bg-recovery text-recovery-ink'
-                              : 'border-recovery bg-recovery-soft'
+                              : 'border-recovery/70 bg-surface hover:bg-recovery-soft'
                             : block.completed
                               ? 'border-primary bg-primary text-primary-ink'
-                              : 'border-primary bg-primary-soft/60 hover:bg-primary-soft'
+                              : 'border-line-strong bg-surface hover:border-primary'
                         }`}
                       >
-                        {block.completed && <Check className="h-3.5 w-3.5" />}
+                        {block.completed && <Check className="h-3 w-3" strokeWidth={3} />}
                       </button>
 
-                      <div>
+                      <div className="min-w-0">
                         <h3
-                          className={`text-xs font-bold leading-tight sm:text-[13px] ${
-                            meta.isRecovery
-                              ? 'text-recovery'
-                              : block.completed
-                                ? 'line-through text-ink-muted'
-                                : 'text-ink'
+                          className={`text-[13.5px] font-semibold leading-tight flex items-center gap-1.5 ${
+                            block.completed ? 'line-through text-ink-muted' : 'text-ink'
                           }`}
                         >
-                          {meta.title}
+                          {meta.isRecovery && (
+                            <span
+                              className="inline-block h-2 w-2 rounded-full bg-recovery shrink-0"
+                              aria-hidden="true"
+                            />
+                          )}
+                          <span className="truncate">{meta.title}</span>
                         </h3>
-                        <p className="mt-0.5 text-[11px] text-ink-secondary">
-                          {meta.peosLabel} · Goal{' '}
+                        <p className="mt-0.5 text-xs text-ink-muted truncate">
+                          {meta.peosLabel} ·{' '}
                           <span className="font-mono tabular-nums">
                             {formatMinutesAsClock(targetMin)}
                           </span>
@@ -970,9 +971,9 @@ export function TodayView() {
                     </div>
 
                     {/* Focus Timer Controls */}
-                    <div className="flex items-center gap-1.5">
+                    <div className="flex items-center gap-1.5 shrink-0">
                       {isTimerForThis && (
-                        <span className="pr-btn-radius bg-surface-muted px-2 py-0.5 font-mono text-[11px] font-bold tabular-nums text-primary">
+                        <span className="pr-pill bg-surface px-2.5 py-1 font-mono text-xs font-semibold tabular-nums text-ink border border-line">
                           {formatSecondsTimer(timerElapsedSec)}
                         </span>
                       )}
@@ -980,7 +981,7 @@ export function TodayView() {
                         <button
                           type="button"
                           onClick={pauseTimer}
-                          className="pr-btn-radius inline-flex items-center gap-1 border border-primary bg-primary-soft px-2 py-1 font-mono text-[11px] text-primary hover:bg-primary hover:text-primary-ink cursor-pointer"
+                          className="pr-pill inline-flex items-center gap-1.5 border border-line-strong bg-surface px-3 py-1 text-xs font-semibold text-ink hover:bg-primary hover:text-primary-ink hover:border-primary transition-colors cursor-pointer"
                         >
                           <Pause className="h-3 w-3" /> Pause
                         </button>
@@ -988,10 +989,10 @@ export function TodayView() {
                         <button
                           type="button"
                           onClick={() => startTimer(meta.id)}
-                          className={`pr-btn-radius inline-flex items-center gap-1 border px-2 py-1 font-mono text-[11px] transition-colors cursor-pointer ${
+                          className={`pr-pill inline-flex items-center gap-1.5 border px-3 py-1 text-xs font-semibold transition-colors cursor-pointer ${
                             meta.isRecovery
-                              ? 'border-recovery bg-recovery-soft text-recovery hover:bg-recovery hover:text-recovery-ink'
-                              : 'border-primary bg-primary-soft text-primary hover:bg-primary hover:text-primary-ink'
+                              ? 'border-recovery/40 bg-surface text-recovery hover:bg-recovery hover:text-recovery-ink hover:border-recovery'
+                              : 'border-line bg-surface text-ink hover:bg-primary hover:text-primary-ink hover:border-primary'
                           }`}
                         >
                           <Play className="h-2.5 w-2.5" />
@@ -1003,7 +1004,7 @@ export function TodayView() {
                           <button
                             type="button"
                             onClick={saveTimerToBlock}
-                            className="pr-btn-radius bg-primary px-2 py-1 font-mono text-[11px] font-bold text-primary-ink hover:bg-primary-hover cursor-pointer"
+                            className="pr-pill bg-primary px-3 py-1 text-xs font-semibold text-primary-ink hover:opacity-90 cursor-pointer"
                           >
                             Save
                           </button>
@@ -1011,7 +1012,7 @@ export function TodayView() {
                             type="button"
                             onClick={resetTimer}
                             aria-label="Reset timer"
-                            className="pr-btn-radius p-1 text-ink-secondary hover:text-ink cursor-pointer"
+                            className="rounded-full p-1.5 text-ink-muted hover:bg-surface hover:text-ink cursor-pointer"
                           >
                             <RotateCcw className="h-3.5 w-3.5" />
                           </button>
@@ -1081,11 +1082,11 @@ export function TodayView() {
                   </div>
 
                   {/* Progress rail */}
-                  <div className="pr-progress-track h-[3px] w-full">
+                  <div className="pr-progress-track h-1.5 w-full bg-surface">
                     <div
                       style={{ width: `${pct}%` }}
-                      className={`h-full transition-[width] duration-200 ${
-                        meta.isRecovery ? 'bg-recovery' : 'hud-glow-bar bg-primary'
+                      className={`h-full rounded-full transition-[width] duration-200 ${
+                        meta.isRecovery ? 'bg-recovery' : 'bg-primary'
                       }`}
                     />
                   </div>
@@ -1094,34 +1095,40 @@ export function TodayView() {
             })}
           </div>
 
-          {/* 14-Day Consistency Strip */}
-          <div className="border-t border-line pt-3 space-y-2">
-            <div className="flex items-center justify-between text-[11px]">
-              <span className="pr-heading-sm font-bold text-ink">14-Day Consistency</span>
-              <span className="font-mono text-ink-secondary">
-                {last14Days.filter((d) => d.complete).length}/14 days hit · Click any day
+          {/* 14-Day Consistency Strip (capsule calendar strip inspired by Skillset) */}
+          <div className="border-t border-line pt-4 space-y-2.5">
+            <div className="flex items-center justify-between text-xs">
+              <span className="font-semibold text-ink">14-Day Consistency</span>
+              <span className="text-ink-muted tabular-nums">
+                {last14Days.filter((d) => d.complete).length}/14 days hit
               </span>
             </div>
             <div className="grid grid-cols-7 gap-1.5 sm:grid-cols-[repeat(14,minmax(0,1fr))]">
               {last14Days.map((d) => {
                 const isSelected = d.key === selectedDate;
                 const intensity =
-                  d.complete
-                    ? 'bg-primary text-primary-ink border-primary'
-                    : d.mins > 0
-                      ? 'bg-primary-soft text-primary border-primary/40'
-                      : 'bg-surface-muted/60 text-ink-muted border-line';
+                  isSelected
+                    ? 'bg-primary text-primary-ink shadow-sm'
+                    : d.complete
+                      ? 'bg-surface-muted text-ink font-semibold'
+                      : d.mins > 0
+                        ? 'bg-surface-muted/55 text-ink-secondary'
+                        : 'bg-transparent text-ink-muted hover:bg-surface-muted/50';
                 return (
                   <button
                     key={d.key}
                     type="button"
                     onClick={() => setSelectedDate(d.key)}
                     title={`${formatReadableDate(d.key)} · ${formatMinutesAsClock(d.mins)}${d.complete ? ' (streak hit)' : ''}`}
-                    className={`pr-btn-radius flex h-8 flex-col items-center justify-center border font-mono text-[10px] tabular-nums transition-colors cursor-pointer ${intensity} ${
-                      isSelected ? 'ring-2 ring-offset-1 ring-offset-canvas ring-primary' : ''
-                    }`}
+                    className={`flex h-10 flex-col items-center justify-center rounded-xl font-mono text-[11px] tabular-nums transition-colors cursor-pointer ${intensity}`}
                   >
                     <span>{d.dayNum}</span>
+                    {d.complete && !isSelected && (
+                      <span
+                        className="mt-0.5 h-1 w-1 rounded-full bg-recovery"
+                        aria-hidden="true"
+                      />
+                    )}
                   </button>
                 );
               })}
@@ -1131,23 +1138,22 @@ export function TodayView() {
 
         {/* Right Stack: Session Desk + Tech Budget + Weekly Targets */}
         {hasRightColumn && (
-          <div className="flex flex-col gap-3">
+          <div className="flex flex-col gap-4">
             {/* Session & Practice Desk */}
             {features.showSessionDesk && (
-              <section className="pr-panel p-3.5 space-y-2.5 sm:p-4">
-                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line pb-2">
+              <section className="pr-panel p-4 space-y-3 sm:p-5">
+                <div className="flex flex-wrap items-center justify-between gap-2 pb-0.5">
                   <div className="flex flex-wrap items-baseline gap-2">
-                    <h2 className="pr-heading-sm text-sm font-bold text-ink">
-                      {ws.sessionSingular} & Practice Desk
+                    <h2 className="pr-heading-sm text-[15px] font-bold text-ink">
+                      {ws.sessionSingular} & Practice
                     </h2>
                     <span
-                      className={`font-mono text-[11px] tabular-nums whitespace-nowrap ${
-                        lectureCapReached && unfinishedDpps > 0 ? 'text-boards' : 'text-primary'
+                      className={`font-mono text-xs tabular-nums whitespace-nowrap ${
+                        lectureCapReached && unfinishedDpps > 0 ? 'text-boards' : 'text-ink-muted'
                       }`}
                     >
                       {activeLog.pwLectures.length}
-                      {features.enableSessionCapGate ? ` / ${state.settings.pwLectureCap}` : ''}{' '}
-                      {ws.sessionPlural}
+                      {features.enableSessionCapGate ? ` / ${state.settings.pwLectureCap}` : ''}
                     </span>
                   </div>
 
@@ -1156,10 +1162,10 @@ export function TodayView() {
                       type="button"
                       onClick={() => setEditingSessionDesk((v) => !v)}
                       aria-expanded={editingSessionDesk}
-                      className={`pr-btn-radius inline-flex items-center gap-1 border px-2 py-1 text-xs font-medium transition-colors cursor-pointer ${
+                      className={`pr-pill inline-flex items-center gap-1 border px-2.5 py-1 text-xs font-medium transition-colors cursor-pointer ${
                         editingSessionDesk
-                          ? 'border-primary bg-primary text-primary-ink'
-                          : 'border-line bg-surface text-ink-secondary hover:border-line-strong hover:text-ink'
+                          ? 'border-primary bg-primary font-semibold text-primary-ink'
+                          : 'border-line bg-surface-muted/60 text-ink-secondary hover:border-line-strong hover:text-ink'
                       }`}
                     >
                       {editingSessionDesk ? (
@@ -1175,7 +1181,7 @@ export function TodayView() {
                     <button
                       type="button"
                       onClick={() => openQuickLog('lecture')}
-                      className="pr-btn-radius inline-flex items-center gap-1 border border-primary/40 bg-primary-soft px-2 py-1 text-xs font-semibold text-primary hover:bg-primary hover:text-primary-ink cursor-pointer"
+                      className="pr-pill inline-flex items-center gap-1 bg-primary px-3 py-1 text-xs font-semibold text-primary-ink hover:opacity-90 cursor-pointer"
                     >
                       <Plus className="h-3.5 w-3.5" aria-hidden="true" /> Log
                     </button>
@@ -1310,16 +1316,16 @@ export function TodayView() {
                 )}
 
                 {activeLog.pwLectures.length === 0 ? (
-                  <div className="pr-card border-dashed bg-primary-soft/15 px-4 py-4 text-center">
-                    <p className="text-xs text-ink-secondary">
+                  <div className="rounded-2xl bg-surface-muted/65 px-4 py-5 text-center">
+                    <p className="text-xs text-ink-muted">
                       No {ws.sessionPlural.toLowerCase()} logged for this date yet.
                     </p>
                     <button
                       type="button"
                       onClick={() => openQuickLog('lecture')}
-                      className="hud-glow-btn pr-btn-radius mt-2.5 inline-flex items-center gap-1 bg-primary px-3.5 py-1.5 text-xs font-semibold text-primary-ink hover:bg-primary-hover cursor-pointer"
+                      className="pr-pill mt-3 inline-flex items-center gap-1.5 bg-primary px-4 py-1.5 text-xs font-semibold text-primary-ink hover:opacity-90 cursor-pointer"
                     >
-                      <Plus className="h-3 w-3" /> Log First {ws.sessionSingular}
+                      <Plus className="h-3.5 w-3.5" /> Log First {ws.sessionSingular}
                     </button>
                   </div>
                 ) : (
@@ -1395,13 +1401,13 @@ export function TodayView() {
 
             {/* Customizable Daily Limit Trackers */}
             {features.showTechBudget && (
-              <section className="pr-panel p-3.5 space-y-3 sm:p-4">
-                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line pb-2">
+              <section className="pr-panel p-4 space-y-3 sm:p-5">
+                <div className="flex flex-wrap items-center justify-between gap-2 pb-0.5">
                   <div className="flex flex-wrap items-baseline gap-2">
-                    <h2 className="pr-heading-sm text-sm font-bold text-ink">
+                    <h2 className="pr-heading-sm text-[15px] font-bold text-ink">
                       {budgetTrackers.length === 1 ? budgetTrackers[0].label : 'Daily Limits'}
                     </h2>
-                    <span className="text-xs text-ink-secondary">
+                    <span className="text-xs text-ink-muted">
                       {budgetTrackers.length}{' '}
                       {budgetTrackers.length === 1 ? 'tracker' : 'trackers'}
                     </span>
@@ -1415,10 +1421,10 @@ export function TodayView() {
                         setConfirmDeleteTrackerId(null);
                       }}
                       aria-expanded={editingTrackers}
-                      className={`pr-btn-radius inline-flex items-center gap-1 border px-2 py-1 text-xs font-medium transition-colors cursor-pointer ${
+                      className={`pr-pill inline-flex items-center gap-1 border px-2.5 py-1 text-xs font-medium transition-colors cursor-pointer ${
                         editingTrackers
-                          ? 'border-primary bg-primary text-primary-ink'
-                          : 'border-line bg-surface text-ink-secondary hover:border-line-strong hover:text-ink'
+                          ? 'border-primary bg-primary font-semibold text-primary-ink'
+                          : 'border-line bg-surface-muted/60 text-ink-secondary hover:border-line-strong hover:text-ink'
                       }`}
                     >
                       {editingTrackers ? (
@@ -1438,7 +1444,7 @@ export function TodayView() {
                         setConfirmDeleteTrackerId(null);
                       }}
                       aria-expanded={addingTracker}
-                      className="pr-btn-radius inline-flex items-center gap-1 border border-primary/40 bg-primary-soft px-2 py-1 text-xs font-semibold text-primary hover:bg-primary hover:text-primary-ink cursor-pointer"
+                      className="pr-pill inline-flex items-center gap-1 bg-primary px-3 py-1 text-xs font-semibold text-primary-ink hover:opacity-90 cursor-pointer"
                     >
                       {addingTracker ? (
                         <>
@@ -1674,11 +1680,11 @@ export function TodayView() {
                           </span>
                         </div>
 
-                        <div className="pr-progress-track h-1.5 w-full">
+                        <div className="pr-progress-track h-2 w-full">
                           <div
                             style={{ width: `${pct}%` }}
-                            className={`h-full transition-[width] duration-200 ${
-                              over ? 'bg-alert' : near ? 'bg-boards' : 'hud-glow-bar bg-primary'
+                            className={`h-full rounded-full transition-[width] duration-200 ${
+                              over ? 'bg-alert' : near ? 'bg-boards' : 'bg-primary'
                             }`}
                           />
                         </div>
@@ -1695,7 +1701,7 @@ export function TodayView() {
                               key={m}
                               type="button"
                               onClick={() => adjustTrackerMinutes(selectedDate, trk.id, m)}
-                              className="pr-btn-radius border border-line bg-primary-soft/55 px-2.5 py-1 font-mono text-[11px] tabular-nums text-primary hover:border-line-strong cursor-pointer"
+                              className="pr-pill border border-line bg-surface-muted/70 px-3 py-1 font-mono text-xs tabular-nums text-ink hover:border-line-strong hover:bg-surface-muted cursor-pointer"
                             >
                               +{m}m
                             </button>
@@ -1703,14 +1709,14 @@ export function TodayView() {
                           <button
                             type="button"
                             onClick={() => adjustTrackerMinutes(selectedDate, trk.id, -trk.stepMin)}
-                            className="pr-btn-radius border border-line bg-primary-soft/55 px-2.5 py-1 font-mono text-[11px] tabular-nums text-primary hover:border-line-strong cursor-pointer"
+                            className="pr-pill border border-line bg-surface-muted/70 px-3 py-1 font-mono text-xs tabular-nums text-ink hover:border-line-strong hover:bg-surface-muted cursor-pointer"
                           >
                             -{trk.stepMin}m
                           </button>
                           <button
                             type="button"
                             onClick={() => adjustTrackerMinutes(selectedDate, trk.id, 0, true)}
-                            className="ml-auto font-mono text-[11px] text-ink-muted hover:text-ink cursor-pointer"
+                            className="ml-auto text-xs font-medium text-ink-muted hover:text-ink cursor-pointer"
                           >
                             Reset
                           </button>
@@ -1722,47 +1728,76 @@ export function TodayView() {
               </section>
             )}
 
-            {/* This Week's Targets */}
+            {/* This Week's Targets with Skillset-style progress ring */}
             {features.showWeeklyTargets && (
-              <section className="pr-panel flex-1 p-3.5 space-y-3 sm:p-4">
-                <div className="flex items-center justify-between border-b border-line pb-1.5">
-                  <h2 className="pr-heading-sm text-xs font-bold text-ink sm:text-[13px]">
-                    This Week’s Targets
-                  </h2>
-                  <span className="font-mono text-[11px] tabular-nums text-primary">
-                    {weeklyTotals.dppsDone}/{weeklyTotals.lectures} paired
-                  </span>
-                </div>
-
-                <div className="space-y-2.5 text-xs">
-                  <div className="space-y-1">
-                    <div className="flex justify-between">
-                      <span className="text-ink">Total Logged Hours</span>
-                      <span className="font-mono text-[11px] tabular-nums text-primary">
-                        {formatMinutesAsClock(weeklyTotals.studyMin)} /{' '}
-                        {formatMinutesAsClock(weeklyStudyTargetMin)}
-                      </span>
-                    </div>
-                    <div className="pr-progress-track h-[3px]">
-                      <div
-                        style={{ width: `${weeklyStudyPct}%` }}
-                        className="hud-glow-bar h-full bg-primary transition-[width] duration-200"
-                      />
-                    </div>
+              <section className="pr-panel flex-1 p-4 space-y-3.5 sm:p-5">
+                <div className="flex items-center justify-between gap-3">
+                  <div className="min-w-0">
+                    <h2 className="pr-heading-sm text-[15px] font-bold text-ink">
+                      Weekly Targets
+                    </h2>
+                    <p className="mt-0.5 text-xs text-ink-muted tabular-nums">
+                      {weeklyTotals.dppsDone}/{weeklyTotals.lectures} paired ·{' '}
+                      {formatMinutesAsClock(weeklyTotals.studyMin)} /{' '}
+                      {formatMinutesAsClock(weeklyStudyTargetMin)}
+                    </p>
                   </div>
 
-                  <div className="space-y-1">
+                  {/* Minimal monochrome circular progress ring */}
+                  {(() => {
+                    const ringPct = Math.round(Math.min(100, Math.max(0, weeklyStudyPct)));
+                    const r = 24;
+                    const c = 2 * Math.PI * r;
+                    const offset = c - (ringPct / 100) * c;
+                    return (
+                      <div
+                        className="relative inline-flex h-16 w-16 shrink-0 items-center justify-center"
+                        role="img"
+                        aria-label={`Weekly target progress: ${ringPct}%`}
+                      >
+                        <svg className="h-16 w-16 -rotate-90" viewBox="0 0 60 60">
+                          <circle
+                            cx="30"
+                            cy="30"
+                            r={r}
+                            fill="none"
+                            stroke="var(--bg-surface-muted)"
+                            strokeWidth="6"
+                          />
+                          <circle
+                            cx="30"
+                            cy="30"
+                            r={r}
+                            fill="none"
+                            stroke="var(--accent-primary)"
+                            strokeWidth="6"
+                            strokeLinecap="round"
+                            strokeDasharray={c}
+                            strokeDashoffset={offset}
+                            className="transition-[stroke-dashoffset] duration-300"
+                          />
+                        </svg>
+                        <span className="absolute font-mono text-xs font-bold tabular-nums text-ink">
+                          {ringPct}%
+                        </span>
+                      </div>
+                    );
+                  })()}
+                </div>
+
+                <div className="space-y-3 text-xs">
+                  <div className="space-y-1.5">
                     <div className="flex justify-between">
-                      <span className="text-ink">{ws.bonusTrackLabel}</span>
-                      <span className="font-mono text-[11px] tabular-nums text-boards">
+                      <span className="font-medium text-ink">{ws.bonusTrackLabel}</span>
+                      <span className="font-mono text-[11px] tabular-nums text-ink-secondary">
                         {formatMinutesAsClock(weeklyTotals.langPeMin)} /{' '}
                         {state.settings.weeklyLangPeTargetHrs}h
                       </span>
                     </div>
-                    <div className="pr-progress-track h-[3px] bg-boards-soft">
+                    <div className="pr-progress-track h-1.5">
                       <div
                         style={{ width: `${langPePct}%` }}
-                        className="h-full bg-boards transition-[width] duration-200"
+                        className="h-full rounded-full bg-boards transition-[width] duration-200"
                       />
                     </div>
                     <div className="flex flex-wrap items-center gap-2 pt-2">
@@ -1770,7 +1805,7 @@ export function TodayView() {
                         type="button"
                         onClick={() => addExtraStudyMinutes(selectedDate, 'langPe', 30)}
                         title={`Add 30m to ${ws.bonusTrackLabel}`}
-                        className="pr-btn-radius border border-line bg-primary-soft/45 px-2.5 py-1 font-mono text-[11px] tabular-nums text-primary hover:border-line-strong cursor-pointer"
+                        className="pr-pill border border-line bg-surface-muted/70 px-3 py-1 text-xs font-medium text-ink hover:border-line-strong hover:bg-surface-muted cursor-pointer"
                       >
                         +30m {makeButtonLabel(ws.bonusTrackLabel, 'Bonus')}
                       </button>
@@ -1778,7 +1813,7 @@ export function TodayView() {
                         type="button"
                         onClick={() => addExtraStudyMinutes(selectedDate, 'bridgeOrBacklog', 30)}
                         title={`Add 30m to ${ws.secondaryTrackLabel}`}
-                        className="pr-btn-radius border border-line bg-primary-soft/45 px-2.5 py-1 font-mono text-[11px] tabular-nums text-primary hover:border-line-strong cursor-pointer"
+                        className="pr-pill border border-line bg-surface-muted/70 px-3 py-1 text-xs font-medium text-ink hover:border-line-strong hover:bg-surface-muted cursor-pointer"
                       >
                         +30m {makeButtonLabel(ws.secondaryTrackLabel, 'Support')}
                       </button>

@@ -4,12 +4,12 @@ export interface ThemeMeta {
   id: ThemeId;
   name: string;
   mode:
-    | 'main · dark sky'
-    | 'dark · soft orchid'
-    | 'dark · fresh mint'
-    | 'light · aura'
-    | 'light · classic'
-    | 'dark · minimal';
+    | 'main · monochrome'
+    | 'light · pure white'
+    | 'dark · soft charcoal'
+    | 'light · cool slate'
+    | 'light · soft lavender'
+    | 'light · calm mint';
   description: string;
   swatches: [string, string, string]; // canvas, surface, primary
   themeColor: string;
@@ -17,60 +17,57 @@ export interface ThemeMeta {
   isDefault?: boolean;
 }
 
-export const MAIN_THEME_IDS: ThemeId[] = ['cyan', 'magenta', 'lime', 'calm'];
+export const MAIN_THEME_IDS: ThemeId[] = ['calm', 'night'];
 
 export const THEMES: ThemeMeta[] = [
   {
-    id: 'cyan',
-    name: 'Sky Aura',
-    mode: 'main · dark sky',
-    description: 'Deep black frosted glass with soft sky-blue glow for calm, optimistic focus.',
-    swatches: ['#06090F', '#101622', '#38BDF8'],
-    themeColor: '#06090F',
-    isSoftAura: true,
+    id: 'calm',
+    name: 'Minimal Studio',
+    mode: 'main · monochrome',
+    description: 'Soft gray canvas, crisp white cards, and matte charcoal-black highlights.',
+    swatches: ['#EBEBED', '#FFFFFF', '#1D1D1F'],
+    themeColor: '#EBEBED',
     isDefault: true,
   },
   {
-    id: 'magenta',
-    name: 'Bloom Aura',
-    mode: 'dark · soft orchid',
-    description: 'Velvet black glass with uplifting soft lavender and warm horizon light.',
-    swatches: ['#09070F', '#151122', '#A78BFA'],
-    themeColor: '#09070F',
-    isSoftAura: true,
-  },
-  {
-    id: 'lime',
-    name: 'Solace Mint',
-    mode: 'dark · fresh mint',
-    description: 'Obsidian black glass with gentle emerald-mint light for steady focus.',
-    swatches: ['#060B09', '#101A16', '#34D399'],
-    themeColor: '#060B09',
-    isSoftAura: true,
-  },
-  {
-    id: 'calm',
-    name: 'Cloud White',
-    mode: 'light · aura',
-    description: 'Bright airy white glass with crisp blue accents for clean daytime clarity.',
-    swatches: ['#F4F7FB', '#FFFFFF', '#0B6FF2'],
-    themeColor: '#F4F7FB',
-  },
-  {
     id: 'paper',
-    name: 'Pure Minimal',
-    mode: 'light · classic',
-    description: 'Crisp Swiss white canvas with clean dark text and zero distractions.',
-    swatches: ['#FAFAFB', '#FFFFFF', '#111827'],
-    themeColor: '#FAFAFB',
+    name: 'Pure White',
+    mode: 'light · pure white',
+    description: 'Ultra-light gallery background with subtle hairline dividers and pure black type.',
+    swatches: ['#F7F7F8', '#FFFFFF', '#141416'],
+    themeColor: '#F7F7F8',
   },
   {
     id: 'night',
-    name: 'Obsidian Air',
-    mode: 'dark · minimal',
-    description: 'Sleek midnight slate glass with soft sky-blue accents for calm night focus.',
-    swatches: ['#0A0D14', '#121722', '#5AA9FF'],
-    themeColor: '#0A0D14',
+    name: 'Soft Charcoal',
+    mode: 'dark · soft charcoal',
+    description: 'Quiet matte dark twin with soft contrast for effortless evening focus.',
+    swatches: ['#111113', '#1A1A1D', '#F4F4F5'],
+    themeColor: '#111113',
+  },
+  {
+    id: 'cyan',
+    name: 'Sky Minimal',
+    mode: 'light · cool slate',
+    description: 'Cool whisper-gray canvas paired with understated deep slate-blue accents.',
+    swatches: ['#ECEFF3', '#FFFFFF', '#1E3A5F'],
+    themeColor: '#ECEFF3',
+  },
+  {
+    id: 'magenta',
+    name: 'Lavender Minimal',
+    mode: 'light · soft lavender',
+    description: 'Soft neutral canvas with calm plum-slate highlights and crisp readability.',
+    swatches: ['#EFEEF2', '#FFFFFF', '#3F345C'],
+    themeColor: '#EFEEF2',
+  },
+  {
+    id: 'lime',
+    name: 'Mint Minimal',
+    mode: 'light · calm mint',
+    description: 'Muted mist canvas with quiet pine-slate tones for steady everyday focus.',
+    swatches: ['#ECF0EE', '#FFFFFF', '#1F4A3D'],
+    themeColor: '#ECF0EE',
   },
 ];
 
@@ -90,11 +87,11 @@ export function normalizeThemeId(value: unknown): ThemeId {
   ) {
     return value;
   }
-  return 'cyan';
+  return 'calm';
 }
 
 export function isDarkTheme(id: ThemeId): boolean {
-  return id !== 'calm' && id !== 'paper';
+  return id === 'night';
 }
 
 export function getThemeMeta(id: ThemeId): ThemeMeta {

@@ -26,8 +26,8 @@ export function createDefaultState(): StudyOSState {
     version: STATE_VERSION,
     settings: {
       studentName: 'Independent Learner',
-      theme: 'cyan',
-      designPreset: 'dark-aura-v6',
+      theme: 'calm',
+      designPreset: 'simple-mono-v7',
       sleepHours: 8.5,
       gymWindow: 'evening',
       gymTimeLabel: '4:00–6:00 PM',

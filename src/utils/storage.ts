@@ -459,10 +459,10 @@ export function normalizeState(parsed: StudyOSState): StudyOSState {
       ...def.settings,
       ...parsed.settings,
       theme:
-        parsed.settings?.designPreset === 'dark-aura-v6'
+        parsed.settings?.designPreset === 'simple-mono-v7'
           ? normalizeThemeId(parsed.settings?.theme)
-          : 'cyan',
-      designPreset: 'dark-aura-v6',
+          : 'calm',
+      designPreset: 'simple-mono-v7',
       sleepHours:
         typeof parsed.settings?.sleepHours === 'number' && Number.isFinite(parsed.settings.sleepHours)
           ? Math.max(4, Math.min(14, parsed.settings.sleepHours))

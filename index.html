@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en" data-theme="cyan" class="dark">
+<html lang="en" data-theme="calm">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -8,7 +8,7 @@
       name="description"
       content="A sleek, minimalist, local-first daily planner and focus OS with flexible daily blocks, customizable trackers, active recall drills, and effortless universal readability."
     />
-    <meta name="theme-color" content="#06090F" />
+    <meta name="theme-color" content="#EBEBED" />
     <meta property="og:title" content="Productive Registry — Customizable Focus & Study OS" />
     <meta
       property="og:description"
@@ -30,12 +30,12 @@
           var raw =
             localStorage.getItem('productive_registry_state_v1') ||
             localStorage.getItem('sthira_desk_state_v1');
-          var chosen = 'cyan';
+          var chosen = 'calm';
           if (raw) {
             var parsed = JSON.parse(raw);
             var preset = parsed && parsed.settings && parsed.settings.designPreset;
-            if (preset !== 'dark-aura-v6') {
-              chosen = 'cyan';
+            if (preset !== 'simple-mono-v7') {
+              chosen = 'calm';
             } else {
               var t = parsed && parsed.settings && parsed.settings.theme;
               if (t === 'dark') t = 'night';
@@ -43,23 +43,23 @@
               if (t === 'harbor') t = 'cyan';
               if (t === 'parchment') t = 'magenta';
               if (t === 'sage') t = 'lime';
-              var valid = ['cyan', 'magenta', 'lime', 'calm', 'paper', 'night'];
-              chosen = valid.indexOf(t) >= 0 ? t : 'cyan';
+              var valid = ['calm', 'paper', 'night', 'cyan', 'magenta', 'lime'];
+              chosen = valid.indexOf(t) >= 0 ? t : 'calm';
             }
           }
           document.documentElement.setAttribute('data-theme', chosen);
-          if (chosen !== 'calm' && chosen !== 'paper') {
+          if (chosen === 'night') {
             document.documentElement.classList.add('dark');
           } else {
             document.documentElement.classList.remove('dark');
           }
           var metaColor = {
-            calm: '#F4F7FB',
-            paper: '#FFFFFF',
-            night: '#0A0D14',
-            cyan: '#06090F',
-            magenta: '#09070F',
-            lime: '#060B09',
+            calm: '#EBEBED',
+            paper: '#F7F7F8',
+            night: '#111113',
+            cyan: '#ECEFF3',
+            magenta: '#EFEEF2',
+            lime: '#ECF0EE',
           };
           var meta = document.querySelector('meta[name="theme-color"]');
           if (meta && metaColor[chosen]) meta.setAttribute('content', metaColor[chosen]);

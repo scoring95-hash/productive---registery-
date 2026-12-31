@@ -91,12 +91,12 @@ const STARTER_PROFILES = [
 ];
 
 const THEMES = [
-  { id: 'cyan', name: 'Sky Aura', mode: 'dark', note: 'Main theme · deep black frosted glass with sky-blue glow' },
-  { id: 'magenta', name: 'Bloom Aura', mode: 'dark', note: 'Velvet black glass with soft orchid accents' },
-  { id: 'lime', name: 'Solace Mint', mode: 'dark', note: 'Obsidian glass with emerald-mint focus highlights' },
-  { id: 'calm', name: 'Cloud White', mode: 'light', note: 'Airy white glass with crisp blue accents' },
-  { id: 'paper', name: 'Pure Minimal', mode: 'light', note: 'Crisp Swiss white minimal layout' },
-  { id: 'night', name: 'Obsidian Air', mode: 'dark', note: 'Midnight slate glass with soft sky-blue accents' },
+  { id: 'calm', name: 'Minimal Studio', mode: 'light', note: 'Main theme · soft gray canvas, white cards, matte charcoal accents' },
+  { id: 'paper', name: 'Pure White', mode: 'light', note: 'Gallery white canvas with crisp hairline dividers' },
+  { id: 'night', name: 'Soft Charcoal', mode: 'dark', note: 'Quiet matte dark twin for evening focus' },
+  { id: 'cyan', name: 'Sky Minimal', mode: 'light', note: 'Whisper-gray canvas with slate-blue highlights' },
+  { id: 'magenta', name: 'Lavender Minimal', mode: 'light', note: 'Soft neutral canvas with calm plum-slate highlights' },
+  { id: 'lime', name: 'Mint Minimal', mode: 'light', note: 'Muted mist canvas with quiet pine-slate tones' },
 ];
 
 const GRILL_BANK = [
@@ -505,8 +505,8 @@ const RESOURCES = [
   },
   {
     uri: 'productive-registry://themes',
-    name: 'Adaptive Themes',
-    description: 'JSON list of the 6 adaptive themes (Sky Aura main theme + 5 alternatives).',
+    name: 'Themes',
+    description: 'JSON list of the 6 minimalist themes (Minimal Studio main theme + 5 alternatives).',
     mimeType: 'application/json',
   },
   {
@@ -571,7 +571,7 @@ function executeTool(name, rawArgs = {}, publicBaseUrl = DEFAULT_PUBLIC_URL) {
         profileCount: STARTER_PROFILES.length,
         themeCount: THEMES.length,
         grillBankCount: GRILL_BANK.length,
-        defaultTheme: 'Sky Aura (cyan)',
+        defaultTheme: 'Minimal Studio (calm)',
         storageModel:
           'Local-first browser localStorage. Personal logs never leave the browser unless exported as JSON and passed to analyze_workspace_snapshot.',
         features: [

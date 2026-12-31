@@ -6,7 +6,7 @@
 import React, { useEffect, useState } from 'react';
 import { AlertTriangle } from 'lucide-react';
 import { StudyProvider, useStudy } from './context/StudyContext';
-import { TopBar } from './components/TopBar';
+import { SidebarNav, TopBar } from './components/TopBar';
 import { TodayView } from './components/TodayView';
 import { SyllabusRoadmapView } from './components/SyllabusRoadmapView';
 import { TestsErrorLogView } from './components/TestsErrorLogView';
@@ -35,46 +35,53 @@ function StudyShell() {
   }, []);
 
   return (
-    <div className="flex min-h-screen flex-col text-ink transition-colors duration-200">
+    <div className="flex min-h-screen text-ink transition-colors duration-150">
       <a href="#main-content" className="pr-skip-link">
         Skip to main content
       </a>
-      <TopBar onOpenQuickAi={() => setQuickAiOpen(true)} />
 
-      {storageWarning && (
-        <div
-          role="alert"
-          className="border-b border-alert/40 bg-alert-soft px-4 py-2 text-xs text-alert sm:px-7"
-        >
-          <div className="mx-auto flex max-w-[1560px] items-center gap-2">
-            <AlertTriangle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-            <span>
-              Unable to save locally ({storageWarning}). Export a backup copy in{' '}
-              {ws.navLabels.customize} so you don’t lose your work.
-            </span>
+      <SidebarNav onOpenQuickAi={() => setQuickAiOpen(true)} />
+
+      <div className="flex min-w-0 flex-1 flex-col">
+        <TopBar onOpenQuickAi={() => setQuickAiOpen(true)} />
+
+        {storageWarning && (
+          <div
+            role="alert"
+            className="border-b border-alert/40 bg-alert-soft px-4 py-2 text-xs text-alert sm:px-7"
+          >
+            <div className="mx-auto flex max-w-[1380px] items-center gap-2">
+              <AlertTriangle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <span>
+                Unable to save locally ({storageWarning}). Export a backup copy in{' '}
+                {ws.navLabels.customize} so you don’t lose your work.
+              </span>
+            </div>
           </div>
-        </div>
-      )}
+        )}
 
-      <main id="main-content" className="mx-auto w-full max-w-[1560px] flex-1 px-4 py-4 sm:px-7 sm:py-5">
-        {activeTab === 'today' && <TodayView />}
-        {activeTab === 'syllabus' && <SyllabusRoadmapView />}
-        {activeTab === 'tests' && <TestsErrorLogView />}
-        {activeTab === 'grill' && <GrillMeView />}
-        {activeTab === 'ai' && <FreefallAIView />}
-        {activeTab === 'customize' && <CustomizeView />}
-      </main>
+        <main
+          id="main-content"
+          className="mx-auto w-full max-w-[1380px] flex-1 px-4 pb-6 pt-2 sm:px-7 lg:pt-0"
+        >
+          {activeTab === 'today' && <TodayView />}
+          {activeTab === 'syllabus' && <SyllabusRoadmapView />}
+          {activeTab === 'tests' && <TestsErrorLogView />}
+          {activeTab === 'grill' && <GrillMeView />}
+          {activeTab === 'ai' && <FreefallAIView />}
+          {activeTab === 'customize' && <CustomizeView />}
+        </main>
 
-      <footer className="hud-footer border-t border-line px-4 py-3 text-xs text-ink-secondary sm:px-7">
-        <div className="mx-auto flex max-w-[1560px] flex-wrap items-center justify-between gap-2">
-          <span>
-            <span className="pr-glyph" aria-hidden="true">◈ </span>
-            {appName}
-            {ws.profileTag ? ` · ${ws.profileTag}` : ''}
-          </span>
-          <span>Saved safely on this device · Tap Ask AI or Quick Log anytime</span>
-        </div>
-      </footer>
+        <footer className="hud-footer border-t border-line/70 px-4 py-3 text-xs text-ink-muted sm:px-7">
+          <div className="mx-auto flex max-w-[1380px] flex-wrap items-center justify-between gap-2">
+            <span>
+              {appName}
+              {ws.profileTag ? ` · ${ws.profileTag}` : ''}
+            </span>
+            <span>Saved locally on this device</span>
+          </div>
+        </footer>
+      </div>
 
       <QuickLogModal />
       <FreefallQuickModal open={quickAiOpen} onClose={() => setQuickAiOpen(false)} />

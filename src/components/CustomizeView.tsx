@@ -286,8 +286,8 @@ export function CustomizeView() {
 
   return (
     <div className="space-y-4 animate-soft-in">
-      <section className="border-l-2 border-primary pl-3.5">
-        <p className="font-mono text-[11px] uppercase tracking-[0.1em] text-primary">
+      <section>
+        <p className="text-xs font-medium text-ink-muted">
           Themes · Profiles (Class 1–12, Degree & Work) · Modules · Labels · Backups
         </p>
         <h1 className="pr-heading text-xl font-bold text-ink sm:text-2xl">
@@ -299,12 +299,12 @@ export function CustomizeView() {
       <section className="pr-panel p-4 space-y-4 sm:p-5">
         <div className="flex flex-wrap items-baseline justify-between gap-2">
           <div>
-            <h2 className="pr-heading-sm text-sm font-bold text-ink">Adaptive Themes</h2>
+            <h2 className="pr-heading-sm text-sm font-bold text-ink">Themes</h2>
             <p className="text-xs text-ink-secondary">
-              Sky Aura is the single main theme with soft black glass. Switch anytime to Bloom Aura, Solace Mint, or 3 classic minimal palettes.
+              Minimal Studio is the main monochrome theme. Switch anytime to Soft Charcoal dark mode or subtle neutral palettes.
             </p>
           </div>
-          <span className="font-mono text-xs text-primary">
+          <span className="font-mono text-xs text-ink-secondary">
             Active: {THEMES.find((t) => t.id === activeTheme)?.name || activeTheme}
           </span>
         </div>
@@ -329,11 +329,8 @@ export function CustomizeView() {
                     {t.swatches.map((hex, i) => (
                       <span
                         key={i}
-                        style={{
-                          backgroundColor: hex,
-                          boxShadow: t.isSoftAura && i === 2 ? `0 0 0 3px ${hex}24` : undefined,
-                        }}
-                        className="h-4 w-4 rounded-full border border-line-strong/30"
+                        style={{ backgroundColor: hex }}
+                        className="h-4 w-4 rounded-full border border-line-strong/60"
                         aria-hidden="true"
                       />
                     ))}
@@ -347,16 +344,12 @@ export function CustomizeView() {
                 <div className="mt-3 flex items-baseline justify-between gap-2">
                   <p className="text-sm font-semibold text-ink">{t.name}</p>
                   {t.isDefault && (
-                    <span className="text-[11px] font-medium text-primary">
+                    <span className="text-[11px] font-medium text-ink-secondary">
                       Main
                     </span>
                   )}
                 </div>
-                <p
-                  className={`mt-0.5 font-mono text-[10px] uppercase tracking-wider ${
-                    t.isSoftAura ? 'text-primary' : 'text-ink-muted'
-                  }`}
-                >
+                <p className="mt-0.5 text-[11px] font-medium text-ink-muted">
                   {t.mode}
                 </p>
                 <p className="mt-1 text-xs leading-relaxed text-ink-secondary">

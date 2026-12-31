@@ -219,8 +219,8 @@ export function TestsErrorLogView() {
 
   return (
     <div className="space-y-4 animate-soft-in">
-      <section className="border-l-2 border-primary pl-3.5">
-        <p className="font-mono text-[11px] uppercase tracking-[0.1em] text-primary">
+      <section>
+        <p className="text-xs font-medium text-ink-muted">
           {state.settings.testLockIntervalDays}-Day Cycle · Countdowns · {ws.errorLogTitle}
         </p>
         <h1 className="pr-heading text-xl font-bold text-ink sm:text-2xl">

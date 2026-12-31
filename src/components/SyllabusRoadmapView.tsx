@@ -214,9 +214,9 @@ export function SyllabusRoadmapView() {
 
   return (
     <div className="space-y-4 animate-soft-in">
-      <section className="flex flex-col gap-3 border-l-2 border-primary pl-3.5 sm:flex-row sm:items-end sm:justify-between">
+      <section className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
         <div>
-          <p className="font-mono text-[11px] uppercase tracking-[0.1em] text-primary">
+          <p className="text-xs font-medium text-ink-muted">
             3-Stage Roadmap · {targetMainPct}/{targetSecondaryPct} Split · Time-Boxer
           </p>
           <h1 className="pr-heading text-xl font-bold text-ink sm:text-2xl">
