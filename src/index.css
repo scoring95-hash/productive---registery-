@@ -375,8 +375,10 @@
     font-family: var(--font-sans);
     font-size: 14px;
     line-height: 1.5;
+    overflow-x: clip;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
+    -webkit-tap-highlight-color: transparent;
   }
 
   h1,
@@ -395,9 +397,19 @@
   select,
   input,
   textarea {
+    touch-action: manipulation;
     &:focus-visible {
       outline: 2px solid var(--accent-primary);
       outline-offset: 2px;
+    }
+  }
+
+  /* Prevent iOS Safari auto-zoom when focusing form inputs */
+  @media (max-width: 767px) {
+    input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
+    select,
+    textarea {
+      font-size: 16px;
     }
   }
 }
@@ -590,8 +602,58 @@ dialog.pr-dialog {
 }
 
 dialog.pr-dialog::backdrop {
-  background: rgba(24, 24, 27, 0.35);
+  background: rgba(24, 24, 27, 0.4);
   backdrop-filter: blur(2px);
+}
+
+/* Safe-area utilities for fixed mobile navigation and sheets */
+.pr-safe-bottom {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+.pr-safe-top {
+  padding-top: env(safe-area-inset-top, 0px);
+}
+
+.pr-toast-mobile-offset {
+  bottom: calc(4.75rem + env(safe-area-inset-bottom, 0px));
+}
+
+@media (min-width: 1024px) {
+  .pr-toast-mobile-offset {
+    bottom: 1rem;
+  }
+}
+
+/* Smooth momentum scroll on mobile horizontal strips */
+.pr-scroll-x {
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: none;
+}
+
+.pr-scroll-x::-webkit-scrollbar {
+  display: none;
+}
+
+/* Mobile bottom-sheet presentation for native <dialog> modals */
+@media (max-width: 639px) {
+  dialog.pr-dialog {
+    margin: auto 0 0 0;
+    max-width: 100vw;
+    width: 100vw;
+    max-height: 92dvh;
+  }
+
+  dialog.pr-dialog > .pr-panel {
+    border-bottom-left-radius: 0;
+    border-bottom-right-radius: 0;
+    border-top-left-radius: 24px;
+    border-top-right-radius: 24px;
+    max-height: 92dvh;
+    overflow-y: auto;
+    padding-bottom: calc(1rem + env(safe-area-inset-bottom, 0px));
+  }
 }
 
 .tabular-nums {

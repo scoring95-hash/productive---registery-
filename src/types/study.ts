@@ -18,7 +18,7 @@ export type ErrorStatus = 'Revisit' | 'Resolved';
 
 export type TestType = string;
 
-export type NavTab = 'today' | 'syllabus' | 'tests' | 'grill' | 'ai' | 'customize';
+export type NavTab = 'overview' | 'today' | 'syllabus' | 'tests' | 'grill' | 'ai' | 'customize';
 
 export type CardAccent = 'primary' | 'boards' | 'jee' | 'alert';
 
@@ -56,6 +56,8 @@ export interface ChapterTimeBox {
   startDate: string; // YYYY-MM-DD
 }
 
+export type ChapterPlanGroup = 'core' | 'recap' | 'oneshot' | 'deferred';
+
 export interface ChapterItem {
   id: string;
   subject: Subject;
@@ -66,6 +68,12 @@ export interface ChapterItem {
   highRoi: boolean;
   notes?: string;
   timeBox?: ChapterTimeBox;
+  planGroup?: ChapterPlanGroup;
+  totalUnits?: number;
+  completedUnits?: number;
+  plannedHours?: number;
+  weekTag?: string;
+  targetWindow?: string;
 }
 
 export interface PWLectureLog {
@@ -171,6 +179,7 @@ export interface CustomBudgetTracker {
 }
 
 export interface NavTabLabels {
+  overview?: string;
   today: string;
   syllabus: string;
   tests: string;
@@ -251,6 +260,7 @@ export interface WorkspaceConfig {
 export interface StudySettings {
   studentName: string;
   theme: ThemeId;
+  lastLightTheme?: ThemeId;
   designPreset?: string;
   sleepHours: number;
   gymWindow: GymWindow;
@@ -315,9 +325,58 @@ export interface YouTubeSource {
   createdAt: string;
 }
 
+export type GoalHorizon = 'daily' | 'weekly' | 'monthly';
+
+export interface GoalItem {
+  id: string;
+  horizon: GoalHorizon;
+  title: string;
+  subject?: string;
+  dueDate?: string; // YYYY-MM-DD
+  targetValue?: number;
+  currentValue?: number;
+  unit?: string;
+  done: boolean;
+  createdAt: string;
+}
+
+export type PaceStatus = 'ahead' | 'on_track' | 'slightly_behind' | 'behind';
+
+export interface CatchUpMetrics {
+  roadmapDone: number;
+  roadmapTotal: number;
+  roadmapPct: number;
+  todayHoursDone: number;
+  todayHoursTarget: number;
+  weekHoursDone: number;
+  weekHoursTarget: number;
+  dailyGoalsDone: number;
+  dailyGoalsTotal: number;
+  weeklyGoalsDone: number;
+  weeklyGoalsTotal: number;
+  monthlyGoalsDone: number;
+  monthlyGoalsTotal: number;
+  openErrors: number;
+  streak: number;
+}
+
+export interface CatchUpSnapshot {
+  generatedAt: string;
+  paceStatus: PaceStatus;
+  paceLabel: string;
+  paceScore: number; // 0..100
+  headline: string;
+  whereYouAreNow: string;
+  paceReason: string;
+  nextMoves: string[];
+  riskAlerts: string[];
+  metrics: CatchUpMetrics;
+}
+
 export type AiActionName =
   | 'logStudySession'
   | 'addChapterItem'
+  | 'addGoalItem'
   | 'addErrorLogEntry'
   | 'addGrillCard'
   | 'addScheduledTest'
@@ -332,6 +391,60 @@ export interface AiProposedAction {
   status?: 'pending' | 'applied' | 'dismissed';
 }
 
+export interface PlanMeta {
+  monthLabel?: string;
+  startDate?: string; // YYYY-MM-DD
+  endDate?: string; // YYYY-MM-DD
+  goal?: string;
+  source?: string;
+  paceRule?: string;
+  motto?: string;
+  dailyStudyHours?: number;
+  rechargeDayHours?: number;
+  greenZoneMin?: number;
+  activeHabitBoxes?: number;
+}
+
+export interface BudgetPlan {
+  regularDays: number;
+  regularHours: number;
+  rechargeDays: number;
+  rechargeHours: number;
+  plannedHours: number;
+  bufferHours: number;
+  coreHours?: number;
+  bonusHours?: number;
+}
+
+export type HabitMark = 'done' | 'miss' | 'rest';
+
+export interface HabitDef {
+  id: string;
+  label: string;
+  detail?: string;
+}
+
+export interface WeeklyPlanItem {
+  id: string;
+  label: string;
+  startDate?: string;
+  endDate?: string;
+  targetHours?: number;
+  habitTarget?: number;
+  summary: string;
+  done: boolean;
+}
+
+export interface ScheduledDayTask {
+  id: string;
+  date: string; // YYYY-MM-DD
+  slot: string; // e.g., AM, PM, Eve, or custom block label
+  title: string;
+  hours?: number;
+  done: boolean;
+  isRest?: boolean;
+}
+
 export interface StudyOSState {
   version: number;
   settings: StudySettings;
@@ -342,4 +455,13 @@ export interface StudyOSState {
   phase3Milestones: Phase3Milestone[];
   customGrillCards: CustomGrillCard[];
   youtubeSources?: YouTubeSource[];
+  goals?: GoalItem[];
+  lastCatchUp?: CatchUpSnapshot;
+  planMeta?: PlanMeta;
+  budgetPlan?: BudgetPlan;
+  rechargeDates?: string[];
+  habits?: HabitDef[];
+  habitLogs?: Record<string, Record<string, HabitMark>>;
+  weeklyPlans?: WeeklyPlanItem[];
+  scheduledTasks?: ScheduledDayTask[];
 }

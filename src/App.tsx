@@ -7,12 +7,14 @@ import React, { useEffect, useState } from 'react';
 import { AlertTriangle } from 'lucide-react';
 import { StudyProvider, useStudy } from './context/StudyContext';
 import { SidebarNav, TopBar } from './components/TopBar';
+import { OverviewView } from './components/OverviewView';
 import { TodayView } from './components/TodayView';
 import { SyllabusRoadmapView } from './components/SyllabusRoadmapView';
 import { TestsErrorLogView } from './components/TestsErrorLogView';
 import { GrillMeView } from './components/GrillMeView';
 import { CustomizeView } from './components/CustomizeView';
 import { QuickLogModal } from './components/QuickLogModal';
+import { AiPlanImportModal } from './components/AiPlanImportModal';
 import { FreefallQuickModal } from './components/FreefallQuickModal';
 import { FreefallAIView } from './components/FreefallAIView';
 import { Toast } from './components/Toast';
@@ -40,7 +42,7 @@ function StudyShell() {
         Skip to main content
       </a>
 
-      <SidebarNav onOpenQuickAi={() => setQuickAiOpen(true)} />
+      <SidebarNav />
 
       <div className="flex min-w-0 flex-1 flex-col">
         <TopBar onOpenQuickAi={() => setQuickAiOpen(true)} />
@@ -62,8 +64,9 @@ function StudyShell() {
 
         <main
           id="main-content"
-          className="mx-auto w-full max-w-[1380px] flex-1 px-4 pb-6 pt-2 sm:px-7 lg:pt-0"
+          className="mx-auto w-full max-w-[1380px] flex-1 px-3.5 pb-6 pt-3 sm:px-7 lg:pt-0"
         >
+          {activeTab === 'overview' && <OverviewView />}
           {activeTab === 'today' && <TodayView />}
           {activeTab === 'syllabus' && <SyllabusRoadmapView />}
           {activeTab === 'tests' && <TestsErrorLogView />}
@@ -72,7 +75,7 @@ function StudyShell() {
           {activeTab === 'customize' && <CustomizeView />}
         </main>
 
-        <footer className="hud-footer border-t border-line/70 px-4 py-3 text-xs text-ink-muted sm:px-7">
+        <footer className="hud-footer border-t border-line/70 px-4 pt-3 pb-[calc(5rem+env(safe-area-inset-bottom,0px))] text-xs text-ink-muted sm:px-7 lg:py-3">
           <div className="mx-auto flex max-w-[1380px] flex-wrap items-center justify-between gap-2">
             <span>
               {appName}
@@ -84,6 +87,7 @@ function StudyShell() {
       </div>
 
       <QuickLogModal />
+      <AiPlanImportModal />
       <FreefallQuickModal open={quickAiOpen} onClose={() => setQuickAiOpen(false)} />
       <Toast />
     </div>

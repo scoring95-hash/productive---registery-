@@ -261,6 +261,7 @@ export function FreefallQuickModal({ open, onClose }: FreefallQuickModalProps) {
       }}
     >
       <div className="pr-panel p-4 sm:p-5 space-y-3">
+        <div className="mx-auto -mt-1 mb-1 h-1.5 w-10 rounded-full bg-line-strong sm:hidden" aria-hidden="true" />
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <Sparkles className="h-4 w-4 text-primary" />
@@ -272,9 +273,9 @@ export function FreefallQuickModal({ open, onClose }: FreefallQuickModalProps) {
             type="button"
             onClick={onClose}
             aria-label="Close quick AI"
-            className="pr-btn-radius inline-flex h-7 w-7 items-center justify-center border border-line bg-surface text-ink-secondary hover:text-ink cursor-pointer"
+            className="inline-flex h-10 w-10 items-center justify-center rounded-full border border-line bg-surface text-ink-secondary hover:text-ink cursor-pointer sm:h-7 sm:w-7 sm:rounded-lg"
           >
-            <X className="h-3.5 w-3.5" />
+            <X className="h-4 w-4 sm:h-3.5 sm:w-3.5" />
           </button>
         </div>
 
@@ -283,7 +284,7 @@ export function FreefallQuickModal({ open, onClose }: FreefallQuickModalProps) {
             type="button"
             onClick={handleVoice}
             aria-label={listening ? 'Stop voice input' : 'Speak a command'}
-            className={`pr-btn-radius inline-flex h-9 w-9 shrink-0 items-center justify-center border cursor-pointer ${
+            className={`pr-btn-radius inline-flex h-10 w-10 shrink-0 items-center justify-center border cursor-pointer sm:h-9 sm:w-9 ${
               listening
                 ? 'border-alert bg-alert text-alert-ink'
                 : 'border-line bg-surface-muted/60 text-ink-secondary hover:text-ink'

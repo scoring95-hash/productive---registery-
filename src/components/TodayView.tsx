@@ -1,9 +1,10 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowDown,
   ArrowUp,
   Check,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
   Pause,
@@ -11,12 +12,14 @@ import {
   Play,
   Plus,
   RotateCcw,
+  SlidersHorizontal,
   Trash2,
   X,
 } from 'lucide-react';
 import { Subject, TrackCategory } from '../types/study';
 import { useStudy } from '../context/StudyContext';
 import {
+  compute24HourBudget,
   computeDayTotals,
   computeStreak,
   formatMinutesAsClock,
@@ -34,6 +37,8 @@ import {
 } from '../utils/storage';
 import { BudgetBar24h } from './BudgetBar24h';
 import { NumberInput } from './NumberInput';
+import { HabitChecklistPanel } from './HabitChecklistPanel';
+import { TodayScheduledTasks } from './TodayScheduledTasks';
 
 function makeButtonLabel(label: string, fallback: string): string {
   const cleaned = label
@@ -83,6 +88,28 @@ export function TodayView() {
 
   const [editingBlocks, setEditingBlocks] = useState(false);
   const [addingBlock, setAddingBlock] = useState(false);
+  const [expandedBlockId, setExpandedBlockId] = useState<string | null>(null);
+  const [optionsOpen, setOptionsOpen] = useState(false);
+  const optionsMenuRef = useRef<HTMLDivElement | null>(null);
+  const [budgetExpanded, setBudgetExpanded] = useState(false);
+
+  useEffect(() => {
+    if (!optionsOpen) return;
+    const onPointerDown = (e: MouseEvent) => {
+      if (optionsMenuRef.current && !optionsMenuRef.current.contains(e.target as Node)) {
+        setOptionsOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOptionsOpen(false);
+    };
+    document.addEventListener('mousedown', onPointerDown);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onPointerDown);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [optionsOpen]);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [newBlockTitle, setNewBlockTitle] = useState('');
   const [newBlockSubtitle, setNewBlockSubtitle] = useState('');
@@ -263,9 +290,13 @@ export function TodayView() {
 
   const hasRightColumn =
     features.showSessionDesk || features.showTechBudget || features.showWeeklyTargets;
+  const budgetSummary = compute24HourBudget(state.settings, showSundayMode);
+  const completedBlocksCount = orderedBlocks.filter(
+    (b) => getBlockLog(activeLog, b.id).completed
+  ).length;
 
   return (
-    <div className="space-y-4 animate-soft-in">
+    <div className="space-y-5 animate-soft-in">
       {/* Status Header */}
       <section className="flex flex-col gap-3 md:flex-row md:items-end md:justify-between">
         <div>
@@ -274,76 +305,133 @@ export function TodayView() {
             {state.settings.studentName && state.settings.studentName !== 'Independent Learner'
               ? ` · ${state.settings.studentName}`
               : ''}
+            {(state.rechargeDates ?? []).includes(selectedDate) && (
+              <span className="text-boards font-semibold"> · Recharge day ○</span>
+            )}
           </p>
-          <div className="mt-0.5 flex flex-wrap items-center gap-3">
+          <div className="mt-0.5 flex flex-wrap items-center justify-between gap-2 sm:justify-start sm:gap-3">
             <h1 className="pr-heading text-xl font-bold text-ink sm:text-2xl">
               {selectedDate === todayKey ? 'Today’s Desk' : formatReadableDate(selectedDate)}
             </h1>
-            <div className="pr-pill inline-flex items-center border border-line bg-surface px-1 py-0.5">
+            <div className="pr-pill inline-flex items-center border border-line bg-surface p-0.5">
               <button
                 type="button"
                 onClick={() => setSelectedDate(shiftDateKey(selectedDate, -1))}
                 aria-label="Previous day"
-                className="rounded-full p-1 text-ink-secondary hover:bg-surface-muted hover:text-ink cursor-pointer"
+                className="inline-flex h-8 w-8 items-center justify-center rounded-full text-ink-secondary hover:bg-surface-muted hover:text-ink active:scale-95 cursor-pointer sm:h-7 sm:w-7"
               >
-                <ChevronLeft className="h-3.5 w-3.5" />
+                <ChevronLeft className="h-4 w-4 sm:h-3.5 sm:w-3.5" />
               </button>
               <button
                 type="button"
                 onClick={() => setSelectedDate(todayKey)}
-                className="px-2 py-0.5 text-xs font-medium tabular-nums text-ink hover:text-ink-secondary cursor-pointer"
+                className="px-2.5 py-1 text-xs font-medium tabular-nums text-ink hover:text-ink-secondary whitespace-nowrap cursor-pointer"
               >
-                {selectedDate === todayKey ? formatReadableDate(selectedDate) : 'Jump to Today'}
+                {selectedDate === todayKey ? formatReadableDate(selectedDate) : 'Today'}
               </button>
               <button
                 type="button"
                 onClick={() => setSelectedDate(shiftDateKey(selectedDate, 1))}
                 aria-label="Next day"
-                className="rounded-full p-1 text-ink-secondary hover:bg-surface-muted hover:text-ink cursor-pointer"
+                className="inline-flex h-8 w-8 items-center justify-center rounded-full text-ink-secondary hover:bg-surface-muted hover:text-ink active:scale-95 cursor-pointer sm:h-7 sm:w-7"
               >
-                <ChevronRight className="h-3.5 w-3.5" />
+                <ChevronRight className="h-4 w-4 sm:h-3.5 sm:w-3.5" />
               </button>
             </div>
           </div>
         </div>
 
-        {/* Streak + Mode Controls */}
-        <div className="flex flex-wrap items-center gap-2">
+        {/* Minimal Streak + Active Modes + Compact Options Menu */}
+        <div className="relative flex flex-wrap items-center gap-2">
           <div
-            title={`Counts any day with ${streakRequiredBlocks === 1 ? '1 focus block' : `≥${streakRequiredBlocks} focus blocks`} done, ≥${state.settings.streakMinStudyMin}m logged, or full MVD floor`}
+            title={`Counts any day with ${streakRequiredBlocks === 1 ? '1 focus block' : `≥${streakRequiredBlocks} focus blocks`} done, ≥${state.settings.streakMinStudyMin}m logged, or your Light Day checklist`}
             className="pr-pill inline-flex items-center gap-1.5 border border-line bg-surface px-3.5 py-1.5 text-xs text-ink"
           >
             <span className="text-ink-muted">Streak</span>
             <strong className="font-mono tabular-nums text-ink">
-              {streak} {streak === 1 ? 'day' : 'days'}
+              {streak}d
             </strong>
           </div>
 
-          {features.showSundayReset && (
+          {showSundayMode && features.showSundayReset && (
             <button
               type="button"
-              onClick={() => setSundayPreviewOverride(showSundayMode ? false : true)}
-              className={`pr-pill border px-3.5 py-1.5 text-xs font-medium whitespace-nowrap transition-colors cursor-pointer ${
-                showSundayMode
-                  ? 'border-boards bg-boards-soft text-boards'
-                  : 'border-line bg-surface text-ink-secondary hover:border-line-strong hover:text-ink'
-              }`}
+              onClick={() => setSundayPreviewOverride(false)}
+              className="pr-pill inline-flex items-center gap-1 border border-boards/40 bg-boards-soft px-3 py-1.5 text-xs font-medium text-boards cursor-pointer"
             >
-              Weekly Reset {showSundayMode ? 'On' : 'Off'}
+              <span>Reset Mode</span>
+              <X className="h-3 w-3" aria-hidden="true" />
             </button>
           )}
 
-          <button
-            type="button"
-            onClick={() => toggleMvdMode(selectedDate)}
-            className={`pr-pill border px-3.5 py-1.5 text-xs font-medium whitespace-nowrap transition-colors cursor-pointer ${
-              activeLog.mvdActive
-                ? 'border-primary bg-primary font-semibold text-primary-ink'
-                : 'border-line bg-surface text-ink-secondary hover:border-line-strong hover:text-ink'
-            }`}
-          >
-            MVD Floor ({state.settings.mvdFloorHours}h) {activeLog.mvdActive ? 'Active' : 'Off'}
-          </button>
+          {activeLog.mvdActive && (
+            <button
+              type="button"
+              onClick={() => toggleMvdMode(selectedDate)}
+              className="pr-pill inline-flex items-center gap-1 bg-primary px-3 py-1.5 text-xs font-semibold text-primary-ink cursor-pointer"
+            >
+              <span>Light Day {state.settings.mvdFloorHours}h</span>
+              <X className="h-3 w-3" aria-hidden="true" />
+            </button>
+          )}
+
+          <div ref={optionsMenuRef} className="relative">
+            <button
+              type="button"
+              onClick={() => setOptionsOpen((v) => !v)}
+              aria-expanded={optionsOpen}
+              className={`pr-pill inline-flex items-center gap-1.5 border px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer ${
+                optionsOpen
+                  ? 'border-primary bg-primary text-primary-ink'
+                  : 'border-line bg-surface text-ink-secondary hover:border-line-strong hover:text-ink'
+              }`}
+            >
+              <SlidersHorizontal className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Options</span>
+            </button>
+
+            {optionsOpen && (
+              <div className="absolute left-0 top-full z-20 mt-2 w-60 rounded-2xl border border-line bg-surface p-2 shadow-lg animate-soft-in md:left-auto md:right-0">
+                {features.showBudgetBar && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setBudgetExpanded((v) => !v);
+                      setOptionsOpen(false);
+                    }}
+                    className="flex w-full items-center justify-between rounded-xl px-3 py-2 text-left text-xs font-medium text-ink hover:bg-surface-muted cursor-pointer"
+                  >
+                    <span>24-Hour Budget</span>
+                    <span className="text-ink-muted">{budgetExpanded ? 'Hide' : 'Show'}</span>
+                  </button>
+                )}
+                {features.showSundayReset && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSundayPreviewOverride(showSundayMode ? false : true);
+                      setOptionsOpen(false);
+                    }}
+                    className="flex w-full items-center justify-between rounded-xl px-3 py-2 text-left text-xs font-medium text-ink hover:bg-surface-muted cursor-pointer"
+                  >
+                    <span>Weekly Reset Mode</span>
+                    <span className="text-ink-muted">{showSundayMode ? 'On' : 'Off'}</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    toggleMvdMode(selectedDate);
+                    setOptionsOpen(false);
+                  }}
+                  className="flex w-full items-center justify-between rounded-xl px-3 py-2 text-left text-xs font-medium text-ink hover:bg-surface-muted cursor-pointer"
+                >
+                  <span>Light Day Mode ({state.settings.mvdFloorHours}h)</span>
+                  <span className="text-ink-muted">{activeLog.mvdActive ? 'On' : 'Off'}</span>
+                </button>
+              </div>
+            )}
+          </div>
         </div>
       </section>
 
@@ -351,7 +439,7 @@ export function TodayView() {
       {features.showPeosStrip && (
         <section
           aria-label="Progress Summary"
-          className="grid grid-cols-2 gap-3.5 sm:grid-cols-4"
+          className="grid grid-cols-2 gap-3 sm:grid-cols-4 sm:gap-3.5"
         >
           {[
             {
@@ -376,8 +464,8 @@ export function TodayView() {
               pillar: ws.succeedLabel || 'Succeed',
               metric: `${formatMinutesAsClock(dayTotals.totalStudyMin)} today`,
               detail: activeLog.mvdActive
-                ? 'MVD streak mode active'
-                : `Floor: ${state.settings.streakMinStudyMin}m / day`,
+                ? 'Light Day mode active'
+                : `Min: ${state.settings.streakMinStudyMin}m / day`,
               action: () => setActiveTab('customize'),
             },
           ].map((item) => (
@@ -385,15 +473,15 @@ export function TodayView() {
               key={item.pillar}
               type="button"
               onClick={item.action}
-              className="pr-panel hud-peos-card relative overflow-hidden px-5 py-4 text-left cursor-pointer"
+              className="pr-panel hud-peos-card relative overflow-hidden px-3.5 py-3.5 text-left cursor-pointer sm:px-5 sm:py-4"
             >
               <span className="pr-kpi-label block text-xs font-medium text-ink-muted">
                 {item.pillar}
               </span>
-              <span className="pr-kpi-value mt-1.5 block font-sans text-2xl font-bold tracking-tight tabular-nums text-ink">
+              <span className="pr-kpi-value mt-1 block font-sans text-lg font-bold tracking-tight tabular-nums text-ink sm:mt-1.5 sm:text-2xl">
                 {item.metric}
               </span>
-              <p className="pr-kpi-detail mt-1.5 truncate text-xs font-medium text-ink-secondary">
+              <p className="pr-kpi-detail mt-1 truncate text-[11px] font-medium text-ink-secondary sm:mt-1.5 sm:text-xs">
                 {item.detail}
               </p>
             </button>
@@ -401,9 +489,9 @@ export function TodayView() {
         </section>
       )}
 
-      {/* 24-Hour Daily Budget Bar */}
-      {features.showBudgetBar && (
-        <section className="pr-panel px-5 py-4">
+      {/* Collapsible 24-Hour Daily Budget (quiet one-line summary until expanded) */}
+      {features.showBudgetBar && budgetExpanded && (
+        <section className="pr-panel px-5 py-4 animate-soft-in">
           <BudgetBar24h
             settings={state.settings}
             isSunday={showSundayMode}
@@ -412,6 +500,31 @@ export function TodayView() {
           />
         </section>
       )}
+      {features.showBudgetBar && !budgetExpanded && (
+        <button
+          type="button"
+          onClick={() => setBudgetExpanded(true)}
+          className="flex w-full items-center justify-between rounded-2xl border border-line bg-surface/75 px-4 py-2.5 text-xs text-ink-secondary transition-colors hover:border-line-strong hover:bg-surface cursor-pointer"
+        >
+          <span className="inline-flex flex-wrap items-center gap-x-2 gap-y-0.5 tabular-nums">
+            <span className="font-semibold text-ink">24h Budget</span>
+            <span>
+              {Math.round(budgetSummary.availableStudyHrs * 10) / 10}h focus free
+            </span>
+            <span className="text-ink-muted">·</span>
+            <span>
+              {Math.round(budgetSummary.plannedBlocksHrs * 10) / 10}h planned
+            </span>
+            {budgetSummary.lowStudyWarning && (
+              <span className="font-semibold text-alert">· Over budget</span>
+            )}
+          </span>
+          <span className="inline-flex items-center gap-1 text-ink-muted">
+            <span>Adjust</span>
+            <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
+          </span>
+        </button>
+      )}
 
       {/* MVD Mode Active Floor Card */}
       {activeLog.mvdActive && (
@@ -419,7 +532,7 @@ export function TodayView() {
           <div className="flex flex-wrap items-baseline justify-between gap-2">
             <div>
               <h2 className="pr-heading text-sm font-bold text-primary">
-                Minimum Viable Day — {state.settings.mvdFloorHours}h Floor
+                Light Day Mode — {state.settings.mvdFloorHours}h Minimum
               </h2>
               <p className="text-xs text-ink-secondary">
                 Low-energy or busy day? Finish these essentials to keep your streak alive.
@@ -436,14 +549,14 @@ export function TodayView() {
               return (
                 <label
                   key={task.id}
-                  className="pr-card flex items-center justify-between gap-2.5 bg-canvas/70 px-3 py-2 text-xs cursor-pointer hover:border-line-strong"
+                  className="pr-card flex min-h-[44px] items-center justify-between gap-2.5 bg-canvas/70 px-3 py-2 text-xs cursor-pointer hover:border-line-strong"
                 >
                   <span className="flex items-center gap-2.5">
                     <input
                       type="checkbox"
                       checked={checked}
                       onChange={() => toggleMvdCheck(selectedDate, task.id)}
-                      className="h-3.5 w-3.5 accent-primary"
+                      className="h-4 w-4 shrink-0 accent-primary"
                     />
                     <span className={checked ? 'line-through text-ink-muted' : 'text-ink'}>
                       {task.label}
@@ -461,12 +574,12 @@ export function TodayView() {
 
       {/* Main Split Deck */}
       <div
-        className={`grid grid-cols-1 gap-4 ${
-          hasRightColumn ? 'lg:grid-cols-[1.18fr_0.82fr]' : 'lg:grid-cols-1'
+        className={`grid grid-cols-1 gap-5 ${
+          hasRightColumn ? 'lg:grid-cols-[1.2fr_0.8fr]' : 'lg:grid-cols-1'
         }`}
       >
         {/* Left Panel: Weekly Reset + Daily Execution Blocks + 14-Day Heatmap */}
-        <section className="pr-panel p-4 space-y-4 sm:p-5">
+        <section className="pr-panel p-5 space-y-4">
           {showSundayMode && (
             <div className="pr-card border-boards/45 bg-boards-soft p-3 space-y-2">
               <div className="flex flex-wrap items-baseline justify-between gap-2">
@@ -536,21 +649,17 @@ export function TodayView() {
           )}
 
           <div className="flex flex-wrap items-center justify-between gap-2 pb-1">
-            <div className="flex flex-wrap items-baseline gap-2">
+            <div className="flex flex-wrap items-baseline gap-2.5">
               <h2 className="pr-heading-sm text-[15px] font-bold text-ink">
                 Daily Blocks
               </h2>
-              <span className="text-xs text-ink-muted">
-                {focusBlocks.length} focus
-                {recoveryBlocksCount > 0 ? ` · ${recoveryBlocksCount} break` : ''}
-                {' · '}
-                <span className="font-mono font-medium tabular-nums text-ink-secondary">
-                  {formatMinutesAsClock(dayTotals.totalStudyMin)} logged
-                </span>
+              <span className="text-xs text-ink-muted tabular-nums">
+                {completedBlocksCount}/{orderedBlocks.length} done ·{' '}
+                {formatMinutesAsClock(dayTotals.totalStudyMin)}
               </span>
             </div>
 
-            <div className="flex items-center gap-1.5">
+            <div className="flex items-center gap-1">
               <button
                 type="button"
                 onClick={() => {
@@ -558,20 +667,18 @@ export function TodayView() {
                   setConfirmDeleteId(null);
                 }}
                 aria-expanded={editingBlocks}
-                className={`pr-pill inline-flex items-center gap-1.5 border px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer ${
+                aria-label={editingBlocks ? 'Finish editing blocks' : 'Edit blocks'}
+                title={editingBlocks ? 'Done editing' : 'Edit, reorder, or remove blocks'}
+                className={`rounded-full p-2 transition-colors cursor-pointer ${
                   editingBlocks
-                    ? 'border-primary bg-primary font-semibold text-primary-ink'
-                    : 'border-line bg-surface-muted/60 text-ink-secondary hover:border-line-strong hover:text-ink'
+                    ? 'bg-primary text-primary-ink'
+                    : 'text-ink-muted hover:bg-surface-muted hover:text-ink'
                 }`}
               >
                 {editingBlocks ? (
-                  <>
-                    <Check className="h-3.5 w-3.5" aria-hidden="true" /> Done
-                  </>
+                  <Check className="h-3.5 w-3.5" aria-hidden="true" />
                 ) : (
-                  <>
-                    <Pencil className="h-3 w-3" aria-hidden="true" /> Edit
-                  </>
+                  <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
                 )}
               </button>
 
@@ -582,7 +689,7 @@ export function TodayView() {
                   setConfirmDeleteId(null);
                 }}
                 aria-expanded={addingBlock}
-                className="pr-pill inline-flex items-center gap-1 bg-primary px-3 py-1.5 text-xs font-semibold text-primary-ink transition-opacity hover:opacity-90 cursor-pointer"
+                className="pr-pill inline-flex items-center gap-1 bg-surface-muted px-3 py-1.5 text-xs font-semibold text-ink transition-colors hover:bg-primary hover:text-primary-ink cursor-pointer"
               >
                 {addingBlock ? (
                   <>
@@ -590,7 +697,7 @@ export function TodayView() {
                   </>
                 ) : (
                   <>
-                    <Plus className="h-3.5 w-3.5" aria-hidden="true" /> Add Block
+                    <Plus className="h-3.5 w-3.5" aria-hidden="true" /> Add
                   </>
                 )}
               </button>
@@ -743,7 +850,7 @@ export function TodayView() {
             </p>
           )}
 
-          <div className="space-y-2.5">
+          <div className="divide-y divide-line/80">
             {orderedBlocks.map((meta, idx) => {
               const block = getBlockLog(activeLog, meta.id);
               const isTimerForThis =
@@ -752,14 +859,13 @@ export function TodayView() {
               const pct = targetMin > 0 ? Math.min(100, (block.minutesLogged / targetMin) * 100) : 0;
               const isOnlyBlock = orderedBlocks.length <= 1;
               const isConfirmingDelete = confirmDeleteId === meta.id;
+              const isExpanded = expandedBlockId === meta.id || editingBlocks;
 
               return (
                 <article
                   key={meta.id}
-                  className={`rounded-2xl px-3.5 py-3.5 space-y-2.5 transition-colors ${
-                    block.completed
-                      ? 'bg-surface-muted/45 opacity-85'
-                      : 'bg-surface-muted/70'
+                  className={`py-3 first:pt-1 last:pb-1 space-y-2.5 transition-opacity ${
+                    block.completed && !isExpanded ? 'opacity-65' : ''
                   }`}
                 >
                   {editingBlocks && (
@@ -1018,78 +1124,98 @@ export function TodayView() {
                           </button>
                         </>
                       )}
-                    </div>
-                  </div>
-
-                  {/* Inputs Row */}
-                  <div className="flex flex-col gap-1.5 sm:flex-row sm:items-center">
-                    {!meta.isRecovery && (
-                      <select
-                        value={block.subject}
-                        onChange={(e) =>
-                          updateBlock(selectedDate, meta.id, {
-                            subject: e.target.value as Subject | '',
-                          })
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setExpandedBlockId((prev) => (prev === meta.id ? null : meta.id))
                         }
-                        aria-label={`${meta.title} category`}
-                        className="pr-control px-2 py-1 text-xs sm:w-40"
+                        aria-expanded={isExpanded}
+                        aria-label={isExpanded ? `Collapse ${meta.title}` : `Expand ${meta.title}`}
+                        className="rounded-full p-1.5 text-ink-muted hover:bg-surface-muted hover:text-ink transition-transform cursor-pointer"
                       >
-                        <option value="" className="bg-surface text-ink">
-                          Pick subject...
-                        </option>
-                        {ws.subjects.map((s) => (
-                          <option key={s} value={s} className="bg-surface text-ink">
-                            {s}
-                          </option>
-                        ))}
-                        {block.subject && !ws.subjects.includes(block.subject) && (
-                          <option value={block.subject} className="bg-surface text-ink">
-                            {block.subject}
-                          </option>
-                        )}
-                      </select>
-                    )}
-
-                    <input
-                      type="text"
-                      value={block.note}
-                      onChange={(e) =>
-                        updateBlock(selectedDate, meta.id, { note: e.target.value })
-                      }
-                      placeholder={
-                        meta.isRecovery
-                          ? 'What did you do? (walk, workout, rest...)'
-                          : 'What are you working on today?'
-                      }
-                      className="pr-control flex-1 px-2 py-1 text-xs placeholder:text-ink-muted"
-                    />
-
-                    <div className="flex items-center gap-1.5">
-                      <NumberInput
-                        min={0}
-                        max={600}
-                        step={5}
-                        fallback={0}
-                        value={block.minutesLogged}
-                        onCommit={(val) =>
-                          updateBlock(selectedDate, meta.id, { minutesLogged: val })
-                        }
-                        aria-label={`${meta.title} minutes logged`}
-                        className="pr-control w-16 px-2 py-1 text-right font-mono text-xs tabular-nums"
-                      />
-                      <span className="font-mono text-[11px] text-ink-secondary">min</span>
+                        <ChevronDown
+                          className={`h-4 w-4 transition-transform duration-150 ${
+                            isExpanded ? 'rotate-180' : ''
+                          }`}
+                          aria-hidden="true"
+                        />
+                      </button>
                     </div>
                   </div>
 
-                  {/* Progress rail */}
-                  <div className="pr-progress-track h-1.5 w-full bg-surface">
-                    <div
-                      style={{ width: `${pct}%` }}
-                      className={`h-full rounded-full transition-[width] duration-200 ${
-                        meta.isRecovery ? 'bg-recovery' : 'bg-primary'
-                      }`}
-                    />
-                  </div>
+                  {/* Subtle progress line only when progress exists */}
+                  {pct > 0 && (
+                    <div className="pr-progress-track h-[3px] w-full bg-surface-muted">
+                      <div
+                        style={{ width: `${pct}%` }}
+                        className={`h-full rounded-full transition-[width] duration-200 ${
+                          meta.isRecovery ? 'bg-recovery' : 'bg-primary'
+                        }`}
+                      />
+                    </div>
+                  )}
+
+                  {/* Collapsible Inputs Drawer (keeps default list super clean!) */}
+                  {isExpanded && !editingBlocks && (
+                    <div className="rounded-2xl bg-surface-muted/65 p-3 flex flex-col gap-2 sm:flex-row sm:items-center animate-soft-in">
+                      {!meta.isRecovery && (
+                        <select
+                          value={block.subject}
+                          onChange={(e) =>
+                            updateBlock(selectedDate, meta.id, {
+                              subject: e.target.value as Subject | '',
+                            })
+                          }
+                          aria-label={`${meta.title} category`}
+                          className="pr-control bg-surface px-2.5 py-1.5 text-xs sm:w-36"
+                        >
+                          <option value="" className="bg-surface text-ink">
+                            Category...
+                          </option>
+                          {ws.subjects.map((s) => (
+                            <option key={s} value={s} className="bg-surface text-ink">
+                              {s}
+                            </option>
+                          ))}
+                          {block.subject && !ws.subjects.includes(block.subject) && (
+                            <option value={block.subject} className="bg-surface text-ink">
+                              {block.subject}
+                            </option>
+                          )}
+                        </select>
+                      )}
+
+                      <input
+                        type="text"
+                        value={block.note}
+                        onChange={(e) =>
+                          updateBlock(selectedDate, meta.id, { note: e.target.value })
+                        }
+                        placeholder={
+                          meta.isRecovery
+                            ? 'Add a quick note (walk, workout, rest...)'
+                            : 'Add a quick note or focus task...'
+                        }
+                        className="pr-control bg-surface flex-1 px-2.5 py-1.5 text-xs placeholder:text-ink-muted"
+                      />
+
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <NumberInput
+                          min={0}
+                          max={600}
+                          step={5}
+                          fallback={0}
+                          value={block.minutesLogged}
+                          onCommit={(val) =>
+                            updateBlock(selectedDate, meta.id, { minutesLogged: val })
+                          }
+                          aria-label={`${meta.title} minutes logged`}
+                          className="pr-control bg-surface w-16 px-2 py-1.5 text-right font-mono text-xs tabular-nums"
+                        />
+                        <span className="text-xs text-ink-muted">min</span>
+                      </div>
+                    </div>
+                  )}
                 </article>
               );
             })}
@@ -1138,10 +1264,10 @@ export function TodayView() {
 
         {/* Right Stack: Session Desk + Tech Budget + Weekly Targets */}
         {hasRightColumn && (
-          <div className="flex flex-col gap-4">
+          <div className="flex flex-col gap-5">
             {/* Session & Practice Desk */}
             {features.showSessionDesk && (
-              <section className="pr-panel p-4 space-y-3 sm:p-5">
+              <section className="pr-panel p-5 space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2 pb-0.5">
                   <div className="flex flex-wrap items-baseline gap-2">
                     <h2 className="pr-heading-sm text-[15px] font-bold text-ink">
@@ -1157,31 +1283,29 @@ export function TodayView() {
                     </span>
                   </div>
 
-                  <div className="flex items-center gap-1.5">
+                  <div className="flex items-center gap-1">
                     <button
                       type="button"
                       onClick={() => setEditingSessionDesk((v) => !v)}
                       aria-expanded={editingSessionDesk}
-                      className={`pr-pill inline-flex items-center gap-1 border px-2.5 py-1 text-xs font-medium transition-colors cursor-pointer ${
+                      aria-label={editingSessionDesk ? 'Done editing sessions' : 'Configure session limits'}
+                      title={editingSessionDesk ? 'Done' : 'Configure limits & labels'}
+                      className={`rounded-full p-2 transition-colors cursor-pointer ${
                         editingSessionDesk
-                          ? 'border-primary bg-primary font-semibold text-primary-ink'
-                          : 'border-line bg-surface-muted/60 text-ink-secondary hover:border-line-strong hover:text-ink'
+                          ? 'bg-primary text-primary-ink'
+                          : 'text-ink-muted hover:bg-surface-muted hover:text-ink'
                       }`}
                     >
                       {editingSessionDesk ? (
-                        <>
-                          <Check className="h-3.5 w-3.5" aria-hidden="true" /> Done
-                        </>
+                        <Check className="h-3.5 w-3.5" aria-hidden="true" />
                       ) : (
-                        <>
-                          <Pencil className="h-3 w-3" aria-hidden="true" /> Edit
-                        </>
+                        <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
                       )}
                     </button>
                     <button
                       type="button"
                       onClick={() => openQuickLog('lecture')}
-                      className="pr-pill inline-flex items-center gap-1 bg-primary px-3 py-1 text-xs font-semibold text-primary-ink hover:opacity-90 cursor-pointer"
+                      className="pr-pill inline-flex items-center gap-1 bg-surface-muted px-3 py-1.5 text-xs font-semibold text-ink hover:bg-primary hover:text-primary-ink transition-colors cursor-pointer"
                     >
                       <Plus className="h-3.5 w-3.5" aria-hidden="true" /> Log
                     </button>
@@ -1316,18 +1440,9 @@ export function TodayView() {
                 )}
 
                 {activeLog.pwLectures.length === 0 ? (
-                  <div className="rounded-2xl bg-surface-muted/65 px-4 py-5 text-center">
-                    <p className="text-xs text-ink-muted">
-                      No {ws.sessionPlural.toLowerCase()} logged for this date yet.
-                    </p>
-                    <button
-                      type="button"
-                      onClick={() => openQuickLog('lecture')}
-                      className="pr-pill mt-3 inline-flex items-center gap-1.5 bg-primary px-4 py-1.5 text-xs font-semibold text-primary-ink hover:opacity-90 cursor-pointer"
-                    >
-                      <Plus className="h-3.5 w-3.5" /> Log First {ws.sessionSingular}
-                    </button>
-                  </div>
+                  <p className="rounded-2xl bg-surface-muted/55 px-4 py-4 text-center text-xs text-ink-muted">
+                    No {ws.sessionPlural.toLowerCase()} logged today.
+                  </p>
                 ) : (
                   <div className="divide-y divide-line">
                     {activeLog.pwLectures.map((lec) => (
@@ -1335,15 +1450,16 @@ export function TodayView() {
                         <div className="flex items-start justify-between gap-2">
                           <div>
                             <p className="text-xs font-semibold text-ink">{lec.chapter}</p>
-                            <p className="font-mono text-[11px] text-ink-secondary">
-                              {lec.subject} · {lec.topic} · {lec.durationMin}m
+                            <p className="text-[11px] text-ink-muted">
+                              {lec.subject} · {lec.topic} ·{' '}
+                              <span className="font-mono tabular-nums">{lec.durationMin}m</span>
                             </p>
                           </div>
                           <button
                             type="button"
                             onClick={() => deletePwLecture(selectedDate, lec.id)}
                             aria-label={`Remove ${lec.chapter}`}
-                            className="pr-btn-radius p-1 text-ink-muted hover:text-alert cursor-pointer"
+                            className="rounded-full p-1 text-ink-muted hover:text-alert cursor-pointer"
                           >
                             <Trash2 className="h-3.5 w-3.5" />
                           </button>
@@ -1370,7 +1486,7 @@ export function TodayView() {
                               }
                               className="h-3.5 w-3.5 accent-primary"
                             />
-                            <span className={lec.dppSolved ? 'font-semibold text-primary' : ''}>
+                            <span className={lec.dppSolved ? 'font-semibold text-ink' : ''}>
                               {ws.pairCheck2Label}
                             </span>
                           </label>
@@ -1379,41 +1495,25 @@ export function TodayView() {
                     ))}
                   </div>
                 )}
-
-                <div className="flex items-center justify-between border-t border-line pt-2 font-mono text-[11px]">
-                  <button
-                    type="button"
-                    onClick={() => openQuickLog('lecture')}
-                    className="text-primary hover:underline cursor-pointer"
-                  >
-                    + Log {ws.sessionSingular}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => openQuickLog('error')}
-                    className="text-ink-secondary hover:text-ink hover:underline cursor-pointer"
-                  >
-                    + {ws.errorLogTitle}
-                  </button>
-                </div>
               </section>
             )}
 
             {/* Customizable Daily Limit Trackers */}
             {features.showTechBudget && (
-              <section className="pr-panel p-4 space-y-3 sm:p-5">
+              <section className="pr-panel p-5 space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2 pb-0.5">
                   <div className="flex flex-wrap items-baseline gap-2">
                     <h2 className="pr-heading-sm text-[15px] font-bold text-ink">
                       {budgetTrackers.length === 1 ? budgetTrackers[0].label : 'Daily Limits'}
                     </h2>
-                    <span className="text-xs text-ink-muted">
-                      {budgetTrackers.length}{' '}
-                      {budgetTrackers.length === 1 ? 'tracker' : 'trackers'}
-                    </span>
+                    {budgetTrackers.length > 1 && (
+                      <span className="text-xs text-ink-muted">
+                        {budgetTrackers.length}
+                      </span>
+                    )}
                   </div>
 
-                  <div className="flex items-center gap-1.5">
+                  <div className="flex items-center gap-1">
                     <button
                       type="button"
                       onClick={() => {
@@ -1421,20 +1521,18 @@ export function TodayView() {
                         setConfirmDeleteTrackerId(null);
                       }}
                       aria-expanded={editingTrackers}
-                      className={`pr-pill inline-flex items-center gap-1 border px-2.5 py-1 text-xs font-medium transition-colors cursor-pointer ${
+                      aria-label={editingTrackers ? 'Done editing trackers' : 'Edit trackers'}
+                      title={editingTrackers ? 'Done' : 'Edit or remove trackers'}
+                      className={`rounded-full p-2 transition-colors cursor-pointer ${
                         editingTrackers
-                          ? 'border-primary bg-primary font-semibold text-primary-ink'
-                          : 'border-line bg-surface-muted/60 text-ink-secondary hover:border-line-strong hover:text-ink'
+                          ? 'bg-primary text-primary-ink'
+                          : 'text-ink-muted hover:bg-surface-muted hover:text-ink'
                       }`}
                     >
                       {editingTrackers ? (
-                        <>
-                          <Check className="h-3.5 w-3.5" aria-hidden="true" /> Done
-                        </>
+                        <Check className="h-3.5 w-3.5" aria-hidden="true" />
                       ) : (
-                        <>
-                          <Pencil className="h-3 w-3" aria-hidden="true" /> Edit
-                        </>
+                        <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
                       )}
                     </button>
                     <button
@@ -1444,7 +1542,7 @@ export function TodayView() {
                         setConfirmDeleteTrackerId(null);
                       }}
                       aria-expanded={addingTracker}
-                      className="pr-pill inline-flex items-center gap-1 bg-primary px-3 py-1 text-xs font-semibold text-primary-ink hover:opacity-90 cursor-pointer"
+                      className="pr-pill inline-flex items-center gap-1 bg-surface-muted px-3 py-1.5 text-xs font-semibold text-ink hover:bg-primary hover:text-primary-ink transition-colors cursor-pointer"
                     >
                       {addingTracker ? (
                         <>
@@ -1695,13 +1793,13 @@ export function TodayView() {
                           </p>
                         )}
 
-                        <div className="flex flex-wrap items-center gap-1.5">
+                        <div className="flex flex-wrap items-center gap-1">
                           {[trk.stepMin, trk.stepMin * 2].map((m) => (
                             <button
                               key={m}
                               type="button"
                               onClick={() => adjustTrackerMinutes(selectedDate, trk.id, m)}
-                              className="pr-pill border border-line bg-surface-muted/70 px-3 py-1 font-mono text-xs tabular-nums text-ink hover:border-line-strong hover:bg-surface-muted cursor-pointer"
+                              className="pr-pill bg-surface-muted px-2.5 py-1 font-mono text-xs tabular-nums text-ink hover:bg-primary hover:text-primary-ink transition-colors cursor-pointer"
                             >
                               +{m}m
                             </button>
@@ -1709,7 +1807,7 @@ export function TodayView() {
                           <button
                             type="button"
                             onClick={() => adjustTrackerMinutes(selectedDate, trk.id, -trk.stepMin)}
-                            className="pr-pill border border-line bg-surface-muted/70 px-3 py-1 font-mono text-xs tabular-nums text-ink hover:border-line-strong hover:bg-surface-muted cursor-pointer"
+                            className="pr-pill px-2.5 py-1 font-mono text-xs tabular-nums text-ink-secondary hover:bg-surface-muted hover:text-ink transition-colors cursor-pointer"
                           >
                             -{trk.stepMin}m
                           </button>
@@ -1824,6 +1922,12 @@ export function TodayView() {
             )}
           </div>
         )}
+      </div>
+
+      {/* Scheduled Sprint Tasks (with Recharge Day toggle) & 7-Day Habit Matrix */}
+      <div className="grid grid-cols-1 gap-5 items-start xl:grid-cols-[0.88fr_1.42fr]">
+        <TodayScheduledTasks />
+        <HabitChecklistPanel />
       </div>
     </div>
   );

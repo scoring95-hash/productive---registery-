@@ -172,7 +172,7 @@ const WORKSPACE_TOOLS = [
           description: 'main12 for primary focus, bridgeOrBacklog for revision/backlog, langPe for bonus track.',
         },
         notesRevised: { type: 'boolean', description: 'Whether notes were revised.' },
-        dppSolved: { type: 'boolean', description: 'Whether practice problems/DPP were solved.' },
+        dppSolved: { type: 'boolean', description: 'Whether practice problems or exercises were completed.' },
       },
       required: ['subject', 'chapter', 'topic', 'durationMin'],
     },
@@ -200,6 +200,27 @@ const WORKSPACE_TOOLS = [
   },
   {
     type: 'function' as const,
+    name: 'addGoalItem',
+    description: 'Propose adding a daily, weekly, or monthly goal to the Overview Goals tracker.',
+    parameters: {
+      type: 'object',
+      properties: {
+        title: { type: 'string', description: 'Short, measurable goal title.' },
+        horizon: {
+          type: 'string',
+          enum: ['daily', 'weekly', 'monthly'],
+          description: 'Time horizon for the goal.',
+        },
+        subject: { type: 'string', description: 'Optional subject or category.' },
+        dueDate: { type: 'string', description: 'Optional due date in YYYY-MM-DD format.' },
+        targetValue: { type: 'number', description: 'Optional numeric target (e.g. 5).' },
+        unit: { type: 'string', description: 'Optional unit (e.g. chapters, hours, tests).' },
+      },
+      required: ['title', 'horizon'],
+    },
+  },
+  {
+    type: 'function' as const,
     name: 'addErrorLogEntry',
     description: 'Propose logging a mistake, misconception, or lesson learned into the Error Log.',
     parameters: {
@@ -223,7 +244,7 @@ const WORKSPACE_TOOLS = [
       properties: {
         subject: { type: 'string', description: 'Subject name.' },
         chapter: { type: 'string', description: 'Chapter or topic.' },
-        level: { type: 'string', description: 'Difficulty label (e.g. Board, JEE Main, Advanced).' },
+        level: { type: 'string', description: 'Difficulty label (e.g. Core, Intermediate, Advanced).' },
         question: { type: 'string', description: 'Clear active-recall prompt.' },
         answer: { type: 'string', description: 'Concise, accurate answer.' },
         formulaCue: { type: 'string', description: 'Optional formula, hint, or memory cue.' },
@@ -239,7 +260,7 @@ const WORKSPACE_TOOLS = [
       type: 'object',
       properties: {
         title: { type: 'string', description: 'Name of the test or checkpoint.' },
-        type: { type: 'string', description: 'Type such as PW Milestone, JEE Mock, School Test.' },
+        type: { type: 'string', description: 'Type such as Checkpoint, Mock Test, Review.' },
         scope: { type: 'string', description: 'Syllabus or chapters covered.' },
         scheduledDate: { type: 'string', description: 'Date in YYYY-MM-DD format.' },
       },
@@ -279,6 +300,8 @@ function summarizeProposedAction(name: string, args: Record<string, unknown>): s
       return `Log ${args.durationMin ?? 60}m ${args.subject ?? ''} session: ${args.topic ?? args.chapter ?? 'Study session'}`;
     case 'addChapterItem':
       return `Add roadmap item "${args.title ?? 'Untitled'}" (${args.subject ?? 'General'} · ${args.status ?? 'Backlog'})`;
+    case 'addGoalItem':
+      return `Add ${args.horizon ?? 'daily'} goal "${args.title ?? 'Untitled'}"`;
     case 'addErrorLogEntry':
       return `Add Error Log entry (${args.subject ?? 'General'} · ${args.chapter ?? ''})`;
     case 'addGrillCard':
@@ -397,7 +420,7 @@ async function startServer() {
         'You are the built-in AI assistant inside Productive Registry.',
         modeGuidance[selectedMode],
         'Format responses cleanly with short paragraphs, bold labels, or bullet points so they are effortless to scan.',
-        'When the user asks to log a session, add a roadmap chapter/task, record an error/mistake, create a Grill Me flashcard, schedule a test, toggle MVD mode, or update Tech/AI minutes, call the matching tool function.',
+        'When the user asks to log a session, add a roadmap chapter/task, add a daily/weekly/monthly goal, record an error/mistake, create a Grill Me flashcard, schedule a test, toggle MVD mode, or update Tech/AI minutes, call the matching tool function.',
         'Every tool call is shown to the user as a confirmation card before executing.',
         dryRun
           ? 'Dry-Run Mode is ON: clearly mention that proposed actions are previews and will not be applied unless the user switches Dry-Run off or clicks Confirm.'
@@ -807,6 +830,528 @@ async function startServer() {
         takeaways: Array.isArray(parsed.takeaways) ? parsed.takeaways : [],
         flashcards: Array.isArray(parsed.flashcards) ? parsed.flashcards : [],
         tasks: Array.isArray(parsed.tasks) ? parsed.tasks : [],
+      });
+    } catch (err) {
+      res.status(getErrorStatus(err)).json({ error: formatErrorMessage(err) });
+    }
+  });
+
+  // 5. Smart AI Importer: extract full execution plans (meta, budget, recharge dates, habits, chapters w/ units, weekly roadmap, dated tasks, goals & milestones)
+  app.post('/api/ai/import-plan', async (req: Request, res: Response) => {
+    try {
+      const { text, defaultSubjects, todayDate } = req.body ?? {};
+      if (typeof text !== 'string' || text.trim().length < 5) {
+        res.status(400).json({
+          error: 'Paste a roadmap, syllabus, monthly plan, or list of daily, weekly, or monthly goals.',
+        });
+        return;
+      }
+
+      const safeText = text.trim().slice(0, 28000);
+      const subjectsHint = Array.isArray(defaultSubjects)
+        ? defaultSubjects.filter((s): s is string => typeof s === 'string').slice(0, 20).join(', ')
+        : '';
+      const dateHint =
+        typeof todayDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(todayDate)
+          ? todayDate
+          : new Date().toISOString().slice(0, 10);
+
+      const ai = getGeminiClient();
+      const interaction = await ai.interactions.create({
+        model: MODEL_FAST,
+        input: [
+          `Today's date: ${dateHint}`,
+          subjectsHint ? `Existing workspace subjects/categories: ${subjectsHint}` : '',
+          `Parse the user's execution plan, syllabus, or goal list below into complete structured workspace JSON.`,
+          `Rules:`,
+          `- planMeta: extract monthLabel, startDate, endDate (YYYY-MM-DD), goal, source, paceRule, motto, dailyStudyHours, rechargeDayHours, greenZoneMin, and activeHabitBoxes if mentioned. Omit missing fields.`,
+          `- budgetPlan: extract regularDays, regularHours, rechargeDays, rechargeHours, plannedHours, bufferHours, coreHours, bonusHours if an hour budget is present.`,
+          `- rechargeDates: extract any protected rest/recharge/reset dates as YYYY-MM-DD strings.`,
+          `- habits: extract numbered or listed daily habits (label + optional short detail).`,
+          `- chapters: extract syllabus/roadmap items. Set planGroup to "core" (finish completely), "recap" (selected/recap only), "oneshot" (one-shot/revision videos), or "deferred" (later/phase 3/0h now). Extract totalUnits (lecture/module count), plannedHours, weekTag (e.g. "W1", "W2–W3"), and targetWindow (e.g. "Aug", "Late May"). Set status to "Done" only if explicitly marked done.`,
+          `- weeklyPlans: extract weekly roadmap chunks (label like "W1" or "D29–31", startDate, endDate, targetHours, habitTarget, summary).`,
+          `- scheduledTasks: extract day-by-day dated tasks split by slot (e.g. "AM", "PM", "Eve"). Convert dates using the plan's month/year. Mark done: true only if explicitly marked Done. Mark isRest: true if a slot is explicitly OFF/rest.`,
+          `- goals: extract daily/weekly/monthly goals not already modeled as chapters or single-day tasks.`,
+          `- milestones: extract dated exams, mock tests, pass gates, or checkpoints.`,
+          `- Do not invent filler items. Stay faithful to the user's input.`,
+          `User Input:\n${safeText}`,
+        ]
+          .filter(Boolean)
+          .join('\n\n'),
+        system_instruction:
+          'You convert raw monthly/weekly/daily plans, syllabi, habit rules, and sprint schedules into clean, accurate structured JSON for Productive Registry. Never fabricate items that are not in the text.',
+        generation_config: { thinking_level: 'low' },
+        store: false,
+        response_format: {
+          type: 'text',
+          mime_type: 'application/json',
+          schema: {
+            type: 'object',
+            properties: {
+              summary: { type: 'string' },
+              planMeta: {
+                type: 'object',
+                properties: {
+                  monthLabel: { type: 'string' },
+                  startDate: { type: 'string' },
+                  endDate: { type: 'string' },
+                  goal: { type: 'string' },
+                  source: { type: 'string' },
+                  paceRule: { type: 'string' },
+                  motto: { type: 'string' },
+                  dailyStudyHours: { type: 'number' },
+                  rechargeDayHours: { type: 'number' },
+                  greenZoneMin: { type: 'integer' },
+                  activeHabitBoxes: { type: 'integer' },
+                },
+              },
+              budgetPlan: {
+                type: 'object',
+                properties: {
+                  regularDays: { type: 'integer' },
+                  regularHours: { type: 'number' },
+                  rechargeDays: { type: 'integer' },
+                  rechargeHours: { type: 'number' },
+                  plannedHours: { type: 'number' },
+                  bufferHours: { type: 'number' },
+                  coreHours: { type: 'number' },
+                  bonusHours: { type: 'number' },
+                },
+              },
+              rechargeDates: {
+                type: 'array',
+                items: { type: 'string' },
+              },
+              habits: {
+                type: 'array',
+                items: {
+                  type: 'object',
+                  properties: {
+                    label: { type: 'string' },
+                    detail: { type: 'string' },
+                  },
+                  required: ['label'],
+                },
+              },
+              chapters: {
+                type: 'array',
+                items: {
+                  type: 'object',
+                  properties: {
+                    title: { type: 'string' },
+                    subject: { type: 'string' },
+                    classLevel: { type: 'integer', enum: [11, 12] },
+                    status: {
+                      type: 'string',
+                      enum: ['Done', 'Needs Practice', 'Priority Pending', 'Backlog'],
+                    },
+                    planGroup: {
+                      type: 'string',
+                      enum: ['core', 'recap', 'oneshot', 'deferred'],
+                    },
+                    totalUnits: { type: 'integer' },
+                    plannedHours: { type: 'number' },
+                    weekTag: { type: 'string' },
+                    targetWindow: { type: 'string' },
+                    isBridge: { type: 'boolean' },
+                    highRoi: { type: 'boolean' },
+                    notes: { type: 'string' },
+                  },
+                  required: ['title', 'subject', 'status'],
+                },
+              },
+              weeklyPlans: {
+                type: 'array',
+                items: {
+                  type: 'object',
+                  properties: {
+                    label: { type: 'string' },
+                    startDate: { type: 'string' },
+                    endDate: { type: 'string' },
+                    targetHours: { type: 'number' },
+                    habitTarget: { type: 'integer' },
+                    summary: { type: 'string' },
+                  },
+                  required: ['label', 'summary'],
+                },
+              },
+              scheduledTasks: {
+                type: 'array',
+                items: {
+                  type: 'object',
+                  properties: {
+                    date: { type: 'string' },
+                    slot: { type: 'string' },
+                    title: { type: 'string' },
+                    hours: { type: 'number' },
+                    done: { type: 'boolean' },
+                    isRest: { type: 'boolean' },
+                  },
+                  required: ['date', 'slot', 'title'],
+                },
+              },
+              goals: {
+                type: 'array',
+                items: {
+                  type: 'object',
+                  properties: {
+                    horizon: { type: 'string', enum: ['daily', 'weekly', 'monthly'] },
+                    title: { type: 'string' },
+                    subject: { type: 'string' },
+                    dueDate: { type: 'string' },
+                    targetValue: { type: 'number' },
+                    unit: { type: 'string' },
+                  },
+                  required: ['horizon', 'title'],
+                },
+              },
+              milestones: {
+                type: 'array',
+                items: {
+                  type: 'object',
+                  properties: {
+                    title: { type: 'string' },
+                    type: { type: 'string' },
+                    scope: { type: 'string' },
+                    scheduledDate: { type: 'string' },
+                  },
+                  required: ['title', 'scheduledDate'],
+                },
+              },
+            },
+            required: ['summary', 'chapters', 'goals', 'milestones'],
+          },
+        },
+      });
+
+      const isDate = (v: unknown): v is string =>
+        typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v);
+      const posNum = (v: unknown, max = 5000): number | undefined =>
+        typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= max ? v : undefined;
+
+      const parsed = safeJsonParse<Record<string, unknown>>(interaction.output_text, {});
+
+      const fallbackSubject =
+        Array.isArray(defaultSubjects) && typeof defaultSubjects[0] === 'string'
+          ? defaultSubjects[0]
+          : 'General';
+
+      const rawMeta = parsed.planMeta && typeof parsed.planMeta === 'object'
+        ? (parsed.planMeta as Record<string, unknown>)
+        : null;
+      const planMeta = rawMeta
+        ? {
+            monthLabel: typeof rawMeta.monthLabel === 'string' && rawMeta.monthLabel.trim() ? rawMeta.monthLabel.trim().slice(0, 80) : undefined,
+            startDate: isDate(rawMeta.startDate) ? rawMeta.startDate : undefined,
+            endDate: isDate(rawMeta.endDate) ? rawMeta.endDate : undefined,
+            goal: typeof rawMeta.goal === 'string' && rawMeta.goal.trim() ? rawMeta.goal.trim().slice(0, 180) : undefined,
+            source: typeof rawMeta.source === 'string' && rawMeta.source.trim() ? rawMeta.source.trim().slice(0, 160) : undefined,
+            paceRule: typeof rawMeta.paceRule === 'string' && rawMeta.paceRule.trim() ? rawMeta.paceRule.trim().slice(0, 140) : undefined,
+            motto: typeof rawMeta.motto === 'string' && rawMeta.motto.trim() ? rawMeta.motto.trim().slice(0, 140) : undefined,
+            dailyStudyHours: posNum(rawMeta.dailyStudyHours, 24),
+            rechargeDayHours: posNum(rawMeta.rechargeDayHours, 24),
+            greenZoneMin: posNum(rawMeta.greenZoneMin, 50) !== undefined ? Math.round(posNum(rawMeta.greenZoneMin, 50)!) : undefined,
+            activeHabitBoxes: posNum(rawMeta.activeHabitBoxes, 5000) !== undefined ? Math.round(posNum(rawMeta.activeHabitBoxes, 5000)!) : undefined,
+          }
+        : undefined;
+      const hasMeta = Boolean(
+        planMeta && Object.values(planMeta).some((v) => v !== undefined)
+      );
+
+      const rawBudget = parsed.budgetPlan && typeof parsed.budgetPlan === 'object'
+        ? (parsed.budgetPlan as Record<string, unknown>)
+        : null;
+      const budgetPlan =
+        rawBudget && posNum(rawBudget.plannedHours, 5000) !== undefined
+          ? {
+              regularDays: Math.round(posNum(rawBudget.regularDays, 366) ?? 0),
+              regularHours: posNum(rawBudget.regularHours, 24) ?? 0,
+              rechargeDays: Math.round(posNum(rawBudget.rechargeDays, 366) ?? 0),
+              rechargeHours: posNum(rawBudget.rechargeHours, 24) ?? 0,
+              plannedHours: posNum(rawBudget.plannedHours, 5000) ?? 0,
+              bufferHours: posNum(rawBudget.bufferHours, 5000) ?? 0,
+              coreHours: posNum(rawBudget.coreHours, 5000),
+              bonusHours: posNum(rawBudget.bonusHours, 5000),
+            }
+          : undefined;
+
+      const rechargeDates = Array.isArray(parsed.rechargeDates)
+        ? Array.from(new Set(parsed.rechargeDates.filter(isDate))).sort().slice(0, 31)
+        : [];
+
+      const habits = (Array.isArray(parsed.habits) ? parsed.habits : [])
+        .filter((h): h is Record<string, unknown> => Boolean(h) && typeof h === 'object' && typeof (h as Record<string, unknown>).label === 'string')
+        .slice(0, 20)
+        .map((h) => ({
+          label: String(h.label).trim().slice(0, 60),
+          detail: typeof h.detail === 'string' && h.detail.trim() ? h.detail.trim().slice(0, 100) : undefined,
+        }))
+        .filter((h) => h.label.length > 0);
+
+      const validStatuses = new Set(['Done', 'Needs Practice', 'Priority Pending', 'Backlog']);
+      const validPlanGroups = new Set(['core', 'recap', 'oneshot', 'deferred']);
+      const chapters = (Array.isArray(parsed.chapters) ? parsed.chapters : [])
+        .filter((c): c is Record<string, unknown> => Boolean(c) && typeof c === 'object' && typeof (c as Record<string, unknown>).title === 'string')
+        .slice(0, 50)
+        .map((c) => {
+          const units = posNum(c.totalUnits, 500);
+          return {
+            title: String(c.title).trim().slice(0, 140),
+            subject:
+              typeof c.subject === 'string' && c.subject.trim()
+                ? c.subject.trim().slice(0, 60)
+                : fallbackSubject,
+            classLevel: Number(c.classLevel) === 11 ? (11 as const) : (12 as const),
+            status:
+              typeof c.status === 'string' && validStatuses.has(c.status)
+                ? (c.status as 'Done' | 'Needs Practice' | 'Priority Pending' | 'Backlog')
+                : ('Priority Pending' as const),
+            planGroup:
+              typeof c.planGroup === 'string' && validPlanGroups.has(c.planGroup)
+                ? (c.planGroup as 'core' | 'recap' | 'oneshot' | 'deferred')
+                : undefined,
+            totalUnits: units !== undefined && units >= 1 ? Math.round(units) : undefined,
+            completedUnits: c.status === 'Done' && units !== undefined ? Math.round(units) : 0,
+            plannedHours: posNum(c.plannedHours, 500),
+            weekTag: typeof c.weekTag === 'string' && c.weekTag.trim() ? c.weekTag.trim().slice(0, 32) : undefined,
+            targetWindow: typeof c.targetWindow === 'string' && c.targetWindow.trim() ? c.targetWindow.trim().slice(0, 40) : undefined,
+            isBridge: Boolean(c.isBridge),
+            highRoi: Boolean(c.highRoi),
+            notes: typeof c.notes === 'string' && c.notes.trim() ? c.notes.trim().slice(0, 240) : undefined,
+          };
+        })
+        .filter((c) => c.title.length > 0);
+
+      const weeklyPlans = (Array.isArray(parsed.weeklyPlans) ? parsed.weeklyPlans : [])
+        .filter((w): w is Record<string, unknown> => Boolean(w) && typeof w === 'object' && typeof (w as Record<string, unknown>).label === 'string')
+        .slice(0, 16)
+        .map((w) => ({
+          label: String(w.label).trim().slice(0, 40),
+          startDate: isDate(w.startDate) ? w.startDate : undefined,
+          endDate: isDate(w.endDate) ? w.endDate : undefined,
+          targetHours: posNum(w.targetHours, 200),
+          habitTarget: posNum(w.habitTarget, 500) !== undefined ? Math.round(posNum(w.habitTarget, 500)!) : undefined,
+          summary: typeof w.summary === 'string' ? w.summary.trim().slice(0, 260) : '',
+          done: false,
+        }))
+        .filter((w) => w.label.length > 0);
+
+      const scheduledTasks = (Array.isArray(parsed.scheduledTasks) ? parsed.scheduledTasks : [])
+        .filter((t): t is Record<string, unknown> => Boolean(t) && typeof t === 'object' && isDate((t as Record<string, unknown>).date) && typeof (t as Record<string, unknown>).title === 'string')
+        .slice(0, 100)
+        .map((t) => ({
+          date: t.date as string,
+          slot: typeof t.slot === 'string' && t.slot.trim() ? t.slot.trim().slice(0, 24) : 'Task',
+          title: String(t.title).trim().slice(0, 180),
+          hours: posNum(t.hours, 24),
+          done: Boolean(t.done),
+          isRest: Boolean(t.isRest),
+        }))
+        .filter((t) => t.title.length > 0);
+
+      const validHorizons = new Set(['daily', 'weekly', 'monthly']);
+      const goals = (Array.isArray(parsed.goals) ? parsed.goals : [])
+        .filter((g): g is Record<string, unknown> => Boolean(g) && typeof g === 'object' && typeof (g as Record<string, unknown>).title === 'string')
+        .slice(0, 30)
+        .map((g) => ({
+          horizon:
+            typeof g.horizon === 'string' && validHorizons.has(g.horizon)
+              ? (g.horizon as 'daily' | 'weekly' | 'monthly')
+              : ('daily' as const),
+          title: String(g.title).trim().slice(0, 160),
+          subject:
+            typeof g.subject === 'string' && g.subject.trim()
+              ? g.subject.trim().slice(0, 60)
+              : undefined,
+          dueDate: isDate(g.dueDate) ? g.dueDate : undefined,
+          targetValue: posNum(g.targetValue, 10000),
+          unit:
+            typeof g.unit === 'string' && g.unit.trim() ? g.unit.trim().slice(0, 30) : undefined,
+        }))
+        .filter((g) => g.title.length > 0);
+
+      const milestones = (Array.isArray(parsed.milestones) ? parsed.milestones : [])
+        .filter((m): m is Record<string, unknown> => Boolean(m) && typeof m === 'object' && typeof (m as Record<string, unknown>).title === 'string')
+        .slice(0, 15)
+        .map((m) => ({
+          title: String(m.title).trim().slice(0, 140),
+          type:
+            typeof m.type === 'string' && m.type.trim() ? m.type.trim().slice(0, 40) : 'Checkpoint',
+          scope:
+            typeof m.scope === 'string' && m.scope.trim()
+              ? m.scope.trim().slice(0, 160)
+              : 'Selected topics',
+          scheduledDate: isDate(m.scheduledDate) ? m.scheduledDate : dateHint,
+        }))
+        .filter((m) => m.title.length > 0);
+
+      const countsSummary = [
+        chapters.length > 0 ? `${chapters.length} roadmap` : null,
+        habits.length > 0 ? `${habits.length} habits` : null,
+        weeklyPlans.length > 0 ? `${weeklyPlans.length} weeks` : null,
+        scheduledTasks.length > 0 ? `${scheduledTasks.length} daily tasks` : null,
+        rechargeDates.length > 0 ? `${rechargeDates.length} recharge days` : null,
+        goals.length > 0 ? `${goals.length} goals` : null,
+        milestones.length > 0 ? `${milestones.length} milestones` : null,
+      ].filter(Boolean);
+
+      res.json({
+        summary:
+          typeof parsed.summary === 'string' && parsed.summary.trim()
+            ? parsed.summary.trim()
+            : countsSummary.length > 0
+              ? `Extracted ${countsSummary.join(', ')}.`
+              : 'No structured items found.',
+        planMeta: hasMeta ? planMeta : undefined,
+        budgetPlan,
+        rechargeDates,
+        habits,
+        chapters,
+        weeklyPlans,
+        scheduledTasks,
+        goals,
+        milestones,
+      });
+    } catch (err) {
+      res.status(getErrorStatus(err)).json({ error: formatErrorMessage(err) });
+    }
+  });
+
+  // 6. One-Click AI Catch-Up & Pace Assessment
+  app.post('/api/ai/catchup', async (req: Request, res: Response) => {
+    try {
+      const { snapshot } = req.body ?? {};
+      if (!snapshot || typeof snapshot !== 'object') {
+        res.status(400).json({ error: 'Workspace snapshot is required for catch-up analysis.' });
+        return;
+      }
+
+      const compactJson = JSON.stringify(snapshot).slice(0, 16000);
+      const ai = getGeminiClient();
+
+      const interaction = await ai.interactions.create({
+        model: MODEL_FAST,
+        input: [
+          `Analyze this user's complete live workspace state and give them an honest, calm, crystal-clear catch-up briefing answering two questions:`,
+          `1. "Where am I right now?" (summarize progress across roadmap, daily/weekly/monthly goals, focus hours, and streak)`,
+          `2. "Am I on the right pace?" (evaluate hours vs targets, remaining priority items, goal completion, and upcoming milestone dates)`,
+          `If present in the snapshot, also factor in planMeta, budgetPlan (logged vs planned/available hours & buffer), rechargeDates / isRechargeDayToday (do not penalize protected rest days), habitSummary (active-box score & green zone), weeklyPlans, scheduledTasksToday, and chaptersWithUnits (completedUnits/totalUnits).`,
+          `Be encouraging yet truthful — never sugarcoat if behind, and never panic if slightly behind. Reference real numbers and item titles from the data.`,
+          `Live Workspace Snapshot:\n${compactJson}`,
+        ].join('\n\n'),
+        system_instruction:
+          'You are an executive study & productivity pace coach inside Productive Registry. Deliver sharp, calm, accurate catch-up summaries and pace verdicts strictly grounded in the provided JSON metrics.',
+        generation_config: { thinking_level: 'low' },
+        store: false,
+        response_format: {
+          type: 'text',
+          mime_type: 'application/json',
+          schema: {
+            type: 'object',
+            properties: {
+              paceStatus: {
+                type: 'string',
+                enum: ['ahead', 'on_track', 'slightly_behind', 'behind'],
+              },
+              paceLabel: {
+                type: 'string',
+                description: 'Short 2-3 word label like "On Track", "Ahead of Pace", "Slightly Behind", or "Needs Catch-Up".',
+              },
+              paceScore: {
+                type: 'integer',
+                description: '0 to 100 honest pace readiness score based on hours, roadmap progress, goals, and streak.',
+              },
+              headline: {
+                type: 'string',
+                description: 'One sharp sentence answering whether they are on pace.',
+              },
+              whereYouAreNow: {
+                type: 'string',
+                description: '2-3 crisp sentences summarizing current standing across roadmap, goals, and focus hours.',
+              },
+              paceReason: {
+                type: 'string',
+                description: '1-2 sentences explaining the main reason for the pace verdict using real numbers.',
+              },
+              nextMoves: {
+                type: 'array',
+                items: { type: 'string' },
+                description: '3 concrete, prioritized next actions naming real chapters, blocks, or goals.',
+              },
+              riskAlerts: {
+                type: 'array',
+                items: { type: 'string' },
+                description: 'Up to 2 watch-outs (upcoming test, open error reviews, overdue goals). Empty array if none.',
+              },
+            },
+            required: [
+              'paceStatus',
+              'paceLabel',
+              'paceScore',
+              'headline',
+              'whereYouAreNow',
+              'paceReason',
+              'nextMoves',
+              'riskAlerts',
+            ],
+          },
+        },
+      });
+
+      const parsed = safeJsonParse<{
+        paceStatus?: string;
+        paceLabel?: string;
+        paceScore?: number;
+        headline?: string;
+        whereYouAreNow?: string;
+        paceReason?: string;
+        nextMoves?: string[];
+        riskAlerts?: string[];
+      }>(interaction.output_text, {});
+
+      const validPace = new Set(['ahead', 'on_track', 'slightly_behind', 'behind']);
+      const paceStatus =
+        typeof parsed.paceStatus === 'string' && validPace.has(parsed.paceStatus)
+          ? (parsed.paceStatus as 'ahead' | 'on_track' | 'slightly_behind' | 'behind')
+          : 'on_track';
+
+      const paceLabelMap: Record<string, string> = {
+        ahead: 'Ahead of Pace',
+        on_track: 'On Track',
+        slightly_behind: 'Slightly Behind',
+        behind: 'Needs Catch-Up',
+      };
+
+      const scoreRaw = Number(parsed.paceScore);
+      const paceScore = Number.isFinite(scoreRaw)
+        ? Math.max(0, Math.min(100, Math.round(scoreRaw)))
+        : 50;
+
+      res.json({
+        paceStatus,
+        paceLabel:
+          typeof parsed.paceLabel === 'string' && parsed.paceLabel.trim()
+            ? parsed.paceLabel.trim().slice(0, 32)
+            : paceLabelMap[paceStatus],
+        paceScore,
+        headline:
+          typeof parsed.headline === 'string' && parsed.headline.trim()
+            ? parsed.headline.trim()
+            : 'Catch-up check complete.',
+        whereYouAreNow:
+          typeof parsed.whereYouAreNow === 'string' && parsed.whereYouAreNow.trim()
+            ? parsed.whereYouAreNow.trim()
+            : 'Review your active roadmap and remaining goals below.',
+        paceReason:
+          typeof parsed.paceReason === 'string' && parsed.paceReason.trim()
+            ? parsed.paceReason.trim()
+            : 'Based on your logged hours, roadmap progress, and goal completion.',
+        nextMoves: Array.isArray(parsed.nextMoves)
+          ? parsed.nextMoves.filter((x): x is string => typeof x === 'string' && x.trim().length > 0).slice(0, 4)
+          : [],
+        riskAlerts: Array.isArray(parsed.riskAlerts)
+          ? parsed.riskAlerts.filter((x): x is string => typeof x === 'string' && x.trim().length > 0).slice(0, 3)
+          : [],
       });
     } catch (err) {
       res.status(getErrorStatus(err)).json({ error: formatErrorMessage(err) });

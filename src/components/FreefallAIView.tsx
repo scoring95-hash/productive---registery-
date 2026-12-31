@@ -4,6 +4,7 @@ import {
   Bot,
   Cpu,
   Sparkles,
+  Upload,
   Youtube,
 } from 'lucide-react';
 import { useStudy } from '../context/StudyContext';
@@ -15,7 +16,7 @@ import { DesktopAppTab } from './ai/DesktopAppTab';
 type HubMode = 'chat' | 'youtube' | 'notebooklm' | 'openjarvis';
 
 export function FreefallAIView() {
-  const { state } = useStudy();
+  const { state, setPlanImportOpen } = useStudy();
   const [mode, setMode] = useState<HubMode>('chat');
   const [briefingSignal, setBriefingSignal] = useState(0);
 
@@ -56,19 +57,29 @@ export function FreefallAIView() {
               Chat with AI, learn from YouTube videos, organize your notes, or run private AI on your device.
             </p>
           </div>
-          <button
-            type="button"
-            onClick={handleDailyBriefing}
-            className="pr-btn-radius inline-flex items-center gap-1.5 border border-primary bg-primary px-3 py-1.5 text-xs font-semibold text-primary-ink hover:opacity-90 cursor-pointer"
-          >
-            <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>Daily Briefing</span>
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setPlanImportOpen(true)}
+              className="pr-pill inline-flex items-center gap-1.5 border border-line bg-surface px-3.5 py-1.5 text-xs font-medium text-ink hover:bg-surface-muted cursor-pointer"
+            >
+              <Upload className="h-3.5 w-3.5 text-ink-secondary" aria-hidden="true" />
+              <span>Import Plan</span>
+            </button>
+            <button
+              type="button"
+              onClick={handleDailyBriefing}
+              className="pr-pill inline-flex items-center gap-1.5 bg-primary px-3.5 py-1.5 text-xs font-semibold text-primary-ink hover:opacity-90 cursor-pointer"
+            >
+              <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Daily Briefing</span>
+            </button>
+          </div>
         </div>
 
         <nav
           aria-label="AI workspace tabs"
-          className="flex items-center gap-1.5 overflow-x-auto border-t border-line pt-3 pb-0.5"
+          className="pr-scroll-x flex items-center gap-1.5 border-t border-line pt-3 pb-0.5"
         >
           {tabs.map(({ id, label, icon: Icon, count }) => {
             const active = mode === id;
@@ -78,7 +89,7 @@ export function FreefallAIView() {
                 type="button"
                 onClick={() => setMode(id)}
                 aria-current={active ? 'page' : undefined}
-                className={`pr-btn-radius shrink-0 inline-flex items-center gap-1.5 border px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer ${
+                className={`pr-btn-radius shrink-0 inline-flex min-h-[38px] items-center gap-1.5 border px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap cursor-pointer sm:min-h-0 ${
                   active
                     ? 'border-primary bg-primary-soft text-ink font-semibold'
                     : 'border-line bg-surface text-ink-secondary hover:bg-surface-muted/60 hover:text-ink'

@@ -691,7 +691,7 @@ export function YouTubeStudioTab({
                   <input
                     value={ytChapter}
                     onChange={(e) => setYtChapter(e.target.value)}
-                    placeholder="e.g. Electrostatics L3 — Gauss Law"
+                    placeholder="e.g. Topic Name — Key Concepts"
                     className="pr-control w-full px-3 py-2 text-xs"
                   />
                 </label>

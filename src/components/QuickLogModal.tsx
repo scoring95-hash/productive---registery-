@@ -130,7 +130,8 @@ export function QuickLogModal() {
       }}
     >
       <div className="pr-panel animate-soft-in shadow-xl overflow-hidden">
-        <div className="flex items-center justify-between border-b border-line px-5 py-3.5">
+        <div className="mx-auto mt-2.5 h-1.5 w-10 rounded-full bg-line-strong sm:hidden" aria-hidden="true" />
+        <div className="flex items-center justify-between border-b border-line px-4 py-3 sm:px-5 sm:py-3.5">
           <div className="pr-card flex items-center gap-1 bg-surface-muted p-1">
             <button
               type="button"
@@ -138,7 +139,7 @@ export function QuickLogModal() {
                 setMode('lecture');
                 setOverrideGate(false);
               }}
-              className={`pr-btn-radius px-3 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
+              className={`pr-btn-radius min-h-[34px] px-3 py-1.5 text-xs font-semibold transition-colors cursor-pointer sm:min-h-0 ${
                 mode === 'lecture'
                   ? 'bg-primary text-primary-ink'
                   : 'text-ink-secondary hover:text-ink'
@@ -149,7 +150,7 @@ export function QuickLogModal() {
             <button
               type="button"
               onClick={() => setMode('error')}
-              className={`pr-btn-radius px-3 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
+              className={`pr-btn-radius min-h-[34px] px-3 py-1.5 text-xs font-semibold transition-colors cursor-pointer sm:min-h-0 ${
                 mode === 'error'
                   ? 'bg-primary text-primary-ink'
                   : 'text-ink-secondary hover:text-ink'
@@ -161,7 +162,7 @@ export function QuickLogModal() {
           <button
             type="button"
             onClick={() => setQuickLogOpen(false)}
-            className="pr-btn-radius p-1.5 text-ink-secondary hover:bg-surface-muted hover:text-ink cursor-pointer"
+            className="inline-flex h-10 w-10 items-center justify-center rounded-full text-ink-secondary hover:bg-surface-muted hover:text-ink cursor-pointer sm:h-8 sm:w-8"
             aria-label="Close quick log"
           >
             <X className="h-4 w-4" />

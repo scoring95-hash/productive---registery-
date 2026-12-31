@@ -160,10 +160,12 @@ export function markNotebookExportedNow(): string {
 }
 
 export function getActionDestination(actionName: AiProposedAction['name']): {
-  tab: 'today' | 'syllabus' | 'tests' | 'grill';
+  tab: 'overview' | 'today' | 'syllabus' | 'tests' | 'grill';
   label: string;
 } {
   switch (actionName) {
+    case 'addGoalItem':
+      return { tab: 'overview', label: 'Open Overview' };
     case 'addChapterItem':
       return { tab: 'syllabus', label: 'Open Roadmap' };
     case 'addErrorLogEntry':

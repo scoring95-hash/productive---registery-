@@ -15,7 +15,7 @@ export function Toast() {
 
   return (
     <div
-      className="fixed bottom-4 right-4 z-50 max-w-sm animate-soft-in"
+      className="pr-toast-mobile-offset fixed left-3 right-3 z-50 animate-soft-in sm:left-auto sm:right-4 sm:max-w-sm"
       role="status"
       aria-live="polite"
     >

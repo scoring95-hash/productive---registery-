@@ -11,6 +11,7 @@ import {
 import {
   createDefaultState,
   LEGACY_STORAGE_KEY,
+  OLD_LEGACY_STORAGE_KEY,
   STATE_VERSION,
   STORAGE_KEY,
   TIMER_STORAGE_KEY,
@@ -462,6 +463,15 @@ export function normalizeState(parsed: StudyOSState): StudyOSState {
         parsed.settings?.designPreset === 'simple-mono-v7'
           ? normalizeThemeId(parsed.settings?.theme)
           : 'calm',
+      lastLightTheme: (() => {
+        const raw = parsed.settings?.lastLightTheme;
+        if (raw) {
+          const norm = normalizeThemeId(raw);
+          if (norm !== 'night') return norm;
+        }
+        const cur = normalizeThemeId(parsed.settings?.theme);
+        return cur !== 'night' ? cur : 'calm';
+      })(),
       designPreset: 'simple-mono-v7',
       sleepHours:
         typeof parsed.settings?.sleepHours === 'number' && Number.isFinite(parsed.settings.sleepHours)
@@ -659,16 +669,89 @@ export function normalizeState(parsed: StudyOSState): StudyOSState {
     youtubeSources: Array.isArray(parsed.youtubeSources)
       ? parsed.youtubeSources
       : [],
+    goals: Array.isArray(parsed.goals)
+      ? parsed.goals.filter(
+          (g) =>
+            Boolean(g) &&
+            typeof g.id === 'string' &&
+            typeof g.title === 'string' &&
+            (g.horizon === 'daily' || g.horizon === 'weekly' || g.horizon === 'monthly')
+        )
+      : [],
+    lastCatchUp:
+      parsed.lastCatchUp &&
+      typeof parsed.lastCatchUp === 'object' &&
+      typeof parsed.lastCatchUp.paceLabel === 'string' &&
+      typeof parsed.lastCatchUp.whereYouAreNow === 'string'
+        ? parsed.lastCatchUp
+        : undefined,
+    planMeta:
+      parsed.planMeta && typeof parsed.planMeta === 'object'
+        ? parsed.planMeta
+        : undefined,
+    budgetPlan:
+      parsed.budgetPlan &&
+      typeof parsed.budgetPlan === 'object' &&
+      typeof parsed.budgetPlan.plannedHours === 'number'
+        ? parsed.budgetPlan
+        : undefined,
+    rechargeDates: Array.isArray(parsed.rechargeDates)
+      ? Array.from(
+          new Set(
+            parsed.rechargeDates.filter(
+              (d): d is string => typeof d === 'string' && isValidDateKey(d)
+            )
+          )
+        ).sort()
+      : [],
+    habits: Array.isArray(parsed.habits)
+      ? parsed.habits.filter(
+          (h) =>
+            Boolean(h) &&
+            typeof h.id === 'string' &&
+            typeof h.label === 'string' &&
+            h.label.trim().length > 0
+        )
+      : [],
+    habitLogs:
+      parsed.habitLogs && typeof parsed.habitLogs === 'object'
+        ? parsed.habitLogs
+        : {},
+    weeklyPlans: Array.isArray(parsed.weeklyPlans)
+      ? parsed.weeklyPlans.filter(
+          (w) => Boolean(w) && typeof w.id === 'string' && typeof w.label === 'string'
+        )
+      : [],
+    scheduledTasks: Array.isArray(parsed.scheduledTasks)
+      ? parsed.scheduledTasks.filter(
+          (t) =>
+            Boolean(t) &&
+            typeof t.id === 'string' &&
+            typeof t.date === 'string' &&
+            isValidDateKey(t.date) &&
+            typeof t.title === 'string'
+        )
+      : [],
   };
 }
 
 export function loadState(): StudyOSState {
   try {
-    const raw =
-      localStorage.getItem(STORAGE_KEY) ?? localStorage.getItem(LEGACY_STORAGE_KEY);
+    // Purge legacy pre-sanitization caches so no previously bundled syllabus/PW data persists.
+    if (localStorage.getItem(LEGACY_STORAGE_KEY) !== null) {
+      localStorage.removeItem(LEGACY_STORAGE_KEY);
+    }
+    if (localStorage.getItem(OLD_LEGACY_STORAGE_KEY) !== null) {
+      localStorage.removeItem(OLD_LEGACY_STORAGE_KEY);
+    }
+    if (localStorage.getItem('productive_registry_timer_v1') !== null) {
+      localStorage.removeItem('productive_registry_timer_v1');
+    }
+
+    const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) return createDefaultState();
     const parsed = JSON.parse(raw);
-    if (isValidState(parsed)) {
+    if (isValidState(parsed) && parsed.version >= STATE_VERSION) {
       return normalizeState(parsed);
     }
     return createDefaultState();

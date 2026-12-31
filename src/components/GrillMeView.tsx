@@ -44,8 +44,7 @@ export function GrillMeView() {
   const subjects = ws.subjects;
   const subjectFilters = useMemo(() => ['All', ...subjects], [subjects]);
 
-  const defaultUseBuiltin =
-    ws.profileTag === 'Class 11–12' || ws.profileTag === 'NEET UG' || !ws.profileTag;
+  const defaultUseBuiltin = BUILTIN_GRILL_BANK.length > 0;
 
   const [source, setSource] = useState<GrillSource>('mixed');
   const [subjectFilter, setSubjectFilter] = useState<'All' | Subject>('All');
@@ -409,15 +408,17 @@ export function GrillMeView() {
                 />
                 Auto-resolve {ws.errorLogTitle} items when nailed
               </label>
-              <label className="inline-flex items-center gap-2 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={includeBuiltinBank}
-                  onChange={(e) => setIncludeBuiltinBank(e.target.checked)}
-                  className="h-3.5 w-3.5 accent-primary"
-                />
-                Include built-in Class 12 / JEE bank
-              </label>
+              {BUILTIN_GRILL_BANK.length > 0 && (
+                <label className="inline-flex items-center gap-2 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={includeBuiltinBank}
+                    onChange={(e) => setIncludeBuiltinBank(e.target.checked)}
+                    className="h-3.5 w-3.5 accent-primary"
+                  />
+                  Include starter card bank
+                </label>
+              )}
             </div>
 
             <button

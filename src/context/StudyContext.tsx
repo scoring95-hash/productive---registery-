@@ -11,6 +11,8 @@ import {
   AiProposedAction,
   BlockLog,
   BlockTextConfig,
+  BudgetPlan,
+  CatchUpSnapshot,
   ChapterItem,
   ChapterStatus,
   CustomBudgetTracker,
@@ -20,16 +22,23 @@ import {
   ExamCardConfig,
   ExecutionBlockDef,
   FeatureToggles,
+  GoalHorizon,
+  GoalItem,
+  HabitDef,
+  HabitMark,
   MvdTaskItem,
   NavTab,
   NavTabLabels,
   PhaseCardConfig,
+  PlanMeta,
   PWLectureLog,
+  ScheduledDayTask,
   ScheduledTest,
   StatusLabels,
   StudyOSState,
   StudySettings,
   TrackCategory,
+  WeeklyPlanItem,
   WorkspaceConfig,
   YouTubeSource,
 } from '../types/study';
@@ -83,6 +92,8 @@ interface StudyContextValue {
   setQuickLogOpen: (open: boolean) => void;
   quickLogMode: 'lecture' | 'error';
   openQuickLog: (mode?: 'lecture' | 'error') => void;
+  planImportOpen: boolean;
+  setPlanImportOpen: (open: boolean) => void;
   activeLog: DailyLog;
   toast: ToastMessage | null;
   showToast: (
@@ -194,6 +205,36 @@ interface StudyContextValue {
   deleteYouTubeSource: (id: string) => void;
   applyProposedAction: (action: AiProposedAction) => { ok: boolean; message: string };
 
+  // Goals (Daily / Weekly / Monthly) & Batch AI Import + Catch-Up
+  addGoal: (entry: Omit<GoalItem, 'id' | 'createdAt'>) => void;
+  addGoalsBatch: (entries: Array<Omit<GoalItem, 'id' | 'createdAt'>>) => void;
+  toggleGoal: (id: string) => void;
+  updateGoal: (id: string, partial: Partial<GoalItem>) => void;
+  deleteGoal: (id: string) => void;
+  addChaptersBatch: (entries: Array<Omit<ChapterItem, 'id'>>) => void;
+  addTestsBatch: (entries: Array<Omit<ScheduledTest, 'id' | 'originalDate' | 'rescheduleCount'>>) => void;
+  setLastCatchUp: (snapshot: CatchUpSnapshot | undefined) => void;
+  stepChapterUnit: (id: string, delta: number) => void;
+
+  // Monthly Plan, Recharge Days, Habit Matrix, Weekly Roadmap & Dated Tasks
+  setPlanMeta: (meta: PlanMeta | undefined) => void;
+  setBudgetPlan: (budget: BudgetPlan | undefined) => void;
+  toggleRechargeDate: (dateKey: string) => void;
+  addRechargeDatesBatch: (dates: string[]) => void;
+  addHabit: (label: string, detail?: string) => void;
+  addHabitsBatch: (entries: Array<{ label: string; detail?: string }>) => void;
+  deleteHabit: (id: string) => void;
+  cycleHabitMark: (dateKey: string, habitId: string) => void;
+  setHabitMark: (dateKey: string, habitId: string, mark: HabitMark | undefined) => void;
+  addWeeklyPlan: (entry: Omit<WeeklyPlanItem, 'id'>) => void;
+  addWeeklyPlansBatch: (entries: Array<Omit<WeeklyPlanItem, 'id'>>) => void;
+  toggleWeeklyPlan: (id: string) => void;
+  deleteWeeklyPlan: (id: string) => void;
+  addScheduledTask: (entry: Omit<ScheduledDayTask, 'id'>) => void;
+  addScheduledTasksBatch: (entries: Array<Omit<ScheduledDayTask, 'id'>>) => void;
+  toggleScheduledTask: (id: string) => void;
+  deleteScheduledTask: (id: string) => void;
+
   // Backup / Reset
   importJsonState: (rawText: string) => { ok: boolean; error?: string };
   resetAllData: () => void;
@@ -207,11 +248,12 @@ function makeId(prefix: string): string {
 
 export function StudyProvider({ children }: { children: React.ReactNode }) {
   const [state, setState] = useState<StudyOSState>(() => loadState());
-  const [activeTab, setActiveTab] = useState<NavTab>('today');
+  const [activeTab, setActiveTab] = useState<NavTab>('overview');
   const [selectedDate, setSelectedDateRaw] = useState<string>(() => getTodayKey());
   const [sundayPreviewOverride, setSundayPreviewOverride] = useState<boolean | null>(null);
   const [quickLogOpen, setQuickLogOpen] = useState(false);
   const [quickLogMode, setQuickLogMode] = useState<'lecture' | 'error'>('lecture');
+  const [planImportOpen, setPlanImportOpen] = useState(false);
   const [toast, setToast] = useState<ToastMessage | null>(null);
   const [storageWarning, setStorageWarning] = useState<string | null>(null);
 
@@ -522,25 +564,53 @@ export function StudyProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const setTheme = useCallback((theme: ThemeId) => {
-    setState((prev) => ({
-      ...prev,
-      settings: {
-        ...prev.settings,
-        theme,
-      },
-    }));
+    setState((prev) => {
+      const cur = normalizeThemeId(prev.settings.theme);
+      const savedLight: ThemeId =
+        prev.settings.lastLightTheme && prev.settings.lastLightTheme !== 'night'
+          ? normalizeThemeId(prev.settings.lastLightTheme)
+          : cur !== 'night'
+            ? cur
+            : 'calm';
+
+      // Clicking the currently active theme shifts directly to dark mode (or back to your remembered theme).
+      if (theme === cur) {
+        const nextTheme: ThemeId = cur === 'night' ? savedLight : 'night';
+        return {
+          ...prev,
+          settings: {
+            ...prev.settings,
+            theme: nextTheme,
+            lastLightTheme: cur === 'night' ? savedLight : cur,
+          },
+        };
+      }
+
+      return {
+        ...prev,
+        settings: {
+          ...prev.settings,
+          theme,
+          lastLightTheme: theme === 'night' ? savedLight : theme,
+        },
+      };
+    });
   }, []);
 
   const toggleTheme = useCallback(() => {
     setState((prev) => {
       const cur = normalizeThemeId(prev.settings.theme);
-      const idx = MAIN_THEME_IDS.indexOf(cur);
-      const next = MAIN_THEME_IDS[(idx + 1) % MAIN_THEME_IDS.length];
+      const savedLight: ThemeId =
+        prev.settings.lastLightTheme && prev.settings.lastLightTheme !== 'night'
+          ? normalizeThemeId(prev.settings.lastLightTheme)
+          : 'calm';
+      const next: ThemeId = cur === 'night' ? savedLight : 'night';
       return {
         ...prev,
         settings: {
           ...prev.settings,
           theme: next,
+          lastLightTheme: cur === 'night' ? savedLight : cur,
         },
       };
     });
@@ -1792,6 +1862,32 @@ export function StudyProvider({ children }: { children: React.ReactNode }) {
           showToast(`Added "${title}" to roadmap.`, 'success');
           return { ok: true, message: `Added "${title}" (${subject}).` };
         }
+        case 'addGoalItem': {
+          const title = typeof args.title === 'string' && args.title.trim() ? args.title.trim() : 'New Goal';
+          const horizonRaw = args.horizon;
+          const horizon: GoalHorizon =
+            horizonRaw === 'weekly' || horizonRaw === 'monthly' ? horizonRaw : 'daily';
+          const goal: GoalItem = {
+            id: makeId('goal'),
+            horizon,
+            title,
+            subject: typeof args.subject === 'string' && args.subject.trim() ? args.subject.trim() : undefined,
+            dueDate:
+              typeof args.dueDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(args.dueDate)
+                ? args.dueDate
+                : undefined,
+            targetValue:
+              typeof args.targetValue === 'number' && Number.isFinite(args.targetValue) && args.targetValue > 0
+                ? args.targetValue
+                : undefined,
+            unit: typeof args.unit === 'string' && args.unit.trim() ? args.unit.trim() : undefined,
+            done: false,
+            createdAt: new Date().toISOString(),
+          };
+          setState((prev) => ({ ...prev, goals: [goal, ...(prev.goals ?? [])] }));
+          showToast(`Added ${horizon} goal: "${title}".`, 'success');
+          return { ok: true, message: `Added ${horizon} goal "${title}".` };
+        }
         case 'addErrorLogEntry': {
           const entry: ErrorLogEntry = {
             id: makeId('err'),
@@ -1895,6 +1991,371 @@ export function StudyProvider({ children }: { children: React.ReactNode }) {
     [selectedDate, showToast]
   );
 
+  const addGoal = useCallback(
+    (entry: Omit<GoalItem, 'id' | 'createdAt'>) => {
+      const cleanTitle = entry.title.trim();
+      if (!cleanTitle) return;
+      const item: GoalItem = {
+        ...entry,
+        title: cleanTitle,
+        id: makeId('goal'),
+        createdAt: new Date().toISOString(),
+      };
+      setState((prev) => ({ ...prev, goals: [item, ...(prev.goals ?? [])] }));
+      showToast(`Added ${entry.horizon} goal.`, 'success');
+    },
+    [showToast]
+  );
+
+  const addGoalsBatch = useCallback(
+    (entries: Array<Omit<GoalItem, 'id' | 'createdAt'>>) => {
+      const valid = entries.filter((e) => e.title && e.title.trim().length > 0);
+      if (valid.length === 0) return;
+      const now = new Date().toISOString();
+      const created: GoalItem[] = valid.map((entry, idx) => ({
+        ...entry,
+        title: entry.title.trim(),
+        id: `${makeId('goal')}-${idx}`,
+        createdAt: now,
+      }));
+      setState((prev) => ({ ...prev, goals: [...created, ...(prev.goals ?? [])] }));
+    },
+    []
+  );
+
+  const toggleGoal = useCallback((id: string) => {
+    setState((prev) => ({
+      ...prev,
+      goals: (prev.goals ?? []).map((g) => (g.id === id ? { ...g, done: !g.done } : g)),
+    }));
+  }, []);
+
+  const updateGoal = useCallback((id: string, partial: Partial<GoalItem>) => {
+    setState((prev) => ({
+      ...prev,
+      goals: (prev.goals ?? []).map((g) => (g.id === id ? { ...g, ...partial } : g)),
+    }));
+  }, []);
+
+  const deleteGoal = useCallback(
+    (id: string) => {
+      const removed = (latestStateRef.current.goals ?? []).find((g) => g.id === id);
+      setState((prev) => ({
+        ...prev,
+        goals: (prev.goals ?? []).filter((g) => g.id !== id),
+      }));
+      if (removed) {
+        showToast(`Removed goal "${removed.title}".`, 'info', {
+          label: 'Undo',
+          onClick: () => {
+            setState((prev) => {
+              const cur = prev.goals ?? [];
+              if (cur.some((g) => g.id === removed.id)) return prev;
+              return { ...prev, goals: [removed, ...cur] };
+            });
+          },
+        });
+      }
+    },
+    [showToast]
+  );
+
+  const addChaptersBatch = useCallback((entries: Array<Omit<ChapterItem, 'id'>>) => {
+    const valid = entries.filter((e) => e.title && e.title.trim().length > 0);
+    if (valid.length === 0) return;
+    const created: ChapterItem[] = valid.map((entry, idx) => ({
+      ...entry,
+      title: entry.title.trim(),
+      isBridge: entry.classLevel === 11 ? Boolean(entry.isBridge) : false,
+      id: `${makeId('item')}-${idx}`,
+    }));
+    setState((prev) => {
+      const existingSubjects = new Set(prev.settings.workspace.subjects.map((s) => s.toLowerCase()));
+      const extraSubjects: string[] = [];
+      for (const ch of created) {
+        const s = ch.subject.trim();
+        if (s && !existingSubjects.has(s.toLowerCase())) {
+          existingSubjects.add(s.toLowerCase());
+          extraSubjects.push(s);
+        }
+      }
+      return {
+        ...prev,
+        settings:
+          extraSubjects.length > 0
+            ? {
+                ...prev.settings,
+                workspace: {
+                  ...prev.settings.workspace,
+                  subjects: [...prev.settings.workspace.subjects, ...extraSubjects],
+                },
+              }
+            : prev.settings,
+        chapters: [...created, ...prev.chapters],
+      };
+    });
+  }, []);
+
+  const addTestsBatch = useCallback(
+    (entries: Array<Omit<ScheduledTest, 'id' | 'originalDate' | 'rescheduleCount'>>) => {
+      const valid = entries.filter((e) => e.title && e.title.trim().length > 0);
+      if (valid.length === 0) return;
+      const created: ScheduledTest[] = valid.map((entry, idx) => ({
+        ...entry,
+        title: entry.title.trim(),
+        id: `${makeId('test')}-${idx}`,
+        originalDate: entry.scheduledDate,
+        rescheduleCount: 0,
+      }));
+      setState((prev) => ({ ...prev, tests: [...prev.tests, ...created] }));
+    },
+    []
+  );
+
+  const setLastCatchUp = useCallback((snapshot: CatchUpSnapshot | undefined) => {
+    setState((prev) => ({ ...prev, lastCatchUp: snapshot }));
+  }, []);
+
+  const stepChapterUnit = useCallback((id: string, delta: number) => {
+    setState((prev) => ({
+      ...prev,
+      chapters: prev.chapters.map((ch) => {
+        if (ch.id !== id) return ch;
+        const total = Math.max(1, ch.totalUnits ?? 1);
+        const cur = Math.max(0, ch.completedUnits ?? (ch.status === 'Done' ? total : 0));
+        const next = Math.max(0, Math.min(total, cur + delta));
+        const nextStatus: ChapterStatus =
+          next >= total ? 'Done' : ch.status === 'Done' ? 'Needs Practice' : ch.status;
+        return {
+          ...ch,
+          totalUnits: ch.totalUnits ?? total,
+          completedUnits: next,
+          status: nextStatus,
+        };
+      }),
+    }));
+  }, []);
+
+  const setPlanMeta = useCallback((meta: PlanMeta | undefined) => {
+    setState((prev) => ({ ...prev, planMeta: meta }));
+  }, []);
+
+  const setBudgetPlan = useCallback((budget: BudgetPlan | undefined) => {
+    setState((prev) => ({ ...prev, budgetPlan: budget }));
+  }, []);
+
+  const toggleRechargeDate = useCallback(
+    (dateKey: string) => {
+      let added = false;
+      setState((prev) => {
+        const cur = prev.rechargeDates ?? [];
+        if (cur.includes(dateKey)) {
+          added = false;
+          return { ...prev, rechargeDates: cur.filter((d) => d !== dateKey) };
+        }
+        added = true;
+        return { ...prev, rechargeDates: [...cur, dateKey].sort() };
+      });
+      showToast(
+        added ? 'Marked as protected recharge day.' : 'Returned to regular study day.',
+        'info'
+      );
+    },
+    [showToast]
+  );
+
+  const addRechargeDatesBatch = useCallback((dates: string[]) => {
+    const valid = dates.filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d));
+    if (valid.length === 0) return;
+    setState((prev) => ({
+      ...prev,
+      rechargeDates: Array.from(new Set([...(prev.rechargeDates ?? []), ...valid])).sort(),
+    }));
+  }, []);
+
+  const addHabit = useCallback(
+    (label: string, detail?: string) => {
+      const clean = label.trim();
+      if (!clean) return;
+      const item: HabitDef = {
+        id: makeId('hab'),
+        label: clean.slice(0, 60),
+        detail: detail?.trim() ? detail.trim().slice(0, 100) : undefined,
+      };
+      setState((prev) => ({ ...prev, habits: [...(prev.habits ?? []), item] }));
+      showToast('Habit added.', 'success');
+    },
+    [showToast]
+  );
+
+  const addHabitsBatch = useCallback(
+    (entries: Array<{ label: string; detail?: string }>) => {
+      const valid = entries.filter((e) => e.label && e.label.trim().length > 0);
+      if (valid.length === 0) return;
+      setState((prev) => {
+        const cur = prev.habits ?? [];
+        const existing = new Set(cur.map((h) => h.label.toLowerCase()));
+        const added: HabitDef[] = [];
+        valid.forEach((e, idx) => {
+          const clean = e.label.trim().slice(0, 60);
+          if (!existing.has(clean.toLowerCase())) {
+            existing.add(clean.toLowerCase());
+            added.push({
+              id: `${makeId('hab')}-${idx}`,
+              label: clean,
+              detail: e.detail?.trim() ? e.detail.trim().slice(0, 100) : undefined,
+            });
+          }
+        });
+        return { ...prev, habits: [...cur, ...added] };
+      });
+    },
+    []
+  );
+
+  const deleteHabit = useCallback(
+    (id: string) => {
+      setState((prev) => ({
+        ...prev,
+        habits: (prev.habits ?? []).filter((h) => h.id !== id),
+      }));
+      showToast('Habit removed.', 'info');
+    },
+    [showToast]
+  );
+
+  const cycleHabitMark = useCallback((dateKey: string, habitId: string) => {
+    setState((prev) => {
+      const allLogs = prev.habitLogs ?? {};
+      const dayMap = { ...(allLogs[dateKey] ?? {}) };
+      const cur = dayMap[habitId];
+      if (!cur) dayMap[habitId] = 'done';
+      else if (cur === 'done') dayMap[habitId] = 'miss';
+      else if (cur === 'miss') dayMap[habitId] = 'rest';
+      else delete dayMap[habitId];
+      return {
+        ...prev,
+        habitLogs: {
+          ...allLogs,
+          [dateKey]: dayMap,
+        },
+      };
+    });
+  }, []);
+
+  const setHabitMark = useCallback(
+    (dateKey: string, habitId: string, mark: HabitMark | undefined) => {
+      setState((prev) => {
+        const allLogs = prev.habitLogs ?? {};
+        const dayMap = { ...(allLogs[dateKey] ?? {}) };
+        if (mark) dayMap[habitId] = mark;
+        else delete dayMap[habitId];
+        return {
+          ...prev,
+          habitLogs: {
+            ...allLogs,
+            [dateKey]: dayMap,
+          },
+        };
+      });
+    },
+    []
+  );
+
+  const addWeeklyPlan = useCallback(
+    (entry: Omit<WeeklyPlanItem, 'id'>) => {
+      const clean = entry.label.trim();
+      if (!clean) return;
+      setState((prev) => ({
+        ...prev,
+        weeklyPlans: [...(prev.weeklyPlans ?? []), { ...entry, label: clean, id: makeId('wk') }],
+      }));
+      showToast('Week added to roadmap.', 'success');
+    },
+    [showToast]
+  );
+
+  const addWeeklyPlansBatch = useCallback((entries: Array<Omit<WeeklyPlanItem, 'id'>>) => {
+    const valid = entries.filter((e) => e.label && e.label.trim().length > 0);
+    if (valid.length === 0) return;
+    const created: WeeklyPlanItem[] = valid.map((e, idx) => ({
+      ...e,
+      label: e.label.trim(),
+      id: `${makeId('wk')}-${idx}`,
+    }));
+    setState((prev) => ({
+      ...prev,
+      weeklyPlans: [...(prev.weeklyPlans ?? []), ...created],
+    }));
+  }, []);
+
+  const toggleWeeklyPlan = useCallback((id: string) => {
+    setState((prev) => ({
+      ...prev,
+      weeklyPlans: (prev.weeklyPlans ?? []).map((w) =>
+        w.id === id ? { ...w, done: !w.done } : w
+      ),
+    }));
+  }, []);
+
+  const deleteWeeklyPlan = useCallback((id: string) => {
+    setState((prev) => ({
+      ...prev,
+      weeklyPlans: (prev.weeklyPlans ?? []).filter((w) => w.id !== id),
+    }));
+  }, []);
+
+  const addScheduledTask = useCallback(
+    (entry: Omit<ScheduledDayTask, 'id'>) => {
+      const clean = entry.title.trim();
+      if (!clean) return;
+      setState((prev) => ({
+        ...prev,
+        scheduledTasks: [
+          ...(prev.scheduledTasks ?? []),
+          { ...entry, title: clean, id: makeId('tsk') },
+        ],
+      }));
+      showToast('Sprint task scheduled.', 'success');
+    },
+    [showToast]
+  );
+
+  const addScheduledTasksBatch = useCallback(
+    (entries: Array<Omit<ScheduledDayTask, 'id'>>) => {
+      const valid = entries.filter(
+        (e) => e.title && e.title.trim().length > 0 && /^\d{4}-\d{2}-\d{2}$/.test(e.date)
+      );
+      if (valid.length === 0) return;
+      const created: ScheduledDayTask[] = valid.map((e, idx) => ({
+        ...e,
+        title: e.title.trim(),
+        id: `${makeId('tsk')}-${idx}`,
+      }));
+      setState((prev) => ({
+        ...prev,
+        scheduledTasks: [...(prev.scheduledTasks ?? []), ...created],
+      }));
+    },
+    []
+  );
+
+  const toggleScheduledTask = useCallback((id: string) => {
+    setState((prev) => ({
+      ...prev,
+      scheduledTasks: (prev.scheduledTasks ?? []).map((t) =>
+        t.id === id ? { ...t, done: !t.done } : t
+      ),
+    }));
+  }, []);
+
+  const deleteScheduledTask = useCallback((id: string) => {
+    setState((prev) => ({
+      ...prev,
+      scheduledTasks: (prev.scheduledTasks ?? []).filter((t) => t.id !== id),
+    }));
+  }, []);
+
   const importJsonState = useCallback(
     (rawText: string): { ok: boolean; error?: string } => {
       try {
@@ -1939,6 +2400,8 @@ export function StudyProvider({ children }: { children: React.ReactNode }) {
     setQuickLogOpen,
     quickLogMode,
     openQuickLog,
+    planImportOpen,
+    setPlanImportOpen,
     activeLog,
     toast,
     showToast,
@@ -2007,6 +2470,32 @@ export function StudyProvider({ children }: { children: React.ReactNode }) {
     toggleYouTubeWatched,
     deleteYouTubeSource,
     applyProposedAction,
+    addGoal,
+    addGoalsBatch,
+    toggleGoal,
+    updateGoal,
+    deleteGoal,
+    addChaptersBatch,
+    addTestsBatch,
+    setLastCatchUp,
+    stepChapterUnit,
+    setPlanMeta,
+    setBudgetPlan,
+    toggleRechargeDate,
+    addRechargeDatesBatch,
+    addHabit,
+    addHabitsBatch,
+    deleteHabit,
+    cycleHabitMark,
+    setHabitMark,
+    addWeeklyPlan,
+    addWeeklyPlansBatch,
+    toggleWeeklyPlan,
+    deleteWeeklyPlan,
+    addScheduledTask,
+    addScheduledTasksBatch,
+    toggleScheduledTask,
+    deleteScheduledTask,
     importJsonState,
     resetAllData,
   };

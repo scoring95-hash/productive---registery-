@@ -674,7 +674,7 @@ export function NotebookLMTab({
                   rows={4}
                   value={newNoteBody}
                   onChange={(e) => setNewNoteBody(e.target.value)}
-                  placeholder="Paste lecture transcript, book excerpt, formulas, or PDF text…"
+                  placeholder="Paste notes, book excerpt, formulas, or PDF text…"
                   className="pr-control w-full px-2.5 py-1.5 text-xs"
                 />
                 <div className="flex items-center justify-end gap-1.5">
@@ -1139,7 +1139,7 @@ export function NotebookLMTab({
 
               <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 text-xs">
                 {[
-                  { label: 'Syllabus & Backlog', val: includeSyllabus, set: setIncludeSyllabus },
+                  { label: 'Roadmap & Tasks', val: includeSyllabus, set: setIncludeSyllabus },
                   { label: ws.errorLogTitle, val: includeErrors, set: setIncludeErrors },
                   { label: `YouTube (${filteredYouTube.length})`, val: includeYouTube, set: setIncludeYouTube },
                   { label: 'Today Sessions', val: includeSessions, set: setIncludeSessions },

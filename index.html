@@ -2,7 +2,7 @@
 <html lang="en" data-theme="calm">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <title>Productive Registry — Customizable Focus & Study OS</title>
     <meta
       name="description"
@@ -27,9 +27,7 @@
     <script>
       (function () {
         try {
-          var raw =
-            localStorage.getItem('productive_registry_state_v1') ||
-            localStorage.getItem('sthira_desk_state_v1');
+          var raw = localStorage.getItem('productive_registry_state_v2');
           var chosen = 'calm';
           if (raw) {
             var parsed = JSON.parse(raw);

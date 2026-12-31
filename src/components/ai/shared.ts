@@ -55,6 +55,11 @@ export function useCompactAiContext() {
       .slice(0, 4)
       .map((t) => ({ t: t.title, d: t.scheduledDate }));
 
+    const pendingGoals = (state.goals ?? [])
+      .filter((g) => !g.done)
+      .slice(0, 12)
+      .map((g) => ({ h: g.horizon, t: g.title, s: g.subject, d: g.dueDate }));
+
     return {
       app: ws.appName,
       date: selectedDate,
@@ -67,6 +72,7 @@ export function useCompactAiContext() {
         m: l.durationMin,
       })),
       pendingChapters,
+      pendingGoals,
       openErrors,
       upcomingTests,
       videos: youtubeSources.slice(0, 6).map((v) => ({
@@ -80,6 +86,7 @@ export function useCompactAiContext() {
     selectedDate,
     state.chapters,
     state.errorLog,
+    state.goals,
     state.tests,
     ws.appName,
     ws.subjects,

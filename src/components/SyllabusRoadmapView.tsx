@@ -1,7 +1,8 @@
 import React, { useMemo, useState } from 'react';
-import { Clock, Pencil, Plus, RotateCcw, Search, X } from 'lucide-react';
+import { Check, Clock, Pencil, Plus, RotateCcw, Search, Sparkles, Trash2, X } from 'lucide-react';
 import {
   CardAccent,
+  ChapterPlanGroup,
   ChapterStatus,
   ClassLevel,
   PhaseCardConfig,
@@ -57,13 +58,18 @@ export function SyllabusRoadmapView() {
   const {
     state,
     updateSettings,
+    setPlanImportOpen,
     updatePhaseCard,
     resetPhaseCards,
     addChapter,
     setChapterStatus,
+    stepChapterUnit,
     startChapterTimeBox,
     clearChapterTimeBox,
     togglePhase3Milestone,
+    addWeeklyPlan,
+    toggleWeeklyPlan,
+    deleteWeeklyPlan,
   } = useStudy();
 
   const ws = state.settings.workspace;
@@ -72,6 +78,7 @@ export function SyllabusRoadmapView() {
   const [subjectFilter, setSubjectFilter] = useState<'All' | Subject>('All');
   const [classFilter, setClassFilter] = useState<'all' | '11' | '12'>('all');
   const [statusFilter, setStatusFilter] = useState<'All' | ChapterStatus>('All');
+  const [planGroupFilter, setPlanGroupFilter] = useState<'All' | ChapterPlanGroup>('All');
   const [searchQuery, setSearchQuery] = useState('');
 
   // Quick-add item inline
@@ -83,6 +90,17 @@ export function SyllabusRoadmapView() {
   const [newIsBridge, setNewIsBridge] = useState(false);
   const [newHighRoi, setNewHighRoi] = useState(false);
   const [newNotes, setNewNotes] = useState('');
+  const [newPlanGroup, setNewPlanGroup] = useState<'' | ChapterPlanGroup>('');
+  const [newTotalUnits, setNewTotalUnits] = useState('');
+  const [newPlannedHours, setNewPlannedHours] = useState('');
+  const [newWeekTag, setNewWeekTag] = useState('');
+
+  // Inline add weekly plan
+  const [showAddWeek, setShowAddWeek] = useState(false);
+  const [newWeekLabel, setNewWeekLabel] = useState('');
+  const [newWeekHours, setNewWeekHours] = useState('');
+  const [newWeekHabitTarget, setNewWeekHabitTarget] = useState('');
+  const [newWeekSummary, setNewWeekSummary] = useState('');
 
   // Inline phase card customization
   const [editingPhase, setEditingPhase] = useState<1 | 2 | 3 | null>(null);
@@ -109,6 +127,8 @@ export function SyllabusRoadmapView() {
   const handleQuickAdd = (e: React.FormEvent) => {
     e.preventDefault();
     if (!newTitle.trim()) return;
+    const unitsNum = newTotalUnits.trim() ? Math.round(Number(newTotalUnits)) : undefined;
+    const hrsNum = newPlannedHours.trim() ? Number(newPlannedHours) : undefined;
     addChapter({
       title: newTitle.trim(),
       subject: ws.subjects.includes(newSubject) ? newSubject : ws.subjects[0] || 'General',
@@ -117,12 +137,45 @@ export function SyllabusRoadmapView() {
       isBridge: newLevel === 11 ? newIsBridge : false,
       highRoi: newHighRoi,
       notes: newNotes.trim() || undefined,
+      planGroup: newPlanGroup || undefined,
+      totalUnits: unitsNum && Number.isFinite(unitsNum) && unitsNum > 0 ? unitsNum : undefined,
+      completedUnits:
+        unitsNum && Number.isFinite(unitsNum) && unitsNum > 0
+          ? newStatus === 'Done'
+            ? unitsNum
+            : 0
+          : undefined,
+      plannedHours: hrsNum && Number.isFinite(hrsNum) && hrsNum > 0 ? hrsNum : undefined,
+      weekTag: newWeekTag.trim() || undefined,
     });
     setNewTitle('');
     setNewNotes('');
     setNewIsBridge(false);
     setNewHighRoi(false);
+    setNewPlanGroup('');
+    setNewTotalUnits('');
+    setNewPlannedHours('');
+    setNewWeekTag('');
     setShowAdd(false);
+  };
+
+  const handleAddWeek = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newWeekLabel.trim()) return;
+    const hrsNum = newWeekHours.trim() ? Number(newWeekHours) : undefined;
+    const habNum = newWeekHabitTarget.trim() ? Math.round(Number(newWeekHabitTarget)) : undefined;
+    addWeeklyPlan({
+      label: newWeekLabel.trim(),
+      targetHours: hrsNum && Number.isFinite(hrsNum) && hrsNum > 0 ? hrsNum : undefined,
+      habitTarget: habNum && Number.isFinite(habNum) && habNum > 0 ? habNum : undefined,
+      summary: newWeekSummary.trim(),
+      done: false,
+    });
+    setNewWeekLabel('');
+    setNewWeekHours('');
+    setNewWeekHabitTarget('');
+    setNewWeekSummary('');
+    setShowAddWeek(false);
   };
 
   // Phase 1 (Bridge / Foundation) math — matches TodayView exactly
@@ -195,6 +248,47 @@ export function SyllabusRoadmapView() {
     [state.chapters, todayKey]
   );
 
+  const hasPlanGroups = useMemo(
+    () => state.chapters.some((c) => Boolean(c.planGroup) || typeof c.plannedHours === 'number'),
+    [state.chapters]
+  );
+
+  const planGroupSummary = useMemo(() => {
+    const groups: Array<{ id: ChapterPlanGroup; label: string }> = [
+      { id: 'core', label: 'Core' },
+      { id: 'recap', label: 'Recap' },
+      { id: 'oneshot', label: 'One-Shot' },
+      { id: 'deferred', label: 'Deferred' },
+    ];
+    return groups.map((g) => {
+      const items = state.chapters.filter((c) => c.planGroup === g.id);
+      const done = items.filter((c) => c.status === 'Done').length;
+      const totalHours = Math.round(items.reduce((s, c) => s + (c.plannedHours || 0), 0) * 10) / 10;
+      const pct = items.length > 0 ? Math.round((done / items.length) * 100) : 0;
+      return { ...g, count: items.length, done, totalHours, pct };
+    });
+  }, [state.chapters]);
+
+  const weeklyPlanMetrics = useMemo(() => {
+    return (state.weeklyPlans ?? []).map((wk) => {
+      const token = wk.label.split(/[\s(]/)[0]?.trim().toLowerCase() || '';
+      const matched = token
+        ? state.chapters.filter((c) => {
+            const tag = (c.weekTag || '').toLowerCase();
+            return tag.includes(token);
+          })
+        : [];
+      const doneCount = matched.filter((c) => c.status === 'Done').length;
+      const pct =
+        wk.done
+          ? 100
+          : matched.length > 0
+            ? Math.round((doneCount / matched.length) * 100)
+            : 0;
+      return { wk, matchedCount: matched.length, doneCount, pct };
+    });
+  }, [state.weeklyPlans, state.chapters]);
+
   // Filtered ledger
   const filteredChapters = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -202,12 +296,18 @@ export function SyllabusRoadmapView() {
       if (subjectFilter !== 'All' && ch.subject !== subjectFilter) return false;
       if (classFilter !== 'all' && String(ch.classLevel) !== classFilter) return false;
       if (statusFilter !== 'All' && ch.status !== statusFilter) return false;
-      if (q && !`${ch.title} ${ch.subject} ${ch.notes || ''}`.toLowerCase().includes(q)) {
+      if (planGroupFilter !== 'All' && ch.planGroup !== planGroupFilter) return false;
+      if (
+        q &&
+        !`${ch.title} ${ch.subject} ${ch.notes || ''} ${ch.weekTag || ''} ${ch.targetWindow || ''}`
+          .toLowerCase()
+          .includes(q)
+      ) {
         return false;
       }
       return true;
     });
-  }, [state.chapters, subjectFilter, classFilter, statusFilter, searchQuery]);
+  }, [state.chapters, subjectFilter, classFilter, statusFilter, planGroupFilter, searchQuery]);
 
   const targetMainPct = state.settings.main12SplitPct;
   const targetSecondaryPct = 100 - targetMainPct;
@@ -223,21 +323,39 @@ export function SyllabusRoadmapView() {
             {ws.navLabels.syllabus}
           </h1>
         </div>
-        <div className="pr-card inline-flex items-center gap-1 bg-surface-muted/60 p-1 text-xs">
-          {([1, 2, 3] as const).map((phase) => (
-            <button
-              key={phase}
-              type="button"
-              onClick={() => updateSettings({ activePhase: phase })}
-              className={`pr-btn-radius px-3 py-1.5 font-mono text-[11px] font-medium whitespace-nowrap transition-colors cursor-pointer ${
-                state.settings.activePhase === phase
-                  ? 'bg-primary font-bold text-primary-ink'
-                  : 'text-ink-secondary hover:text-ink'
-              }`}
-            >
-              Stage {phase}
-            </button>
-          ))}
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setShowAddWeek((v) => !v)}
+            className="pr-pill inline-flex items-center gap-1 border border-line bg-surface px-3.5 py-1.5 text-xs font-medium text-ink hover:bg-surface-muted transition-colors whitespace-nowrap cursor-pointer"
+          >
+            <Plus className="h-3.5 w-3.5 text-ink-secondary" aria-hidden="true" />
+            <span>Add Week</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setPlanImportOpen(true)}
+            className="pr-pill inline-flex items-center gap-1.5 border border-line bg-surface px-3.5 py-1.5 text-xs font-medium text-ink hover:bg-surface-muted transition-colors whitespace-nowrap cursor-pointer"
+          >
+            <Sparkles className="h-3.5 w-3.5 text-ink-secondary" aria-hidden="true" />
+            <span>Import with AI</span>
+          </button>
+          <div className="pr-card inline-flex items-center gap-1 bg-surface-muted/60 p-1 text-xs">
+            {([1, 2, 3] as const).map((phase) => (
+              <button
+                key={phase}
+                type="button"
+                onClick={() => updateSettings({ activePhase: phase })}
+                className={`pr-btn-radius px-3 py-1.5 font-mono text-[11px] font-medium whitespace-nowrap transition-colors cursor-pointer ${
+                  state.settings.activePhase === phase
+                    ? 'bg-primary font-bold text-primary-ink'
+                    : 'text-ink-secondary hover:text-ink'
+                }`}
+              >
+                Stage {phase}
+              </button>
+            ))}
+          </div>
         </div>
       </section>
 
@@ -535,6 +653,165 @@ export function SyllabusRoadmapView() {
         )}
       </section>
 
+      {/* Plan Group Hour Strip (only shown when chapters carry planGroup / plannedHours) */}
+      {hasPlanGroups && (
+        <section aria-label="Plan group breakdown" className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+          {planGroupSummary.map((g) => {
+            const active = planGroupFilter === g.id;
+            return (
+              <button
+                key={g.id}
+                type="button"
+                onClick={() => setPlanGroupFilter(active ? 'All' : g.id)}
+                className={`pr-panel p-4 text-left transition-colors cursor-pointer ${
+                  active ? 'border-primary ring-1 ring-primary/30' : 'hover:border-line-strong'
+                }`}
+              >
+                <div className="flex items-baseline justify-between gap-2">
+                  <span className="text-xs font-semibold text-ink">{g.label}</span>
+                  <span className="font-mono text-[11px] tabular-nums text-ink-muted">
+                    {g.totalHours > 0 ? `${g.totalHours}h` : `${g.count} items`}
+                  </span>
+                </div>
+                <p className="mt-1.5 text-lg font-bold tracking-tight tabular-nums text-ink">
+                  {g.done}/{g.count}
+                </p>
+                <div className="mt-2 pr-progress-track h-1 w-full">
+                  <div
+                    style={{ width: `${g.pct}%`, backgroundColor: 'var(--accent-primary)' }}
+                    className="h-full rounded-full transition-[width] duration-200"
+                  />
+                </div>
+              </button>
+            );
+          })}
+        </section>
+      )}
+
+      {/* Weekly Roadmap (shown once weeks exist or when adding a week) */}
+      {((state.weeklyPlans ?? []).length > 0 || showAddWeek) && (
+        <section className="pr-panel p-4 sm:p-5 space-y-3.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="pr-heading-sm text-sm font-bold text-ink">
+                Weekly Roadmap
+              </h2>
+              <p className="text-xs text-ink-muted tabular-nums">
+                {(state.weeklyPlans ?? []).filter((w) => w.done).length}/{(state.weeklyPlans ?? []).length} weeks complete
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setShowAddWeek((v) => !v)}
+              className="pr-pill inline-flex items-center gap-1 bg-surface-muted px-3 py-1.5 text-xs font-semibold text-ink hover:bg-primary hover:text-primary-ink transition-colors cursor-pointer whitespace-nowrap"
+            >
+              <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>{showAddWeek ? 'Cancel' : 'Add Week'}</span>
+            </button>
+          </div>
+
+          {showAddWeek && (
+            <form onSubmit={handleAddWeek} className="grid grid-cols-1 gap-2 border-t border-line/70 pt-3 sm:grid-cols-2 lg:grid-cols-6">
+              <input
+                required
+                value={newWeekLabel}
+                onChange={(e) => setNewWeekLabel(e.target.value)}
+                placeholder="Label (e.g., W1 · Week 1)"
+                className="pr-control px-3 py-1.5 text-xs lg:col-span-2"
+              />
+              <input
+                type="number"
+                step="0.5"
+                min="0"
+                value={newWeekHours}
+                onChange={(e) => setNewWeekHours(e.target.value)}
+                placeholder="Target hrs"
+                className="pr-control px-3 py-1.5 text-xs tabular-nums"
+              />
+              <input
+                type="number"
+                min="0"
+                value={newWeekHabitTarget}
+                onChange={(e) => setNewWeekHabitTarget(e.target.value)}
+                placeholder="Habit target"
+                className="pr-control px-3 py-1.5 text-xs tabular-nums"
+              />
+              <input
+                value={newWeekSummary}
+                onChange={(e) => setNewWeekSummary(e.target.value)}
+                placeholder="Key milestones for this week…"
+                className="pr-control px-3 py-1.5 text-xs sm:col-span-2 lg:col-span-5"
+              />
+              <button
+                type="submit"
+                className="pr-pill bg-primary px-3 py-1.5 text-xs font-semibold text-primary-ink cursor-pointer whitespace-nowrap"
+              >
+                Save Week
+              </button>
+            </form>
+          )}
+
+          {weeklyPlanMetrics.length > 0 && (
+            <div className="divide-y divide-line/60 border-t border-line/70">
+              {weeklyPlanMetrics.map(({ wk, matchedCount, doneCount, pct }) => (
+                <div key={wk.id} className="group flex items-start justify-between gap-3 py-3 text-xs">
+                  <button
+                    type="button"
+                    onClick={() => toggleWeeklyPlan(wk.id)}
+                    className="flex min-w-0 flex-1 items-start gap-3 text-left cursor-pointer"
+                  >
+                    <span
+                      className={`mt-0.5 inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-md border ${
+                        wk.done
+                          ? 'border-primary bg-primary text-primary-ink'
+                          : 'border-line-strong bg-surface group-hover:border-primary'
+                      }`}
+                    >
+                      {wk.done && <Check className="h-3 w-3" strokeWidth={3} />}
+                    </span>
+                    <div className="min-w-0 flex-1 space-y-1">
+                      <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                        <span className={`font-semibold ${wk.done ? 'line-through text-ink-muted' : 'text-ink'}`}>
+                          {wk.label}
+                        </span>
+                        <span className="text-[11px] text-ink-muted tabular-nums">
+                          {[
+                            typeof wk.targetHours === 'number' ? `${wk.targetHours}h` : null,
+                            typeof wk.habitTarget === 'number' ? `${wk.habitTarget} habits` : null,
+                            matchedCount > 0 ? `${doneCount}/${matchedCount} linked` : null,
+                          ]
+                            .filter(Boolean)
+                            .join(' · ')}
+                        </span>
+                      </div>
+                      {wk.summary && (
+                        <p className="text-ink-secondary leading-relaxed">{wk.summary}</p>
+                      )}
+                      {(matchedCount > 0 || wk.done) && (
+                        <div className="pr-progress-track h-1 w-full max-w-xs">
+                          <div
+                            style={{ width: `${pct}%`, backgroundColor: 'var(--accent-primary)' }}
+                            className="h-full rounded-full transition-[width] duration-200"
+                          />
+                        </div>
+                      )}
+                    </div>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => deleteWeeklyPlan(wk.id)}
+                    aria-label={`Remove ${wk.label}`}
+                    className="opacity-40 hover:opacity-100 hover:text-alert p-1 cursor-pointer transition-opacity shrink-0"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+      )}
+
       {/* Filterable Ledger + Quick Add */}
       <section className="pr-panel p-4 space-y-4 sm:p-5">
         <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
@@ -543,7 +820,7 @@ export function SyllabusRoadmapView() {
               {ws.groupALabel} & {ws.groupBLabel} Ledger
             </h2>
             <p className="text-xs text-ink-secondary">
-              Update status in 1 click, add new {ws.itemPlural} inline, or batch edit in {ws.navLabels.customize}.
+              Update status in 1 click, track unit progress inline, or add new {ws.itemPlural}.
             </p>
           </div>
 
@@ -624,13 +901,48 @@ export function SyllabusRoadmapView() {
             >
               Save
             </button>
+            <select
+              value={newPlanGroup}
+              onChange={(e) => setNewPlanGroup(e.target.value as '' | ChapterPlanGroup)}
+              aria-label="Plan group"
+              className="pr-control px-2.5 py-1.5 text-xs"
+            >
+              <option value="" className="bg-surface text-ink">No plan group</option>
+              <option value="core" className="bg-surface text-ink">Core</option>
+              <option value="recap" className="bg-surface text-ink">Recap</option>
+              <option value="oneshot" className="bg-surface text-ink">One-Shot</option>
+              <option value="deferred" className="bg-surface text-ink">Deferred</option>
+            </select>
+            <input
+              type="number"
+              min="1"
+              placeholder="Total units"
+              value={newTotalUnits}
+              onChange={(e) => setNewTotalUnits(e.target.value)}
+              className="pr-control px-3 py-1.5 text-xs tabular-nums"
+            />
+            <input
+              type="number"
+              step="0.5"
+              min="0"
+              placeholder="Planned hrs"
+              value={newPlannedHours}
+              onChange={(e) => setNewPlannedHours(e.target.value)}
+              className="pr-control px-3 py-1.5 text-xs tabular-nums"
+            />
+            <input
+              placeholder="Week tag (e.g., W1)"
+              value={newWeekTag}
+              onChange={(e) => setNewWeekTag(e.target.value)}
+              className="pr-control px-3 py-1.5 text-xs"
+            />
             <input
               placeholder="Optional note..."
               value={newNotes}
               onChange={(e) => setNewNotes(e.target.value)}
-              className="pr-control px-3 py-1.5 text-xs sm:col-span-2 lg:col-span-4"
+              className="pr-control px-3 py-1.5 text-xs sm:col-span-2 lg:col-span-2"
             />
-            <div className="flex items-center gap-4 text-xs text-ink-secondary sm:col-span-2">
+            <div className="flex items-center gap-4 text-xs text-ink-secondary sm:col-span-2 lg:col-span-6">
               {newLevel === 11 && (
                 <label className="inline-flex items-center gap-1.5 cursor-pointer">
                   <input
@@ -706,6 +1018,31 @@ export function SyllabusRoadmapView() {
               </option>
             ))}
           </select>
+
+          {hasPlanGroups && (
+            <select
+              value={planGroupFilter}
+              onChange={(e) => setPlanGroupFilter(e.target.value as 'All' | ChapterPlanGroup)}
+              aria-label="Filter by plan group"
+              className="pr-control px-2.5 py-1.5 text-xs"
+            >
+              <option value="All" className="bg-surface text-ink">
+                All plan types
+              </option>
+              <option value="core" className="bg-surface text-ink">
+                Core (Finish Completely)
+              </option>
+              <option value="recap" className="bg-surface text-ink">
+                Recap / Selected Only
+              </option>
+              <option value="oneshot" className="bg-surface text-ink">
+                One-Shot / Revision
+              </option>
+              <option value="deferred" className="bg-surface text-ink">
+                Deferred / Later
+              </option>
+            </select>
+          )}
         </div>
 
         {/* Rows */}
@@ -714,42 +1051,89 @@ export function SyllabusRoadmapView() {
             No {ws.itemPlural} match these filters yet.
           </p>
         ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full min-w-[640px] border-collapse text-left text-sm">
-              <thead>
-                <tr className="border-b border-line font-mono text-[11px] uppercase tracking-wider text-ink-muted">
-                  <th className="py-2.5 pr-4">Item</th>
-                  <th className="py-2.5 px-3">Category</th>
-                  <th className="py-2.5 px-3">Track</th>
-                  <th className="py-2.5 px-3">Status</th>
-                  <th className="py-2.5 pl-3 text-right">Time-Box</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-line">
-                {filteredChapters.map((ch) => (
-                  <tr key={ch.id} className="transition-colors hover:bg-surface-muted/35">
-                    <td className="py-3 pr-4">
-                      <p className="font-medium text-ink">{ch.title}</p>
-                      {ch.notes && (
-                        <p className="mt-0.5 text-xs text-ink-muted">{ch.notes}</p>
-                      )}
-                    </td>
-                    <td className="py-3 px-3 text-xs text-ink-secondary whitespace-nowrap">
-                      {ch.subject}
-                    </td>
-                    <td className="py-3 px-3 text-xs text-ink-muted whitespace-nowrap">
-                      {ch.classLevel === 11 ? ws.groupALabel : ws.groupBLabel}
-                      {ch.isBridge ? ` · ${ws.bridgeTagLabel}` : ''}
-                      {ch.highRoi ? ` · ${ws.highRoiTagLabel}` : ''}
-                    </td>
-                    <td className="py-3 px-3">
+          <>
+            {/* Mobile card list (zero horizontal scrolling) */}
+            <div className="divide-y divide-line md:hidden">
+              {filteredChapters.map((ch) => {
+                const hasUnits = typeof ch.totalUnits === 'number' && ch.totalUnits > 0;
+                const doneUnits = hasUnits
+                  ? ch.completedUnits ?? (ch.status === 'Done' ? ch.totalUnits! : 0)
+                  : 0;
+                const unitPct = hasUnits
+                  ? Math.min(100, Math.round((doneUnits / ch.totalUnits!) * 100))
+                  : 0;
+                const groupLabel =
+                  ch.planGroup === 'core'
+                    ? 'Core'
+                    : ch.planGroup === 'recap'
+                      ? 'Recap'
+                      : ch.planGroup === 'oneshot'
+                        ? 'One-Shot'
+                        : ch.planGroup === 'deferred'
+                          ? 'Deferred'
+                          : null;
+                const metaParts = [
+                  ch.subject,
+                  ch.classLevel === 11 ? ws.groupALabel : ws.groupBLabel,
+                  groupLabel,
+                  ch.weekTag || ch.targetWindow || null,
+                  typeof ch.plannedHours === 'number' && ch.plannedHours > 0
+                    ? `${ch.plannedHours}h`
+                    : null,
+                ].filter(Boolean);
+
+                return (
+                  <article key={ch.id} className="space-y-2.5 py-3.5 first:pt-1 last:pb-1">
+                    <div className="space-y-1">
+                      <p className="text-sm font-semibold text-ink leading-snug">{ch.title}</p>
+                      <p className="text-xs text-ink-muted tabular-nums">
+                        {metaParts.join(' · ')}
+                        {ch.isBridge ? ` · ${ws.bridgeTagLabel}` : ''}
+                        {ch.highRoi ? ` · ${ws.highRoiTagLabel}` : ''}
+                      </p>
+                      {ch.notes && <p className="text-xs text-ink-secondary">{ch.notes}</p>}
+                    </div>
+
+                    {hasUnits && (
+                      <div className="flex items-center gap-3">
+                        <div className="inline-flex items-center rounded-xl border border-line bg-surface font-mono text-xs tabular-nums text-ink">
+                          <button
+                            type="button"
+                            onClick={() => stepChapterUnit(ch.id, -1)}
+                            aria-label={`Decrease completed units for ${ch.title}`}
+                            className="inline-flex h-9 w-9 items-center justify-center rounded-l-xl text-base text-ink-secondary active:bg-surface-muted cursor-pointer"
+                          >
+                            −
+                          </button>
+                          <span className="min-w-[3rem] px-1 text-center font-semibold">
+                            {doneUnits}/{ch.totalUnits}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => stepChapterUnit(ch.id, 1)}
+                            aria-label={`Increase completed units for ${ch.title}`}
+                            className="inline-flex h-9 w-9 items-center justify-center rounded-r-xl text-base text-ink-secondary active:bg-surface-muted cursor-pointer"
+                          >
+                            +
+                          </button>
+                        </div>
+                        <div className="pr-progress-track h-1.5 flex-1">
+                          <div
+                            style={{ width: `${unitPct}%`, backgroundColor: 'var(--accent-primary)' }}
+                            className="h-full rounded-full transition-[width] duration-200"
+                          />
+                        </div>
+                      </div>
+                    )}
+
+                    <div className="flex items-center justify-between gap-2">
                       <select
                         value={ch.status}
                         onChange={(e) =>
                           setChapterStatus(ch.id, e.target.value as ChapterStatus)
                         }
                         aria-label={`Status for ${ch.title}`}
-                        className={`pr-btn-radius border px-2 py-1 text-xs font-medium ${getStatusClasses(
+                        className={`pr-btn-radius min-h-[38px] flex-1 border px-2.5 py-1.5 text-xs font-medium ${getStatusClasses(
                           ch.status
                         )}`}
                       >
@@ -759,30 +1143,167 @@ export function SyllabusRoadmapView() {
                           </option>
                         ))}
                       </select>
-                    </td>
-                    <td className="py-3 pl-3 text-right whitespace-nowrap">
+
                       {ch.status === 'Done' ? (
-                        <span className="text-xs text-primary">{ws.statusLabels.Done}</span>
+                        <span className="px-2 text-xs font-medium text-primary whitespace-nowrap">
+                          {ws.statusLabels.Done}
+                        </span>
                       ) : ch.timeBox ? (
-                        <span className="font-mono text-xs tabular-nums text-primary">
+                        <span className="px-2 font-mono text-xs tabular-nums text-primary whitespace-nowrap">
                           {ch.timeBox.daysBudget}d active
                         </span>
                       ) : (
                         <button
                           type="button"
                           onClick={() => startChapterTimeBox(ch.id)}
-                          className="pr-btn-radius inline-flex items-center gap-1 border border-line bg-canvas px-2.5 py-1 text-xs font-medium text-ink-secondary hover:bg-surface-muted hover:text-ink cursor-pointer"
+                          className="pr-btn-radius inline-flex min-h-[38px] shrink-0 items-center gap-1.5 border border-line bg-canvas px-3 text-xs font-medium text-ink-secondary hover:bg-surface-muted hover:text-ink cursor-pointer whitespace-nowrap"
                         >
-                          <Clock className="h-3 w-3" />
-                          Time-Box
+                          <Clock className="h-3.5 w-3.5" aria-hidden="true" />
+                          <span>Time-Box</span>
                         </button>
                       )}
-                    </td>
+                    </div>
+                  </article>
+                );
+              })}
+            </div>
+
+            {/* Tablet & Desktop ledger table */}
+            <div className="hidden overflow-x-auto md:block">
+              <table className="w-full min-w-[640px] border-collapse text-left text-sm">
+                <thead>
+                  <tr className="border-b border-line text-[11px] font-medium text-ink-muted">
+                    <th className="py-2.5 pr-4 font-medium">Item</th>
+                    <th className="py-2.5 px-3 font-medium">Category</th>
+                    <th className="py-2.5 px-3 font-medium">Track</th>
+                    <th className="py-2.5 px-3 font-medium">Status</th>
+                    <th className="py-2.5 pl-3 text-right font-medium">Time-Box</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+                </thead>
+                <tbody className="divide-y divide-line">
+                  {filteredChapters.map((ch) => {
+                    const hasUnits = typeof ch.totalUnits === 'number' && ch.totalUnits > 0;
+                    const doneUnits = hasUnits
+                      ? ch.completedUnits ?? (ch.status === 'Done' ? ch.totalUnits! : 0)
+                      : 0;
+                    const unitPct = hasUnits
+                      ? Math.min(100, Math.round((doneUnits / ch.totalUnits!) * 100))
+                      : 0;
+                    const groupLabel =
+                      ch.planGroup === 'core'
+                        ? 'Core'
+                        : ch.planGroup === 'recap'
+                          ? 'Recap'
+                          : ch.planGroup === 'oneshot'
+                            ? 'One-Shot'
+                            : ch.planGroup === 'deferred'
+                              ? 'Deferred'
+                              : null;
+                    const metaParts = [
+                      groupLabel,
+                      ch.weekTag || ch.targetWindow || null,
+                      typeof ch.plannedHours === 'number' && ch.plannedHours > 0
+                        ? `${ch.plannedHours}h`
+                        : null,
+                    ].filter(Boolean);
+
+                    return (
+                    <tr key={ch.id} className="transition-colors hover:bg-surface-muted/35">
+                      <td className="py-3 pr-4">
+                        <p className="font-medium text-ink leading-snug">{ch.title}</p>
+                        {(metaParts.length > 0 || hasUnits || ch.notes) && (
+                          <div className="mt-1 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-ink-muted">
+                            {hasUnits && (
+                              <span className="inline-flex items-center gap-1.5">
+                                <span className="inline-flex items-center gap-0.5 rounded-lg border border-line bg-surface font-mono text-[10px] tabular-nums text-ink">
+                                  <button
+                                    type="button"
+                                    onClick={() => stepChapterUnit(ch.id, -1)}
+                                    aria-label={`Decrease completed units for ${ch.title}`}
+                                    className="px-1.5 py-0.5 text-ink-muted hover:text-ink hover:bg-surface-muted rounded-l-lg cursor-pointer"
+                                  >
+                                    −
+                                  </button>
+                                  <span className="px-1 font-semibold">
+                                    {doneUnits}/{ch.totalUnits}
+                                  </span>
+                                  <button
+                                    type="button"
+                                    onClick={() => stepChapterUnit(ch.id, 1)}
+                                    aria-label={`Increase completed units for ${ch.title}`}
+                                    className="px-1.5 py-0.5 text-ink-muted hover:text-ink hover:bg-surface-muted rounded-r-lg cursor-pointer"
+                                  >
+                                    +
+                                  </button>
+                                </span>
+                                <span className="inline-block h-1 w-12 overflow-hidden rounded-full bg-surface-muted">
+                                  <span
+                                    style={{ width: `${unitPct}%`, backgroundColor: 'var(--accent-primary)' }}
+                                    className="block h-full rounded-full transition-[width] duration-200"
+                                  />
+                                </span>
+                              </span>
+                            )}
+                            {metaParts.length > 0 && (
+                              <span className="tabular-nums text-[11px]">
+                                {metaParts.join(' · ')}
+                              </span>
+                            )}
+                            {ch.notes && <span className="text-[11px]">{ch.notes}</span>}
+                          </div>
+                        )}
+                      </td>
+                      <td className="py-3 px-3 text-xs text-ink-secondary whitespace-nowrap">
+                        {ch.subject}
+                      </td>
+                      <td className="py-3 px-3 text-xs text-ink-muted whitespace-nowrap">
+                        {ch.classLevel === 11 ? ws.groupALabel : ws.groupBLabel}
+                        {ch.isBridge ? ` · ${ws.bridgeTagLabel}` : ''}
+                        {ch.highRoi ? ` · ${ws.highRoiTagLabel}` : ''}
+                      </td>
+                      <td className="py-3 px-3">
+                        <select
+                          value={ch.status}
+                          onChange={(e) =>
+                            setChapterStatus(ch.id, e.target.value as ChapterStatus)
+                          }
+                          aria-label={`Status for ${ch.title}`}
+                          className={`pr-btn-radius border px-2 py-1 text-xs font-medium ${getStatusClasses(
+                            ch.status
+                          )}`}
+                        >
+                          {STATUS_OPTIONS.map((s) => (
+                            <option key={s} value={s} className="bg-surface text-ink">
+                              {ws.statusLabels[s]}
+                            </option>
+                          ))}
+                        </select>
+                      </td>
+                      <td className="py-3 pl-3 text-right whitespace-nowrap">
+                        {ch.status === 'Done' ? (
+                          <span className="text-xs text-primary">{ws.statusLabels.Done}</span>
+                        ) : ch.timeBox ? (
+                          <span className="font-mono text-xs tabular-nums text-primary">
+                            {ch.timeBox.daysBudget}d active
+                          </span>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => startChapterTimeBox(ch.id)}
+                            className="pr-btn-radius inline-flex items-center gap-1 border border-line bg-canvas px-2.5 py-1 text-xs font-medium text-ink-secondary hover:bg-surface-muted hover:text-ink cursor-pointer"
+                          >
+                            <Clock className="h-3 w-3" />
+                            Time-Box
+                          </button>
+                        )}
+                      </td>
+                    </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </>
         )}
       </section>
 
