@@ -17,6 +17,7 @@ import {
   TIMER_STORAGE_KEY,
 } from '../data/defaults';
 import { isDarkTheme, normalizeThemeId } from '../data/themes';
+import { vaultGetItem, vaultRemoveItem, vaultSetItem } from './privacyCrypto';
 
 export interface PersistedTimerState {
   dateKey: string;
@@ -752,7 +753,7 @@ export function loadState(): StudyOSState {
       localStorage.removeItem('productive_registry_timer_v1');
     }
 
-    const raw = localStorage.getItem(STORAGE_KEY);
+    const raw = vaultGetItem(STORAGE_KEY);
     if (!raw) return createDefaultState();
     const parsed = JSON.parse(raw);
     if (isValidState(parsed) && parsed.version >= STATE_VERSION) {
@@ -766,8 +767,7 @@ export function loadState(): StudyOSState {
 
 export function saveState(state: StudyOSState): { ok: boolean; error?: string } {
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
-    return { ok: true };
+    return vaultSetItem(STORAGE_KEY, JSON.stringify(state));
   } catch (err) {
     const message =
       err instanceof Error ? err.message : 'Browser storage quota reached.';
@@ -777,7 +777,7 @@ export function saveState(state: StudyOSState): { ok: boolean; error?: string } 
 
 export function loadTimerState(): PersistedTimerState | null {
   try {
-    const raw = localStorage.getItem(TIMER_STORAGE_KEY);
+    const raw = vaultGetItem(TIMER_STORAGE_KEY);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as PersistedTimerState;
     if (
@@ -799,9 +799,9 @@ export function loadTimerState(): PersistedTimerState | null {
 export function saveTimerState(timer: PersistedTimerState | null): void {
   try {
     if (!timer) {
-      localStorage.removeItem(TIMER_STORAGE_KEY);
+      vaultRemoveItem(TIMER_STORAGE_KEY);
     } else {
-      localStorage.setItem(TIMER_STORAGE_KEY, JSON.stringify(timer));
+      vaultSetItem(TIMER_STORAGE_KEY, JSON.stringify(timer));
     }
   } catch {
     // Non-fatal

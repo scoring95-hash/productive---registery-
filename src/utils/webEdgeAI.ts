@@ -11,6 +11,7 @@ import {
   StorageEstimateInfo,
   syncSavedModels,
 } from './modelFileCache';
+import { isStrictOfflineEnabled } from './privacyCrypto';
 
 export type WebEdgeStatus =
   | 'idle'
@@ -251,6 +252,13 @@ export async function loadWebEdgeModel(params: {
     loadedFromCache: false,
   });
 
+  if (isStrictOfflineEnabled()) {
+    const msg =
+      'Strict Offline Shield is enabled. Turn it off in Privacy settings to load the WebGPU runtime from jsDelivr or download model files. Local Coach still works 100% offline.';
+    emit({ status: 'error', error: msg, message: '' });
+    return false;
+  }
+
   const gpu = await checkWebGpuSupport();
   if (!gpu.ok) {
     emit({ status: 'error', error: gpu.detail, message: '' });
@@ -343,6 +351,9 @@ export async function loadWebEdgeModel(params: {
     let modelInput: string | File | { url: string; accessToken?: string } | null = modelFile;
     if (!modelInput && typeof source === 'string') {
       const isHttpUrl = /^https?:\/\//i.test(source.trim());
+      if (isHttpUrl && isStrictOfflineEnabled()) {
+        throw new Error('Strict Offline Shield is enabled. Turn it off in Privacy settings to download a model file.');
+      }
       if (isHttpUrl && isOpfsSupported()) {
         try {
           emit({
@@ -385,7 +396,7 @@ export async function loadWebEdgeModel(params: {
             throw dlErr;
           }
           const msg = dlErr instanceof Error ? dlErr.message : '';
-          if (/401|403|unauthorized/i.test(msg)) {
+          if (/401|403|unauthorized|Strict Offline Shield/i.test(msg) || isStrictOfflineEnabled()) {
             throw dlErr;
           }
           emit({
@@ -411,6 +422,12 @@ export async function loadWebEdgeModel(params: {
 
     if (controller.signal.aborted) {
       throw new DOMException('Cancelled', 'AbortError');
+    }
+
+    if (isStrictOfflineEnabled()) {
+      throw new Error(
+        'Strict Offline Shield is enabled. Turn it off in Privacy settings to load the WebGPU runtime from jsDelivr.'
+      );
     }
 
     emit({

@@ -17,6 +17,7 @@ import {
   clearAiChatHistory,
   clearAppPasscode,
   clearCachedModelsData,
+  clearLocalConfigData,
   clearLocalNotesData,
   clearMonthlyVaultFiles,
   decryptWorkspaceBackup,
@@ -27,6 +28,7 @@ import {
   getPrivacyPrefs,
   hasAppPasscode,
   isEncryptedWorkspaceBackup,
+  isVaultEncryptionEnabled,
   isWebCryptoAvailable,
   LocalDataBucket,
   MAX_IMPORT_BYTES,
@@ -55,6 +57,7 @@ const AUTO_LOCK_OPTIONS: Array<{ value: AutoLockMinutes; label: string }> = [
 export function PrivacySettingsPanel({ onLockNow }: PrivacySettingsPanelProps) {
   const { state, importJsonState, resetAllData, showToast } = useStudy();
   const [lockedEnabled, setLockedEnabled] = useState<boolean>(() => hasAppPasscode());
+  const [vaultEncrypted, setVaultEncrypted] = useState<boolean>(() => isVaultEncryptionEnabled());
   const [autoLockMin, setAutoLockMinState] = useState<AutoLockMinutes>(() => getAutoLockMinutes());
   const [prefs, setPrefs] = useState<PrivacyPrefs>(() => getPrivacyPrefs());
   const [cryptoOk] = useState<boolean>(() => isWebCryptoAvailable());
@@ -100,6 +103,7 @@ export function PrivacySettingsPanel({ onLockNow }: PrivacySettingsPanelProps) {
   useEffect(() => {
     const sync = () => {
       setLockedEnabled(hasAppPasscode());
+      setVaultEncrypted(isVaultEncryptionEnabled());
       setAutoLockMinState(getAutoLockMinutes());
       setPrefs(getPrivacyPrefs());
     };
@@ -146,7 +150,8 @@ export function PrivacySettingsPanel({ onLockNow }: PrivacySettingsPanelProps) {
     }
 
     setSaving(true);
-    const res = await setAppPasscode(newPin, autoLockMin || 15);
+    const nextAutoLock: AutoLockMinutes = lockedEnabled ? autoLockMin : (autoLockMin || 15);
+    const res = await setAppPasscode(newPin, nextAutoLock);
     setSaving(false);
     if (!res.ok) {
       setFormError(res.error || 'Could not save passcode.');
@@ -157,7 +162,14 @@ export function PrivacySettingsPanel({ onLockNow }: PrivacySettingsPanelProps) {
     setNewPin('');
     setConfirmPin('');
     setFormOpen(false);
-    showToast(lockedEnabled ? 'Passcode updated.' : 'Workspace lock enabled.', 'success');
+    setVaultEncrypted(isVaultEncryptionEnabled());
+    await refreshInventory();
+    showToast(
+      lockedEnabled
+        ? 'Passcode updated and vault re-encrypted.'
+        : 'Encrypted workspace lock enabled (AES-256-GCM).',
+      'success'
+    );
   };
 
   const handleRemovePasscode = async (e: React.FormEvent) => {
@@ -168,11 +180,13 @@ export function PrivacySettingsPanel({ onLockNow }: PrivacySettingsPanelProps) {
       setFormError('Incorrect passcode.');
       return;
     }
-    clearAppPasscode();
+    await clearAppPasscode();
     updatePrivacyPrefs({ lockOnHide: false });
     setRemoveCurrentPin('');
     setRemovingPin(false);
-    showToast('Workspace lock turned off.', 'info');
+    setVaultEncrypted(false);
+    await refreshInventory();
+    showToast('Workspace lock turned off and local data decrypted.', 'info');
   };
 
   const handleAutoLockChange = (minutes: AutoLockMinutes) => {
@@ -375,7 +389,7 @@ export function PrivacySettingsPanel({ onLockNow }: PrivacySettingsPanelProps) {
               <span>Strict Offline Shield</span>
             </p>
             <p className="text-[11px] leading-relaxed text-ink-muted">
-              Stops external YouTube thumbnails, video embeds, and remote model downloads so the app makes zero outside requests.
+              Blocks external YouTube thumbnails, video embeds, remote model downloads, jsDelivr WebGPU runtime imports, and local AI server calls.
             </p>
           </div>
           <button
@@ -406,11 +420,20 @@ export function PrivacySettingsPanel({ onLockNow }: PrivacySettingsPanelProps) {
       <div className="space-y-4 border-t border-line/60 pt-5">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <div>
-            <h3 className="text-xs font-semibold text-ink">Workspace Passcode Lock</h3>
+            <h3 className="flex flex-wrap items-center gap-2 text-xs font-semibold text-ink">
+              <span>Workspace Passcode Lock</span>
+              {vaultEncrypted && (
+                <span className="rounded-full bg-primary/10 px-2 py-0.5 text-[10px] font-semibold text-primary">
+                  AES-256-GCM Vault
+                </span>
+              )}
+            </h3>
             <p className="mt-0.5 text-[11px] text-ink-muted">
               {lockedEnabled
-                ? 'Active — locks your whole app on reload, idle timer, or tab switch. Includes cooldown after 5 wrong tries.'
-                : 'Require a local passcode before anyone can view or edit your workspace on this device.'}
+                ? vaultEncrypted
+                  ? 'Active — encrypts workspace data, chats, notes, AI config, and saved monthly files at rest in your browser. Syncs locks across open tabs and persists cooldown after 5 wrong tries.'
+                  : 'Active — locks your whole app on reload, idle timer, or tab switch. Unlock once to upgrade automatically to AES-256-GCM vault encryption.'
+                : 'Require a local passcode and encrypt workspace data, chats, notes, AI config, and saved monthly files at rest with AES-256-GCM.'}
             </p>
           </div>
 
@@ -635,9 +658,14 @@ export function PrivacySettingsPanel({ onLockNow }: PrivacySettingsPanelProps) {
                 className="flex flex-col gap-2 py-3 sm:flex-row sm:items-center sm:justify-between"
               >
                 <div className="min-w-0">
-                  <p className="text-xs font-semibold text-ink">
-                    {bucket.label}
-                    <span className="ml-2 font-mono text-[11px] font-normal text-ink-muted tabular-nums">
+                  <p className="flex flex-wrap items-center gap-2 text-xs font-semibold text-ink">
+                    <span>{bucket.label}</span>
+                    {bucket.encrypted && (
+                      <span className="rounded-full bg-primary/10 px-1.5 py-0.5 text-[10px] font-medium text-primary">
+                        Encrypted
+                      </span>
+                    )}
+                    <span className="font-mono text-[11px] font-normal text-ink-muted tabular-nums">
                       {formatBytes(bucket.bytes)}
                     </span>
                   </p>
@@ -801,19 +829,19 @@ export function PrivacySettingsPanel({ onLockNow }: PrivacySettingsPanelProps) {
         <div className="px-4 py-3">
           <p className="text-xs font-semibold text-ink">No Accounts or Tracking</p>
           <p className="mt-0.5 text-[11px] leading-relaxed text-ink-muted">
-            Zero cloud sync, zero analytics, and zero external font requests.
+            Zero cloud sync, zero analytics, zero external fonts, and strict CSP + no-referrer headers.
           </p>
         </div>
         <div className="px-4 py-3">
-          <p className="text-xs font-semibold text-ink">Private AI Boundary</p>
+          <p className="text-xs font-semibold text-ink">Private AI &amp; Vault Boundary</p>
           <p className="mt-0.5 text-[11px] leading-relaxed text-ink-muted">
-            Local AI connections only talk to your own device or private home network.
+            Passcode locks encrypt live data &amp; monthly files with AES-256-GCM (public model weights stay unencrypted).
           </p>
         </div>
         <div className="px-4 py-3">
           <p className="text-xs font-semibold text-ink">Safe Links &amp; Exports</p>
           <p className="mt-0.5 text-[11px] leading-relaxed text-ink-muted">
-            External links are verified before opening and CSV exports neutralize formulas.
+            Links and CSVs are sanitized. Regular downloads are plain JSON — use Protected Full Backup for password-locked files.
           </p>
         </div>
       </div>

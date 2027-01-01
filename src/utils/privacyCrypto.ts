@@ -1,17 +1,23 @@
-// 100% client-side privacy preferences, passcode lock, full-workspace backup encryption,
+// 100% client-side privacy preferences, passcode lock with real AES-256-GCM
+// encryption-at-rest vault (PBKDF2-SHA256 + HKDF-SHA256 domain separation),
+// cross-tab lock synchronization, persistent cooldown, encrypted workspace backups,
 // local storage inventory, selective data clearing, and sanitization helpers.
-// Uses native Web Crypto API (PBKDF2-SHA256 + AES-256-GCM). Zero network calls.
+// Zero network calls.
 
 export const PRIVACY_LOCK_KEY = 'productive_registry_lock_v1';
+export const PRIVACY_VAULT_KEY = 'productive_registry_vault_v1';
 export const PRIVACY_PREFS_KEY = 'productive_registry_privacy_prefs_v1';
 export const LOCK_COOLDOWN_KEY = 'pr_lock_cooldown_v1';
+export const LOCK_SIGNAL_KEY = 'pr_lock_signal_v1';
 export const ENCRYPTED_BACKUP_FORMAT = 'productive-registry-backup-enc-v1' as const;
+export const ENCRYPTED_MONTH_FORMAT = 'productive-registry-month-enc-v1' as const;
 export const MAX_IMPORT_BYTES = 10 * 1024 * 1024; // 10 MB safety cap
 
 const PBKDF2_ITERATIONS = 210_000;
 const OPFS_MONTH_DIR = 'monthly-archives';
 const OPFS_MODEL_DIR = 'pr-litert-models';
 const IDB_MONTH_NAME = 'pr_monthly_vault_v1';
+const LOCK_CHANNEL_NAME = 'pr-privacy-sync';
 
 const WORKSPACE_STORAGE_KEY = 'productive_registry_state_v2';
 const TIMER_STORAGE_KEY = 'productive_registry_timer_v2';
@@ -19,7 +25,21 @@ const AI_THREADS_KEY = 'productive_registry_ai_threads_v2';
 const AI_CHAT_KEY = 'productive_registry_ai_chat_v1';
 const NB_EXPORT_META_KEY = 'productive_registry_nb_export_v1';
 const LOCAL_NOTES_KEY = 'productive_registry_local_notes_v1';
+const OPENJARVIS_CONFIG_KEY = 'productive_registry_openjarvis_v1';
+const PROFILE_USAGE_KEY = 'productive_registry_profile_usage_v1';
+const QUICK_START_DISMISSED_KEY = 'productive_registry_quick_start_dismissed_v1';
+const SURFACE_FINISH_KEY = 'productive_registry_finish_v1';
 const MODEL_META_KEY = 'pr_web_edge_saved_models_v1';
+
+export const VAULT_PROTECTED_KEYS = [
+  WORKSPACE_STORAGE_KEY,
+  TIMER_STORAGE_KEY,
+  AI_THREADS_KEY,
+  AI_CHAT_KEY,
+  NB_EXPORT_META_KEY,
+  LOCAL_NOTES_KEY,
+  OPENJARVIS_CONFIG_KEY,
+] as const;
 
 export const MAX_FAILED_ATTEMPTS = 5;
 export const COOLDOWN_SECONDS = 15;
@@ -39,12 +59,27 @@ const DEFAULT_PRIVACY_PREFS: PrivacyPrefs = {
 };
 
 export interface StoredLockRecord {
-  version: 1;
+  version: 1 | 2;
   saltB64: string;
   hashB64: string;
   iterations: number;
   autoLockMinutes: AutoLockMinutes;
+  vaultEncrypted: boolean;
   updatedAt: string;
+}
+
+interface EncryptedVaultEnvelope {
+  version: 1;
+  ivB64: string;
+  ciphertextB64: string;
+  updatedAt: string;
+}
+
+export interface EncryptedMonthEnvelope {
+  format: typeof ENCRYPTED_MONTH_FORMAT;
+  ivB64: string;
+  ciphertextB64: string;
+  savedAt: string;
 }
 
 export interface EncryptedWorkspaceBackup {
@@ -57,17 +92,91 @@ export interface EncryptedWorkspaceBackup {
 }
 
 export interface LocalDataBucket {
-  id: 'workspace' | 'chats' | 'notes' | 'months' | 'models';
+  id: 'workspace' | 'chats' | 'notes' | 'config' | 'months' | 'models';
   label: string;
   detail: string;
   bytes: number;
   count: number;
+  encrypted?: boolean;
 }
+
+// ---------- In-Memory Vault Runtime State (never persisted unencrypted) ----------
+
+let activeVaultKey: CryptoKey | null = null;
+const vaultMemoryCache = new Map<string, string>();
+let vaultDirty = false;
+let vaultFlushTimer: number | null = null;
+let pendingFlushPromise: Promise<void> = Promise.resolve();
+let flushGeneration = 0;
+let lockChannel: BroadcastChannel | null = null;
+const TAB_INSTANCE_ID = `tab-${Math.random().toString(36).slice(2)}-${Date.now().toString(36)}`;
+const monthVaultCallbacks: Array<(newKey: CryptoKey | null, oldKey: CryptoKey | null) => Promise<void>> = [];
+
+export function registerMonthlyVaultReencryptor(
+  fn: (newKey: CryptoKey | null, oldKey: CryptoKey | null) => Promise<void>
+): void {
+  if (!monthVaultCallbacks.includes(fn)) {
+    monthVaultCallbacks.push(fn);
+  }
+}
+
+function getLockChannel(): BroadcastChannel | null {
+  if (typeof window === 'undefined' || typeof BroadcastChannel === 'undefined') {
+    return null;
+  }
+  if (!lockChannel) {
+    try {
+      lockChannel = new BroadcastChannel(LOCK_CHANNEL_NAME);
+    } catch {
+      return null;
+    }
+  }
+  return lockChannel;
+}
+
+function broadcastLockEvent(): void {
+  const payload = { type: 'lock', sender: TAB_INSTANCE_ID, ts: Date.now() };
+  try {
+    getLockChannel()?.postMessage(payload);
+  } catch {
+    // Ignore channel errors
+  }
+  try {
+    window.localStorage.setItem(LOCK_SIGNAL_KEY, `${TAB_INSTANCE_ID}:${payload.ts}`);
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+export function subscribeCrossTabLock(onRemoteLock: () => void): () => void {
+  if (typeof window === 'undefined') return () => {};
+  const ch = getLockChannel();
+  const onMsg = (ev: MessageEvent) => {
+    const data = ev.data as { type?: string; sender?: string } | null;
+    if (data?.type === 'lock' && data.sender !== TAB_INSTANCE_ID) {
+      onRemoteLock();
+    }
+  };
+  const onStorage = (ev: StorageEvent) => {
+    if (ev.key === LOCK_SIGNAL_KEY && ev.newValue && !ev.newValue.startsWith(`${TAB_INSTANCE_ID}:`)) {
+      onRemoteLock();
+    }
+  };
+  ch?.addEventListener('message', onMsg);
+  window.addEventListener('storage', onStorage);
+  return () => {
+    ch?.removeEventListener('message', onMsg);
+    window.removeEventListener('storage', onStorage);
+  };
+}
+
+// ---------- Encoding & Crypto Primitives ----------
 
 function bytesToBase64(bytes: Uint8Array): string {
   let binary = '';
-  for (let i = 0; i < bytes.length; i++) {
-    binary += String.fromCharCode(bytes[i]);
+  const chunk = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunk) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
   }
   return btoa(binary);
 }
@@ -122,6 +231,50 @@ async function derivePasscodeBits(
   return new Uint8Array(bits);
 }
 
+/**
+ * Derives a domain-separated authentication verifier and a non-extractable
+ * AES-256-GCM vault key from a single PBKDF2-SHA256 pass via HKDF-SHA256.
+ * Knowing the stored verifier does not reveal the encryption key.
+ */
+async function derivePasscodeMaterials(
+  secret: string,
+  salt: Uint8Array,
+  iterations: number
+): Promise<{ verifier: Uint8Array; vaultKey: CryptoKey }> {
+  const enc = new TextEncoder();
+  const masterBits = await derivePasscodeBits(secret, salt, iterations);
+  const hkdfKey = await crypto.subtle.importKey(
+    'raw',
+    toArrayBuffer(masterBits),
+    { name: 'HKDF' },
+    false,
+    ['deriveBits', 'deriveKey']
+  );
+  const verifierBits = await crypto.subtle.deriveBits(
+    {
+      name: 'HKDF',
+      hash: 'SHA-256',
+      salt: toArrayBuffer(salt),
+      info: enc.encode('productive-registry/lock-verifier/v2'),
+    },
+    hkdfKey,
+    256
+  );
+  const vaultKey = await crypto.subtle.deriveKey(
+    {
+      name: 'HKDF',
+      hash: 'SHA-256',
+      salt: toArrayBuffer(salt),
+      info: enc.encode('productive-registry/vault-aes-gcm/v2'),
+    },
+    hkdfKey,
+    { name: 'AES-GCM', length: 256 },
+    false,
+    ['encrypt', 'decrypt']
+  );
+  return { verifier: new Uint8Array(verifierBits), vaultKey };
+}
+
 async function deriveAesKey(
   passphrase: string,
   salt: Uint8Array,
@@ -148,6 +301,31 @@ async function deriveAesKey(
     false,
     usage
   );
+}
+
+async function aesEncryptString(key: CryptoKey, plaintext: string): Promise<{ ivB64: string; ciphertextB64: string }> {
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const encoded = new TextEncoder().encode(plaintext);
+  const cipherBuf = await crypto.subtle.encrypt(
+    { name: 'AES-GCM', iv: toArrayBuffer(iv) },
+    key,
+    encoded
+  );
+  return {
+    ivB64: bytesToBase64(iv),
+    ciphertextB64: bytesToBase64(new Uint8Array(cipherBuf)),
+  };
+}
+
+async function aesDecryptString(key: CryptoKey, ivB64: string, ciphertextB64: string): Promise<string> {
+  const iv = base64ToBytes(ivB64);
+  const ciphertext = base64ToBytes(ciphertextB64);
+  const plainBuf = await crypto.subtle.decrypt(
+    { name: 'AES-GCM', iv: toArrayBuffer(iv) },
+    key,
+    toArrayBuffer(ciphertext)
+  );
+  return new TextDecoder().decode(plainBuf);
 }
 
 export function isWebCryptoAvailable(): boolean {
@@ -205,7 +383,7 @@ export function isStrictOfflineEnabled(): boolean {
   return getPrivacyPrefs().strictOffline;
 }
 
-// ---------- Workspace Passcode Lock ----------
+// ---------- Workspace Passcode Lock & Encrypted Vault Metadata ----------
 
 export function getStoredLockRecord(): StoredLockRecord | null {
   try {
@@ -213,25 +391,26 @@ export function getStoredLockRecord(): StoredLockRecord | null {
     if (!raw) return null;
     const parsed = JSON.parse(raw) as Partial<StoredLockRecord>;
     if (
-      parsed.version !== 1 ||
+      (parsed.version !== 1 && parsed.version !== 2) ||
       typeof parsed.saltB64 !== 'string' ||
       typeof parsed.hashB64 !== 'string' ||
       typeof parsed.iterations !== 'number'
     ) {
       return null;
     }
-    const auto =
+    const auto: AutoLockMinutes =
       parsed.autoLockMinutes === 5 ||
       parsed.autoLockMinutes === 15 ||
       parsed.autoLockMinutes === 30
         ? parsed.autoLockMinutes
         : 0;
     return {
-      version: 1,
+      version: parsed.version,
       saltB64: parsed.saltB64,
       hashB64: parsed.hashB64,
       iterations: Math.max(100_000, Math.min(500_000, parsed.iterations)),
       autoLockMinutes: auto,
+      vaultEncrypted: parsed.version === 2 && Boolean(parsed.vaultEncrypted),
       updatedAt: typeof parsed.updatedAt === 'string' ? parsed.updatedAt : '',
     };
   } catch {
@@ -243,17 +422,247 @@ export function hasAppPasscode(): boolean {
   return getStoredLockRecord() !== null;
 }
 
+export function isVaultEncryptionEnabled(): boolean {
+  const rec = getStoredLockRecord();
+  return Boolean(rec?.vaultEncrypted);
+}
+
+export function isVaultUnlocked(): boolean {
+  return activeVaultKey !== null;
+}
+
+export function isVaultLocked(): boolean {
+  return isVaultEncryptionEnabled() && activeVaultKey === null;
+}
+
 export function getAutoLockMinutes(): AutoLockMinutes {
   return getStoredLockRecord()?.autoLockMinutes ?? 0;
 }
 
-function notifyLockChanged() {
+function notifyLockChanged(): void {
   try {
     window.dispatchEvent(new Event('pr-privacy-lock-updated'));
   } catch {
     // Ignore outside browser
   }
 }
+
+function notifyVaultStorageError(message: string): void {
+  try {
+    window.dispatchEvent(new CustomEvent('pr-vault-storage-error', { detail: message }));
+  } catch {
+    // Ignore outside browser
+  }
+}
+
+function readStoredVaultEnvelope(): EncryptedVaultEnvelope | null {
+  try {
+    const raw = window.localStorage.getItem(PRIVACY_VAULT_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<EncryptedVaultEnvelope>;
+    if (
+      parsed.version !== 1 ||
+      typeof parsed.ivB64 !== 'string' ||
+      typeof parsed.ciphertextB64 !== 'string'
+    ) {
+      return null;
+    }
+    return {
+      version: 1,
+      ivB64: parsed.ivB64,
+      ciphertextB64: parsed.ciphertextB64,
+      updatedAt: typeof parsed.updatedAt === 'string' ? parsed.updatedAt : '',
+    };
+  } catch {
+    return null;
+  }
+}
+
+async function persistVaultSnapshot(
+  key: CryptoKey,
+  entries: Record<string, string>,
+  generation: number
+): Promise<boolean> {
+  try {
+    const encrypted = await aesEncryptString(key, JSON.stringify(entries));
+    if (generation !== flushGeneration) return false;
+    const envelope: EncryptedVaultEnvelope = {
+      version: 1,
+      ivB64: encrypted.ivB64,
+      ciphertextB64: encrypted.ciphertextB64,
+      updatedAt: new Date().toISOString(),
+    };
+    window.localStorage.setItem(PRIVACY_VAULT_KEY, JSON.stringify(envelope));
+    removePlaintextVaultKeys();
+    return true;
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : 'Could not save encrypted vault locally.';
+    notifyVaultStorageError(msg);
+    return false;
+  }
+}
+
+function removePlaintextVaultKeys(): void {
+  for (const key of VAULT_PROTECTED_KEYS) {
+    try {
+      window.localStorage.removeItem(key);
+    } catch {
+      // Ignore
+    }
+  }
+}
+
+function snapshotPlaintextKeysToMap(): Map<string, string> {
+  const map = new Map<string, string>();
+  for (const key of VAULT_PROTECTED_KEYS) {
+    try {
+      const val = window.localStorage.getItem(key);
+      if (val !== null) map.set(key, val);
+    } catch {
+      // Ignore
+    }
+  }
+  return map;
+}
+
+function scheduleVaultFlush(): void {
+  if (!activeVaultKey) return;
+  vaultDirty = true;
+  if (vaultFlushTimer !== null) {
+    window.clearTimeout(vaultFlushTimer);
+  }
+  vaultFlushTimer = window.setTimeout(() => {
+    vaultFlushTimer = null;
+    void flushVaultNow();
+  }, 60);
+}
+
+export function flushVaultNow(): Promise<void> {
+  if (vaultFlushTimer !== null) {
+    window.clearTimeout(vaultFlushTimer);
+    vaultFlushTimer = null;
+  }
+  if (!activeVaultKey || !vaultDirty) {
+    return pendingFlushPromise;
+  }
+  const key = activeVaultKey;
+  const entries = Object.fromEntries(vaultMemoryCache.entries());
+  const gen = flushGeneration;
+  vaultDirty = false;
+  pendingFlushPromise = pendingFlushPromise.then(async () => {
+    await persistVaultSnapshot(key, entries, gen);
+  });
+  return pendingFlushPromise;
+}
+
+// ---------- Synchronous Vault-Backed Storage Accessors ----------
+
+export function vaultGetItem(key: string): string | null {
+  if (typeof window === 'undefined') return null;
+  if (isVaultEncryptionEnabled()) {
+    if (!activeVaultKey) return null;
+    return vaultMemoryCache.get(key) ?? null;
+  }
+  try {
+    return window.localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
+export function vaultSetItem(key: string, value: string): { ok: boolean; error?: string } {
+  if (typeof window === 'undefined') return { ok: false, error: 'Browser storage unavailable.' };
+  if (isVaultEncryptionEnabled()) {
+    if (!activeVaultKey) {
+      return { ok: false, error: 'Workspace is locked.' };
+    }
+    vaultMemoryCache.set(key, value);
+    try {
+      window.localStorage.removeItem(key);
+    } catch {
+      // Ignore
+    }
+    scheduleVaultFlush();
+    return { ok: true };
+  }
+  try {
+    window.localStorage.setItem(key, value);
+    return { ok: true };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : 'Browser storage quota reached.',
+    };
+  }
+}
+
+export function vaultRemoveItem(key: string): void {
+  if (typeof window === 'undefined') return;
+  if (isVaultEncryptionEnabled()) {
+    if (!activeVaultKey) return;
+    vaultMemoryCache.delete(key);
+    try {
+      window.localStorage.removeItem(key);
+    } catch {
+      // Ignore
+    }
+    scheduleVaultFlush();
+    return;
+  }
+  try {
+    window.localStorage.removeItem(key);
+  } catch {
+    // Ignore
+  }
+}
+
+// ---------- Monthly Archive Encryption Helpers (when Vault is Enabled) ----------
+
+export function isEncryptedMonthEnvelope(candidate: unknown): candidate is EncryptedMonthEnvelope {
+  if (!candidate || typeof candidate !== 'object') return false;
+  const c = candidate as Partial<EncryptedMonthEnvelope>;
+  return (
+    c.format === ENCRYPTED_MONTH_FORMAT &&
+    typeof c.ivB64 === 'string' &&
+    typeof c.ciphertextB64 === 'string'
+  );
+}
+
+export async function maybeEncryptMonthText(
+  plainJson: string,
+  overrideKey?: CryptoKey | null
+): Promise<string> {
+  const key = overrideKey !== undefined ? overrideKey : activeVaultKey;
+  if (!key) return plainJson;
+  const encrypted = await aesEncryptString(key, plainJson);
+  const env: EncryptedMonthEnvelope = {
+    format: ENCRYPTED_MONTH_FORMAT,
+    ivB64: encrypted.ivB64,
+    ciphertextB64: encrypted.ciphertextB64,
+    savedAt: new Date().toISOString(),
+  };
+  return JSON.stringify(env);
+}
+
+export async function decryptMonthTextIfNeeded(
+  rawText: string,
+  overrideKey?: CryptoKey | null
+): Promise<{ ok: true; text: string; encrypted: boolean } | { ok: false; locked: boolean }> {
+  try {
+    const parsed = JSON.parse(rawText);
+    if (!isEncryptedMonthEnvelope(parsed)) {
+      return { ok: true, text: rawText, encrypted: false };
+    }
+    const key = overrideKey !== undefined ? overrideKey : activeVaultKey;
+    if (!key) return { ok: false, locked: true };
+    const plain = await aesDecryptString(key, parsed.ivB64, parsed.ciphertextB64);
+    return { ok: true, text: plain, encrypted: true };
+  } catch {
+    return { ok: false, locked: false };
+  }
+}
+
+// ---------- Passcode Setup, Verification, Unlock, Lock, Upgrade ----------
 
 export async function setAppPasscode(
   passcode: string,
@@ -266,23 +675,66 @@ export async function setAppPasscode(
   if (!isWebCryptoAvailable()) {
     return { ok: false, error: 'Local security tools are unavailable in this browser context.' };
   }
+
   try {
+    const oldKey = activeVaultKey;
+    const existingRecord = getStoredLockRecord();
+
+    // Snapshot current workspace data before touching keys
+    let snapshotMap: Map<string, string>;
+    if (existingRecord?.vaultEncrypted && oldKey) {
+      snapshotMap = new Map(vaultMemoryCache.entries());
+    } else if (!existingRecord?.vaultEncrypted) {
+      snapshotMap = snapshotPlaintextKeysToMap();
+    } else {
+      return { ok: false, error: 'Unlock your vault before changing the passcode.' };
+    }
+
     const salt = crypto.getRandomValues(new Uint8Array(16));
-    const derived = await derivePasscodeBits(clean, salt, PBKDF2_ITERATIONS);
+    const { verifier, vaultKey } = await derivePasscodeMaterials(clean, salt, PBKDF2_ITERATIONS);
+
+    // Flush any pending old write first, then write encrypted vault atomically
+    await flushVaultNow();
+    const gen = ++flushGeneration;
+    const entries = Object.fromEntries(snapshotMap.entries());
+    const saved = await persistVaultSnapshot(vaultKey, entries, gen);
+    if (!saved) {
+      return {
+        ok: false,
+        error: 'Could not encrypt workspace (browser storage may be full). Plaintext data was left untouched.',
+      };
+    }
+
     const record: StoredLockRecord = {
-      version: 1,
+      version: 2,
       saltB64: bytesToBase64(salt),
-      hashB64: bytesToBase64(derived),
+      hashB64: bytesToBase64(verifier),
       iterations: PBKDF2_ITERATIONS,
       autoLockMinutes,
+      vaultEncrypted: true,
       updatedAt: new Date().toISOString(),
     };
     window.localStorage.setItem(PRIVACY_LOCK_KEY, JSON.stringify(record));
+
+    // Activate new in-memory vault cache & remove plaintext copies
+    vaultMemoryCache.clear();
+    for (const [k, v] of snapshotMap.entries()) {
+      vaultMemoryCache.set(k, v);
+    }
+    activeVaultKey = vaultKey;
+    vaultDirty = false;
+    removePlaintextVaultKeys();
+
+    // Encrypt / re-encrypt monthly archive vault files in OPFS & IndexedDB
+    for (const cb of monthVaultCallbacks) {
+      await cb(vaultKey, oldKey).catch(() => undefined);
+    }
+
     resetLockAttempts();
     notifyLockChanged();
     return { ok: true };
   } catch {
-    return { ok: false, error: 'Could not save passcode locally.' };
+    return { ok: false, error: 'Could not enable encrypted workspace lock.' };
   }
 }
 
@@ -293,10 +745,123 @@ export async function verifyAppPasscode(passcode: string): Promise<boolean> {
   try {
     const salt = base64ToBytes(record.saltB64);
     const expected = base64ToBytes(record.hashB64);
+    if (record.version === 2) {
+      const { verifier } = await derivePasscodeMaterials(passcode.trim(), salt, record.iterations);
+      return timingSafeEqualBytes(verifier, expected);
+    }
     const actual = await derivePasscodeBits(passcode.trim(), salt, record.iterations);
     return timingSafeEqualBytes(actual, expected);
   } catch {
     return false;
+  }
+}
+
+/**
+ * Verifies passcode, decrypts the AES-256-GCM vault into memory, and upgrades
+ * legacy v1 passcode-only locks to v2 encrypted-at-rest vaults transparently.
+ */
+export async function unlockAppVault(
+  passcode: string
+): Promise<{ ok: true; upgraded: boolean } | { ok: false; error: string }> {
+  const record = getStoredLockRecord();
+  if (!record) {
+    return { ok: true, upgraded: false };
+  }
+  if (!isWebCryptoAvailable()) {
+    return { ok: false, error: 'Local security tools are unavailable in this browser context.' };
+  }
+
+  await pendingFlushPromise;
+
+  const clean = passcode.trim();
+  try {
+    const salt = base64ToBytes(record.saltB64);
+    const expected = base64ToBytes(record.hashB64);
+
+    if (record.version === 2 && record.vaultEncrypted) {
+      const { verifier, vaultKey } = await derivePasscodeMaterials(clean, salt, record.iterations);
+      if (!timingSafeEqualBytes(verifier, expected)) {
+        return { ok: false, error: 'Incorrect passcode.' };
+      }
+
+      const envelope = readStoredVaultEnvelope();
+      vaultMemoryCache.clear();
+      if (envelope) {
+        const plainJson = await aesDecryptString(vaultKey, envelope.ivB64, envelope.ciphertextB64);
+        const parsed = stripDangerousKeys(JSON.parse(plainJson));
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+          for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
+            if (typeof v === 'string') {
+              vaultMemoryCache.set(k, v);
+            }
+          }
+        }
+      } else {
+        // Recover any legacy plaintext keys if vault envelope wasn't present yet
+        const legacy = snapshotPlaintextKeysToMap();
+        for (const [k, v] of legacy.entries()) {
+          vaultMemoryCache.set(k, v);
+        }
+      }
+
+      activeVaultKey = vaultKey;
+      vaultDirty = false;
+      removePlaintextVaultKeys();
+      window.dispatchEvent(new Event('pr-vault-unlocked'));
+      return { ok: true, upgraded: false };
+    }
+
+    // Legacy v1 lock verification + automatic upgrade to v2 AES-256-GCM vault
+    const actual = await derivePasscodeBits(clean, salt, record.iterations);
+    if (!timingSafeEqualBytes(actual, expected)) {
+      return { ok: false, error: 'Incorrect passcode.' };
+    }
+
+    const upgradeRes = await setAppPasscode(clean, record.autoLockMinutes);
+    if (upgradeRes.ok) {
+      window.dispatchEvent(new Event('pr-vault-unlocked'));
+      return { ok: true, upgraded: true };
+    }
+    return { ok: true, upgraded: false };
+  } catch {
+    return { ok: false, error: 'Could not unlock encrypted workspace.' };
+  }
+}
+
+/**
+ * Immediately wipes the AES key and decrypted memory cache from this tab,
+ * flushes any unsaved encrypted changes, and signals other open tabs to lock.
+ */
+export function lockAppVault(options?: { broadcast?: boolean }): void {
+  if (!hasAppPasscode()) return;
+  if (vaultFlushTimer !== null) {
+    window.clearTimeout(vaultFlushTimer);
+    vaultFlushTimer = null;
+  }
+
+  // Capture any unsaved encrypted state synchronously before clearing memory
+  if (activeVaultKey && vaultDirty) {
+    const key = activeVaultKey;
+    const entries = Object.fromEntries(vaultMemoryCache.entries());
+    const gen = flushGeneration;
+    vaultDirty = false;
+    pendingFlushPromise = pendingFlushPromise.then(async () => {
+      await persistVaultSnapshot(key, entries, gen);
+    });
+  }
+
+  activeVaultKey = null;
+  vaultMemoryCache.clear();
+  vaultDirty = false;
+
+  try {
+    window.dispatchEvent(new Event('pr-vault-locked'));
+  } catch {
+    // Ignore
+  }
+
+  if (options?.broadcast !== false) {
+    broadcastLockEvent();
   }
 }
 
@@ -316,8 +881,34 @@ export function setAutoLockMinutes(minutes: AutoLockMinutes): void {
   }
 }
 
-export function clearAppPasscode(): void {
+export async function clearAppPasscode(): Promise<void> {
+  const oldKey = activeVaultKey;
+  if (vaultFlushTimer !== null) {
+    window.clearTimeout(vaultFlushTimer);
+    vaultFlushTimer = null;
+  }
+  flushGeneration += 1;
+
+  // Restore decrypted entries back to normal localStorage before removing lock
+  if (oldKey) {
+    for (const [k, v] of vaultMemoryCache.entries()) {
+      try {
+        window.localStorage.setItem(k, v);
+      } catch {
+        // Ignore quota errors
+      }
+    }
+    for (const cb of monthVaultCallbacks) {
+      await cb(null, oldKey).catch(() => undefined);
+    }
+  }
+
+  activeVaultKey = null;
+  vaultMemoryCache.clear();
+  vaultDirty = false;
+
   try {
+    window.localStorage.removeItem(PRIVACY_VAULT_KEY);
     window.localStorage.removeItem(PRIVACY_LOCK_KEY);
     resetLockAttempts();
     notifyLockChanged();
@@ -326,15 +917,22 @@ export function clearAppPasscode(): void {
   }
 }
 
+// ---------- Persistent Cooldown (survives new tabs & reloads) ----------
+
 export function getLockCooldownState(): { attempts: number; lockedUntil: number } {
   try {
-    const raw = window.sessionStorage.getItem(LOCK_COOLDOWN_KEY);
+    const raw =
+      window.localStorage.getItem(LOCK_COOLDOWN_KEY) ||
+      window.sessionStorage.getItem(LOCK_COOLDOWN_KEY);
     if (!raw) return { attempts: 0, lockedUntil: 0 };
     const parsed = JSON.parse(raw) as { attempts?: number; lockedUntil?: number };
-    return {
-      attempts: Number.isFinite(parsed.attempts) ? Number(parsed.attempts) : 0,
-      lockedUntil: Number.isFinite(parsed.lockedUntil) ? Number(parsed.lockedUntil) : 0,
-    };
+    const lockedUntil = Number.isFinite(parsed.lockedUntil) ? Number(parsed.lockedUntil) : 0;
+    const attempts = Number.isFinite(parsed.attempts) ? Math.max(0, Number(parsed.attempts)) : 0;
+    if (lockedUntil > 0 && lockedUntil <= Date.now()) {
+      resetLockAttempts();
+      return { attempts: 0, lockedUntil: 0 };
+    }
+    return { attempts, lockedUntil };
   } catch {
     return { attempts: 0, lockedUntil: 0 };
   }
@@ -347,18 +945,28 @@ export function recordFailedUnlockAttempt(): { attempts: number; lockedUntil: nu
     attempts >= MAX_FAILED_ATTEMPTS ? Date.now() + COOLDOWN_SECONDS * 1000 : 0;
   const next = { attempts: attempts >= MAX_FAILED_ATTEMPTS ? 0 : attempts, lockedUntil };
   try {
-    window.sessionStorage.setItem(LOCK_COOLDOWN_KEY, JSON.stringify(next));
+    window.localStorage.setItem(LOCK_COOLDOWN_KEY, JSON.stringify(next));
+    window.sessionStorage.removeItem(LOCK_COOLDOWN_KEY);
   } catch {
-    // Ignore restricted sessionStorage
+    try {
+      window.sessionStorage.setItem(LOCK_COOLDOWN_KEY, JSON.stringify(next));
+    } catch {
+      // Ignore restricted storage
+    }
   }
   return next;
 }
 
 export function resetLockAttempts(): void {
   try {
+    window.localStorage.removeItem(LOCK_COOLDOWN_KEY);
+  } catch {
+    // Ignore
+  }
+  try {
     window.sessionStorage.removeItem(LOCK_COOLDOWN_KEY);
   } catch {
-    // Ignore restricted sessionStorage
+    // Ignore
   }
 }
 
@@ -387,21 +995,15 @@ export async function encryptWorkspaceBackup(
     throw new Error('Use at least 6 characters for a backup passphrase.');
   }
   const salt = crypto.getRandomValues(new Uint8Array(16));
-  const iv = crypto.getRandomValues(new Uint8Array(12));
   const key = await deriveAesKey(clean, salt, PBKDF2_ITERATIONS, ['encrypt']);
-  const encoded = new TextEncoder().encode(JSON.stringify(data));
-  const cipherBuf = await crypto.subtle.encrypt(
-    { name: 'AES-GCM', iv: toArrayBuffer(iv) },
-    key,
-    encoded
-  );
+  const { ivB64, ciphertextB64 } = await aesEncryptString(key, JSON.stringify(data));
   return {
     format: ENCRYPTED_BACKUP_FORMAT,
     savedAt: new Date().toISOString(),
     iterations: PBKDF2_ITERATIONS,
     saltB64: bytesToBase64(salt),
-    ivB64: bytesToBase64(iv),
-    ciphertextB64: bytesToBase64(new Uint8Array(cipherBuf)),
+    ivB64,
+    ciphertextB64,
   };
 }
 
@@ -410,16 +1012,10 @@ export async function decryptWorkspaceBackup<T>(
   passphrase: string
 ): Promise<T> {
   const salt = base64ToBytes(envelope.saltB64);
-  const iv = base64ToBytes(envelope.ivB64);
-  const ciphertext = base64ToBytes(envelope.ciphertextB64);
   const iterations = Math.max(100_000, Math.min(500_000, envelope.iterations));
   const key = await deriveAesKey(passphrase.trim(), salt, iterations, ['decrypt']);
-  const plainBuf = await crypto.subtle.decrypt(
-    { name: 'AES-GCM', iv: toArrayBuffer(iv) },
-    key,
-    toArrayBuffer(ciphertext)
-  );
-  const parsed = JSON.parse(new TextDecoder().decode(plainBuf));
+  const plainText = await aesDecryptString(key, envelope.ivB64, envelope.ciphertextB64);
+  const parsed = JSON.parse(plainText);
   return stripDangerousKeys(parsed) as T;
 }
 
@@ -482,35 +1078,45 @@ async function measureMonthlyVaultStorage(): Promise<{ count: number; bytes: num
 }
 
 export async function getLocalDataInventory(): Promise<LocalDataBucket[]> {
+  const encrypted = isVaultEncryptionEnabled();
   let wsBytes = 0;
   let chatBytes = 0;
   let chatCount = 0;
   let noteBytes = 0;
   let noteCount = 0;
+  let configBytes = 0;
+  let configCount = 0;
   let modelBytes = 0;
   let modelCount = 0;
 
   try {
     wsBytes =
-      byteLen(window.localStorage.getItem(WORKSPACE_STORAGE_KEY)) +
-      byteLen(window.localStorage.getItem(TIMER_STORAGE_KEY));
+      byteLen(vaultGetItem(WORKSPACE_STORAGE_KEY)) +
+      byteLen(vaultGetItem(TIMER_STORAGE_KEY));
 
-    const threadsRaw = window.localStorage.getItem(AI_THREADS_KEY);
+    const threadsRaw = vaultGetItem(AI_THREADS_KEY);
     chatBytes =
       byteLen(threadsRaw) +
-      byteLen(window.localStorage.getItem(AI_CHAT_KEY)) +
-      byteLen(window.localStorage.getItem(NB_EXPORT_META_KEY));
+      byteLen(vaultGetItem(AI_CHAT_KEY)) +
+      byteLen(vaultGetItem(NB_EXPORT_META_KEY));
     if (threadsRaw) {
       const parsed = JSON.parse(threadsRaw);
       if (Array.isArray(parsed)) chatCount = parsed.length;
     }
 
-    const notesRaw = window.localStorage.getItem(LOCAL_NOTES_KEY);
+    const notesRaw = vaultGetItem(LOCAL_NOTES_KEY);
     noteBytes = byteLen(notesRaw);
     if (notesRaw) {
       const parsed = JSON.parse(notesRaw);
       if (Array.isArray(parsed)) noteCount = parsed.length;
     }
+
+    const ojRaw = vaultGetItem(OPENJARVIS_CONFIG_KEY);
+    const usageRaw = window.localStorage.getItem(PROFILE_USAGE_KEY);
+    const qsRaw = window.localStorage.getItem(QUICK_START_DISMISSED_KEY);
+    const finishRaw = window.localStorage.getItem(SURFACE_FINISH_KEY);
+    configBytes = byteLen(ojRaw) + byteLen(usageRaw) + byteLen(qsRaw) + byteLen(finishRaw);
+    configCount = [ojRaw, usageRaw, qsRaw, finishRaw].filter(Boolean).length;
 
     const modelsRaw = window.localStorage.getItem(MODEL_META_KEY);
     if (modelsRaw) {
@@ -530,30 +1136,44 @@ export async function getLocalDataInventory(): Promise<LocalDataBucket[]> {
     {
       id: 'workspace',
       label: 'Workspace Plan & Logs',
-      detail: 'Daily schedule, chapters, tests, habits, goals, and settings',
+      detail: encrypted
+        ? 'Encrypted at rest (AES-256-GCM) · schedule, chapters, tests, habits, goals'
+        : 'Daily schedule, chapters, tests, habits, goals, and settings',
       bytes: wsBytes,
       count: wsBytes > 0 ? 1 : 0,
+      encrypted,
     },
     {
       id: 'chats',
       label: 'Assistant Conversations',
-      detail: `${chatCount} saved thread${chatCount === 1 ? '' : 's'} on this device`,
+      detail: `${chatCount} saved thread${chatCount === 1 ? '' : 's'} ${encrypted ? 'encrypted' : 'on this device'}`,
       bytes: chatBytes,
       count: chatCount,
+      encrypted,
     },
     {
       id: 'notes',
       label: 'Saved Notebook Notes',
-      detail: `${noteCount} local note${noteCount === 1 ? '' : 's'} saved for reference`,
+      detail: `${noteCount} local note${noteCount === 1 ? '' : 's'} ${encrypted ? 'encrypted' : 'saved for reference'}`,
       bytes: noteBytes,
       count: noteCount,
+      encrypted,
+    },
+    {
+      id: 'config',
+      label: 'Preferences & Local AI Config',
+      detail: 'Local server URL/model settings, surface finish, and profile usage stats',
+      bytes: configBytes,
+      count: configCount,
+      encrypted: encrypted && Boolean(vaultGetItem(OPENJARVIS_CONFIG_KEY)),
     },
     {
       id: 'months',
       label: 'Monthly Storage Files',
-      detail: `${vault.count} saved month file${vault.count === 1 ? '' : 's'} in browser storage`,
+      detail: `${vault.count} saved month file${vault.count === 1 ? '' : 's'} ${encrypted ? '(AES-256-GCM encrypted)' : 'in browser storage'}`,
       bytes: vault.bytes,
       count: vault.count,
+      encrypted,
     },
     {
       id: 'models',
@@ -561,15 +1181,16 @@ export async function getLocalDataInventory(): Promise<LocalDataBucket[]> {
       detail: `${modelCount} downloaded model file${modelCount === 1 ? '' : 's'}`,
       bytes: modelBytes,
       count: modelCount,
+      encrypted: false,
     },
   ];
 }
 
 export function clearAiChatHistory(): void {
   try {
-    window.localStorage.removeItem(AI_THREADS_KEY);
-    window.localStorage.removeItem(AI_CHAT_KEY);
-    window.localStorage.removeItem(NB_EXPORT_META_KEY);
+    vaultRemoveItem(AI_THREADS_KEY);
+    vaultRemoveItem(AI_CHAT_KEY);
+    vaultRemoveItem(NB_EXPORT_META_KEY);
     window.dispatchEvent(new Event('pr-local-data-cleared'));
   } catch {
     // Ignore
@@ -578,7 +1199,22 @@ export function clearAiChatHistory(): void {
 
 export function clearLocalNotesData(): void {
   try {
-    window.localStorage.removeItem(LOCAL_NOTES_KEY);
+    vaultRemoveItem(LOCAL_NOTES_KEY);
+    window.dispatchEvent(new Event('pr-local-data-cleared'));
+  } catch {
+    // Ignore
+  }
+}
+
+export function clearLocalConfigData(): void {
+  try {
+    vaultRemoveItem(OPENJARVIS_CONFIG_KEY);
+    window.localStorage.removeItem(PROFILE_USAGE_KEY);
+    window.localStorage.removeItem(QUICK_START_DISMISSED_KEY);
+    window.localStorage.removeItem(SURFACE_FINISH_KEY);
+    window.dispatchEvent(new Event('pr-openjarvis-config-updated'));
+    window.dispatchEvent(new Event('pr-quick-start-updated'));
+    window.dispatchEvent(new Event('pr-finish-updated'));
     window.dispatchEvent(new Event('pr-local-data-cleared'));
   } catch {
     // Ignore
@@ -664,9 +1300,26 @@ export function sanitizeCsvCell(value: string | number | undefined | null): stri
   return neutralized;
 }
 
+/**
+ * POSIX single-quote escaping so pasted text can never trigger command
+ * substitution (`$()`, backticks), variable expansion, or backslash escapes.
+ */
+export function quotePosixShellArg(value: string): string {
+  return `'${value.replace(/'/g, `'\\''`)}'`;
+}
+
 // ---------- Complete Local Data Wipe ----------
 
 export async function wipeAllLocalData(): Promise<void> {
+  if (vaultFlushTimer !== null) {
+    window.clearTimeout(vaultFlushTimer);
+    vaultFlushTimer = null;
+  }
+  flushGeneration += 1;
+  activeVaultKey = null;
+  vaultMemoryCache.clear();
+  vaultDirty = false;
+
   await clearMonthlyVaultFiles();
   await clearCachedModelsData();
   try {
@@ -683,6 +1336,7 @@ export async function wipeAllLocalData(): Promise<void> {
   notifyLockChanged();
   try {
     window.dispatchEvent(new Event('pr-privacy-prefs-updated'));
+    window.dispatchEvent(new Event('pr-local-data-cleared'));
   } catch {
     // Ignore
   }

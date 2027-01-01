@@ -69,7 +69,12 @@ import {
   saveTimerState,
 } from '../utils/storage';
 import { MonthlyArchiveFile } from '../utils/monthlyArchive';
-import { MAX_IMPORT_BYTES, stripDangerousKeys } from '../utils/privacyCrypto';
+import {
+  flushVaultNow,
+  isVaultLocked,
+  MAX_IMPORT_BYTES,
+  stripDangerousKeys,
+} from '../utils/privacyCrypto';
 
 export type TimerSlotKey = string;
 
@@ -256,7 +261,10 @@ function makeId(prefix: string): string {
 }
 
 export function StudyProvider({ children }: { children: React.ReactNode }) {
-  const [state, setState] = useState<StudyOSState>(() => loadState());
+  const vaultHydratedRef = useRef<boolean>(!isVaultLocked());
+  const [state, setState] = useState<StudyOSState>(() =>
+    isVaultLocked() ? createDefaultState() : loadState()
+  );
   const [activeTab, setActiveTab] = useState<NavTab>('overview');
   const [selectedDate, setSelectedDateRaw] = useState<string>(() => getTodayKey());
   const [sundayPreviewOverride, setSundayPreviewOverride] = useState<boolean | null>(null);
@@ -266,7 +274,9 @@ export function StudyProvider({ children }: { children: React.ReactNode }) {
   const [toast, setToast] = useState<ToastMessage | null>(null);
   const [storageWarning, setStorageWarning] = useState<string | null>(null);
 
-  const [timer, setTimer] = useState<PersistedTimerState | null>(() => loadTimerState());
+  const [timer, setTimer] = useState<PersistedTimerState | null>(() =>
+    isVaultLocked() ? null : loadTimerState()
+  );
   const [nowTick, setNowTick] = useState<number>(() => Date.now());
 
   const latestStateRef = useRef<StudyOSState>(state);
@@ -306,9 +316,11 @@ export function StudyProvider({ children }: { children: React.ReactNode }) {
     document.title = sub ? `${appName} — ${sub}` : appName;
   }, [state.settings.workspace.appName, state.settings.workspace.subtitle]);
 
-  // Persist state to localStorage with brief debounce + flush on pagehide
+  // Persist state to localStorage (or AES-GCM encrypted vault when unlocked) with brief debounce + flush on pagehide
   useEffect(() => {
+    if (isVaultLocked() || !vaultHydratedRef.current) return;
     const timeout = window.setTimeout(() => {
+      if (isVaultLocked()) return;
       const res = saveState(state);
       if (!res.ok) {
         setStorageWarning(res.error || 'Could not save changes to browser storage.');
@@ -321,14 +333,50 @@ export function StudyProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     const flush = () => {
+      if (isVaultLocked() || !vaultHydratedRef.current) return;
       saveState(latestStateRef.current);
+      void flushVaultNow();
+    };
+    const onVaultUnlocked = () => {
+      vaultHydratedRef.current = false;
+      const nextState = loadState();
+      const nextTimer = loadTimerState();
+      latestStateRef.current = nextState;
+      latestTimerRef.current = nextTimer;
+      setState(nextState);
+      setTimer(nextTimer);
+      setStorageWarning(null);
+      vaultHydratedRef.current = true;
+    };
+    const onVaultLocked = () => {
+      vaultHydratedRef.current = false;
+      const blank = createDefaultState();
+      latestStateRef.current = blank;
+      latestTimerRef.current = null;
+      setState(blank);
+      setTimer(null);
+      setQuickLogOpen(false);
+      setPlanImportOpen(false);
+    };
+    const onVaultError = (ev: Event) => {
+      const detail = (ev as CustomEvent<string>).detail;
+      setStorageWarning(detail || 'Could not save encrypted workspace locally.');
     };
     window.addEventListener('pagehide', flush);
-    return () => window.removeEventListener('pagehide', flush);
+    window.addEventListener('pr-vault-unlocked', onVaultUnlocked);
+    window.addEventListener('pr-vault-locked', onVaultLocked);
+    window.addEventListener('pr-vault-storage-error', onVaultError);
+    return () => {
+      window.removeEventListener('pagehide', flush);
+      window.removeEventListener('pr-vault-unlocked', onVaultUnlocked);
+      window.removeEventListener('pr-vault-locked', onVaultLocked);
+      window.removeEventListener('pr-vault-storage-error', onVaultError);
+    };
   }, []);
 
   // Persist active timer state across reloads
   useEffect(() => {
+    if (isVaultLocked() || !vaultHydratedRef.current) return;
     saveTimerState(timer);
   }, [timer]);
 

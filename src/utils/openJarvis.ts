@@ -1,3 +1,10 @@
+import {
+  isStrictOfflineEnabled,
+  quotePosixShellArg,
+  vaultGetItem,
+  vaultSetItem,
+} from './privacyCrypto';
+
 export type AiProviderId = 'local-coach' | 'browser-edge' | 'openjarvis';
 export type LnaSpace = 'loopback' | 'local' | 'public';
 export type LnaPermissionName = 'loopback-network' | 'local-network';
@@ -26,7 +33,7 @@ export const DEFAULT_LITERT_LM_URL = 'http://127.0.0.1:9379';
 
 export function loadOpenJarvisConfig(): OpenJarvisConfig {
   try {
-    const raw = localStorage.getItem(OPENJARVIS_CONFIG_KEY);
+    const raw = vaultGetItem(OPENJARVIS_CONFIG_KEY);
     if (!raw) {
       return { baseUrl: DEFAULT_OPENJARVIS_URL, model: '', provider: 'local-coach' };
     }
@@ -50,7 +57,7 @@ export function loadOpenJarvisConfig(): OpenJarvisConfig {
 
 export function saveOpenJarvisConfig(config: OpenJarvisConfig): void {
   try {
-    localStorage.setItem(
+    vaultSetItem(
       OPENJARVIS_CONFIG_KEY,
       JSON.stringify({
         baseUrl: normalizeBaseUrl(config.baseUrl || DEFAULT_OPENJARVIS_URL),
@@ -144,6 +151,18 @@ function buildTargetFetchInit(
 export async function probeOpenJarvis(rawBaseUrl: string): Promise<OpenJarvisProbeResult> {
   const baseUrl = normalizeBaseUrl(rawBaseUrl);
   const space = detectAddressSpace(baseUrl);
+  if (isStrictOfflineEnabled()) {
+    return {
+      ok: false,
+      service: 'Local Endpoint',
+      models: [],
+      latencyMs: 0,
+      space,
+      permissionState: 'prompt',
+      error:
+        'Strict Offline Shield is enabled. Turn it off in Privacy settings to connect to a local network AI server.',
+    };
+  }
   const permissionState = await queryLnaPermissionSafe(space);
   const started = performance.now();
 
@@ -282,7 +301,27 @@ export async function sendOpenJarvisChat(params: {
   messages: Array<{ role: 'user' | 'assistant'; content: string }>;
   signal?: AbortSignal;
 }): Promise<{ reply: string; modelUsed: string }> {
+  if (isStrictOfflineEnabled()) {
+    throw new Error(
+      'Strict Offline Shield is enabled. Turn it off in Privacy settings to chat with a local network AI server.'
+    );
+  }
   const baseUrl = normalizeBaseUrl(params.baseUrl);
+  const space = detectAddressSpace(baseUrl);
+  if (space === 'public') {
+    throw new Error(
+      'For your privacy, only local addresses (127.0.0.1, localhost, or your private LAN) are allowed.'
+    );
+  }
+  let parsedUrl: URL;
+  try {
+    parsedUrl = new URL(baseUrl);
+  } catch {
+    throw new Error('Enter a valid local URL such as http://127.0.0.1:8000.');
+  }
+  if (parsedUrl.protocol !== 'http:' && parsedUrl.protocol !== 'https:') {
+    throw new Error('Only http:// or https:// local endpoints are supported.');
+  }
   const url = `${baseUrl}/v1/chat/completions`;
   const chosenModel = params.model.trim() || 'auto';
 
@@ -328,6 +367,5 @@ export async function sendOpenJarvisChat(params: {
 
 export function buildShellSafeJarvisAskCommand(prompt: string): string {
   const singleLine = prompt.replace(/\s+/g, ' ').trim().slice(0, 400);
-  const escaped = singleLine.replace(/"/g, '\\"');
-  return `jarvis ask "${escaped}"`;
+  return `jarvis ask ${quotePosixShellArg(singleLine)}`;
 }
