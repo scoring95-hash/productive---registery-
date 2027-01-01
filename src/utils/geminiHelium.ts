@@ -1,14 +1,32 @@
 import { AiActionName, AiCitation, AiProposedAction } from '../types/study';
 import {
   isStrictOfflineEnabled,
+  isVaultEncryptionEnabled,
   vaultGetItem,
   vaultRemoveItem,
   vaultSetItem,
 } from './privacyCrypto';
 
 export const GEMINI_HELIUM_MODEL = 'gemini-helium';
-export const GEMINI_HELIUM_LABEL = 'Gemini Helium';
+export const GEMINI_HELIUM_LABEL = 'Personal Assistant';
 export const GEMINI_KEY_STORAGE_KEY = 'productive_registry_gemini_key_v1';
+const GEMINI_KEY_SESSION_KEY = 'productive_registry_gemini_key_session_v1';
+
+export type GeminiKeyStorageMode = 'session' | 'persistent';
+
+/** True when a persistent key would be encrypted by the workspace vault. */
+export function isGeminiKeyStorageEncrypted(): boolean {
+  return isVaultEncryptionEnabled();
+}
+
+export function getGeminiKeyStorageMode(): GeminiKeyStorageMode | null {
+  try {
+    if (window.sessionStorage.getItem(GEMINI_KEY_SESSION_KEY)) return 'session';
+  } catch {
+    // Ignore restricted storage
+  }
+  return vaultGetItem(GEMINI_KEY_STORAGE_KEY) ? 'persistent' : null;
+}
 const GEMINI_INTERACTIONS_URL = 'https://generativelanguage.googleapis.com/v1/interactions';
 
 export type GeminiHeliumStatus =
@@ -364,6 +382,12 @@ function notifyGeminiStatus(): void {
 
 export function loadGeminiApiKey(): string {
   try {
+    const sessionKey = window.sessionStorage.getItem(GEMINI_KEY_SESSION_KEY);
+    if (sessionKey?.trim()) return sessionKey.trim();
+  } catch {
+    // Ignore restricted storage
+  }
+  try {
     return (vaultGetItem(GEMINI_KEY_STORAGE_KEY) || '').trim();
   } catch {
     return '';
@@ -374,13 +398,34 @@ export function hasGeminiApiKey(): boolean {
   return loadGeminiApiKey().length >= 16;
 }
 
-export function saveGeminiApiKey(apiKey: string): void {
+export function saveGeminiApiKey(
+  apiKey: string,
+  mode: GeminiKeyStorageMode = 'persistent'
+): void {
   const clean = apiKey.trim();
   if (!clean) {
     clearGeminiApiKey();
     return;
   }
-  vaultSetItem(GEMINI_KEY_STORAGE_KEY, clean);
+  if (mode === 'session') {
+    // Session-only: kept in sessionStorage, gone when the tab closes,
+    // and any persistent copy is removed.
+    try {
+      window.sessionStorage.setItem(GEMINI_KEY_SESSION_KEY, clean);
+    } catch {
+      // Ignore restricted storage
+    }
+    vaultRemoveItem(GEMINI_KEY_STORAGE_KEY);
+  } else {
+    try {
+      window.sessionStorage.removeItem(GEMINI_KEY_SESSION_KEY);
+    } catch {
+      // Ignore restricted storage
+    }
+    // Persistent: AES-256-GCM encrypted when workspace lock is on;
+    // plaintext localStorage when it is off (UI warns about this).
+    vaultSetItem(GEMINI_KEY_STORAGE_KEY, clean);
+  }
   if (typeof window !== 'undefined') {
     window.dispatchEvent(new Event('pr-gemini-config-updated'));
   }
@@ -388,6 +433,11 @@ export function saveGeminiApiKey(apiKey: string): void {
 }
 
 export function clearGeminiApiKey(): void {
+  try {
+    window.sessionStorage.removeItem(GEMINI_KEY_SESSION_KEY);
+  } catch {
+    // Ignore restricted storage
+  }
   vaultRemoveItem(GEMINI_KEY_STORAGE_KEY);
   if (typeof window !== 'undefined') {
     window.dispatchEvent(new Event('pr-gemini-config-updated'));
@@ -416,39 +466,39 @@ export function getGeminiStatusMeta(status = getGeminiHeliumStatus()): {
   switch (status) {
     case 'server-ready':
       return {
-        label: 'Gemini Helium · Live',
+        label: 'Personal Assistant · Live',
         shortLabel: 'Live',
         tone: 'ready',
-        detail: 'Connected through this site’s built-in Gemini Helium endpoint.',
+        detail: 'Connected through this site’s built-in Personal Assistant endpoint.',
       };
     case 'byok-ready':
       return {
-        label: 'Gemini Helium · Personal Key',
+        label: 'Personal Assistant · Personal Key',
         shortLabel: 'Personal Key',
         tone: 'ready',
-        detail: 'Calling Gemini Helium directly with your vault-encrypted browser key.',
+        detail: 'Calling Personal Assistant directly with your vault-encrypted browser key.',
       };
     case 'offline-shield':
       return {
-        label: 'Gemini Helium · Shielded',
+        label: 'Personal Assistant · Shielded',
         shortLabel: 'Offline',
         tone: 'offline',
         detail: 'Strict Offline Shield is ON — network AI calls are blocked.',
       };
     case 'checking':
       return {
-        label: 'Gemini Helium · Checking…',
+        label: 'Personal Assistant · Checking…',
         shortLabel: 'Checking',
         tone: 'warning',
-        detail: 'Checking whether Gemini Helium server access is enabled.',
+        detail: 'Checking whether Personal Assistant server access is enabled.',
       };
     case 'needs-key':
     default:
       return {
-        label: 'Gemini Helium · Add Key',
+        label: 'Personal Assistant · Add Key',
         shortLabel: 'Add key',
         tone: 'warning',
-        detail: 'Paste a free Google AI Studio key in AI → Engines to activate Gemini Helium.',
+        detail: 'Paste a free Google AI Studio key in Assistant → Engines to activate Personal Assistant.',
       };
   }
 }
@@ -524,7 +574,7 @@ export async function checkGeminiHeliumHealth(force = false): Promise<GeminiHeal
 function assertNetworkAllowed(): void {
   if (isStrictOfflineEnabled()) {
     throw new Error(
-      'Strict Offline Shield is enabled. Switch to Local Coach or turn off Strict Offline Shield in Privacy settings to use Gemini Helium.'
+      'Strict Offline Shield is enabled. Switch to Local Coach or turn off Strict Offline Shield in Privacy settings to use Personal Assistant.'
     );
   }
 }
@@ -675,12 +725,12 @@ async function callGeminiHeliumDirect(
   });
   const data = (await resp.json().catch(() => ({}))) as RawInteractionResponse;
   if (!resp.ok) {
-    const msg = data.error?.message || data.message || `Gemini Helium request failed (${resp.status}).`;
+    const msg = data.error?.message || data.message || `Personal Assistant request failed (${resp.status}).`;
     if (resp.status === 401 || resp.status === 403 || msg.includes('API_KEY_INVALID')) {
-      throw new Error('Your Gemini API key was rejected. Double-check it in AI → Engines.');
+      throw new Error('Your Gemini API key was rejected. Double-check it in Assistant → Engines.');
     }
     if (resp.status === 429 || msg.includes('RESOURCE_EXHAUSTED')) {
-      throw new Error('Gemini Helium rate limit reached. Try again shortly or switch to Local Coach.');
+      throw new Error('Personal Assistant rate limit reached. Try again shortly or switch to Local Coach.');
     }
     throw new Error(msg);
   }
@@ -701,7 +751,7 @@ async function postBackendJson<T>(
   const ct = resp.headers.get('content-type') || '';
   if (!ct.includes('application/json')) {
     throw new Error(
-      'Gemini Helium server endpoint is unavailable. Add your free personal API key in AI → Engines or switch to Local Coach.'
+      'Personal Assistant server endpoint is unavailable. Add your free personal API key in Assistant → Engines or switch to Local Coach.'
     );
   }
   const data = (await resp.json().catch(() => ({}))) as T & { error?: string; code?: string };
@@ -715,7 +765,7 @@ async function postBackendJson<T>(
       };
       notifyGeminiStatus();
     }
-    throw new Error(data.error || `Gemini Helium request failed (${resp.status}).`);
+    throw new Error(data.error || `Personal Assistant request failed (${resp.status}).`);
   }
   return data;
 }
@@ -738,7 +788,7 @@ export async function testGeminiApiKey(candidateKey?: string): Promise<{
       return {
         ok: true,
         latencyMs: Math.max(1, Math.round(performance.now() - started)),
-        message: `Connected to Gemini Helium (${text.slice(0, 24)}).`,
+        message: `Connected to Personal Assistant (${text.slice(0, 24)}).`,
       };
     }
     const health = await checkGeminiHeliumHealth(true);
@@ -746,7 +796,7 @@ export async function testGeminiApiKey(candidateKey?: string): Promise<{
       return {
         ok: true,
         latencyMs: Math.max(1, Math.round(performance.now() - started)),
-        message: 'Server Gemini Helium endpoint is live and ready.',
+        message: 'Server Personal Assistant endpoint is live and ready.',
       };
     }
     return {
@@ -758,7 +808,7 @@ export async function testGeminiApiKey(candidateKey?: string): Promise<{
     return {
       ok: false,
       latencyMs: Math.max(1, Math.round(performance.now() - started)),
-      message: err instanceof Error ? err.message : 'Could not verify Gemini Helium.',
+      message: err instanceof Error ? err.message : 'Could not verify Personal Assistant.',
     };
   }
 }
@@ -782,7 +832,7 @@ export async function sendGeminiHeliumChat(params: {
       general: 'Mode: General Assistant. Be calm, concise, well-structured, and practical for both students and non-tech users.',
     };
     const systemInstruction = [
-      'You are Gemini Helium, the built-in AI assistant inside Productive Registry.',
+      'You are Personal Assistant, the built-in AI assistant inside Productive Registry.',
       modeGuidance[params.assistantMode] || modeGuidance.general,
       'Format responses cleanly with short paragraphs, bold labels, or bullet points so they are effortless to scan.',
       'When the user asks to log a session, add a roadmap chapter/task, add a daily/weekly/monthly goal, record an error/mistake, create a Grill Me flashcard, schedule a test, toggle MVD mode, or update Tech/AI minutes, call the matching tool function.',

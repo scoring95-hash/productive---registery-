@@ -42,9 +42,12 @@ import {
   GEMINI_HELIUM_MODEL,
   getGeminiHeliumStatus,
   getGeminiStatusMeta,
+  getGeminiKeyStorageMode,
   hasGeminiApiKey,
+  isGeminiKeyStorageEncrypted,
   loadGeminiApiKey,
   saveGeminiApiKey,
+  GeminiKeyStorageMode,
   testGeminiApiKey,
 } from '../../utils/geminiHelium';
 import { subscribeWebEdge, getWebEdgeSnapshot } from '../../utils/webEdgeAI';
@@ -89,9 +92,13 @@ export function DesktopAppTab({
   const [baseUrl, setBaseUrl] = useState(initialCfg.baseUrl);
   const [selectedModel, setSelectedModel] = useState(initialCfg.model);
 
-  // Gemini Helium BYOK & Live Health State
+  // Personal Assistant BYOK & Live Health State
   const [heliumStatus, setHeliumStatus] = useState(() => getGeminiHeliumStatus());
   const [savedKeyExists, setSavedKeyExists] = useState(() => hasGeminiApiKey());
+  const keyStorageEncrypted = isGeminiKeyStorageEncrypted();
+  const [keyStorageMode, setKeyStorageMode] = useState<GeminiKeyStorageMode>(
+    () => getGeminiKeyStorageMode() ?? (keyStorageEncrypted ? 'persistent' : 'session')
+  );
   const [keyInput, setKeyInput] = useState(() => loadGeminiApiKey());
   const [showKey, setShowKey] = useState(false);
   const [heliumTesting, setHeliumTesting] = useState(false);
@@ -192,12 +199,19 @@ export function DesktopAppTab({
       showToast('Paste a valid Gemini API key from Google AI Studio.', 'warning');
       return;
     }
-    saveGeminiApiKey(clean);
+    saveGeminiApiKey(clean, keyStorageMode);
     setSavedKeyExists(true);
     setHeliumTestResult(null);
     setActiveProvider('gemini');
     saveOpenJarvisConfig({ baseUrl, model: selectedModel, provider: 'gemini' });
-    showToast('Gemini API key saved (encrypted if workspace lock is on).', 'success');
+    showToast(
+      keyStorageMode === 'session'
+        ? 'Gemini API key kept for this browser session only.'
+        : keyStorageEncrypted
+          ? 'Gemini API key saved encrypted in your workspace vault.'
+          : 'Gemini API key saved on this device (plaintext — workspace lock is off).',
+      keyStorageMode === 'persistent' && !keyStorageEncrypted ? 'warning' : 'success'
+    );
   };
 
   const handleClearGeminiKey = () => {
@@ -217,7 +231,7 @@ export function DesktopAppTab({
       setHeliumTestResult(res);
       showToast(res.message, res.ok ? 'success' : 'warning');
     } catch (err) {
-      const message = err instanceof Error ? err.message : 'Unable to test Gemini Helium.';
+      const message = err instanceof Error ? err.message : 'Unable to test Personal Assistant.';
       setHeliumTestResult({ ok: false, latencyMs: 0, message });
       showToast(message, 'warning');
     } finally {
@@ -250,7 +264,7 @@ export function DesktopAppTab({
     showToast(
       checked
         ? 'Local Server is now active across Assistant, Overview, and Ask AI.'
-        : 'Switched default back to Gemini Helium.',
+        : 'Switched default back to Personal Assistant.',
       'info'
     );
   };
@@ -441,16 +455,16 @@ export function DesktopAppTab({
         </div>
       </div>
 
-      {/* Gemini Helium Configuration Card (Server + Encrypted Browser BYOK) */}
+      {/* Personal Assistant Configuration Card (Server + Encrypted Browser BYOK) */}
       <TiltCard3D maxTilt={2.2} glare={false} className="rounded-[var(--radius-panel)]">
         <div className="pr-panel p-4 sm:p-5 space-y-4">
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div className="flex items-start gap-3 min-w-0">
-              <HeliumOrb3D size="md" tone={heliumMeta.tone} label="Gemini Helium 3D Core" />
+              <HeliumOrb3D size="md" tone={heliumMeta.tone} label="Personal Assistant 3D Core" />
               <div className="min-w-0">
                 <div className="flex flex-wrap items-center gap-2">
                   <h2 className="pr-heading text-base font-bold text-ink sm:text-lg">
-                    Gemini Helium
+                    Personal Assistant
                   </h2>
                   <code className="rounded-md bg-surface-muted px-1.5 py-0.5 font-mono text-[10px] text-ink-muted">
                     {GEMINI_HELIUM_MODEL}
@@ -529,7 +543,7 @@ export function DesktopAppTab({
                   ) : (
                     <Activity className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
                   )}
-                  <span>{heliumTesting ? 'Testing…' : 'Test Helium'}</span>
+                  <span>{heliumTesting ? 'Testing…' : 'Test connection'}</span>
                 </button>
                 {savedKeyExists && (
                   <button
@@ -546,9 +560,43 @@ export function DesktopAppTab({
               </div>
             </label>
 
+            <fieldset className="space-y-1.5">
+              <legend className="text-[11px] font-medium text-ink-secondary">
+                How should this key be stored?
+              </legend>
+              <label className="flex items-start gap-2 text-[11px] text-ink-secondary cursor-pointer">
+                <input
+                  type="radio"
+                  name="gemini-key-storage"
+                  checked={keyStorageMode === 'session'}
+                  onChange={() => setKeyStorageMode('session')}
+                  className="mt-0.5 accent-primary"
+                />
+                <span>
+                  <strong className="text-ink">This session only</strong> — removed when
+                  the tab closes. Recommended when workspace lock is off.
+                </span>
+              </label>
+              <label className="flex items-start gap-2 text-[11px] text-ink-secondary cursor-pointer">
+                <input
+                  type="radio"
+                  name="gemini-key-storage"
+                  checked={keyStorageMode === 'persistent'}
+                  onChange={() => setKeyStorageMode('persistent')}
+                  className="mt-0.5 accent-primary"
+                />
+                <span>
+                  <strong className="text-ink">Save on this device</strong> —{' '}
+                  {keyStorageEncrypted
+                    ? 'AES-256-GCM encrypted in your workspace vault.'
+                    : 'stored as plaintext in browser localStorage because workspace lock is OFF. Anyone with access to this browser profile could read it. Enable the workspace lock in Customize → Privacy to encrypt it.'}
+                </span>
+              </label>
+            </fieldset>
+
             <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-ink-muted">
               <span>
-                Your key stays inside this browser (AES-256-GCM encrypted when passcode lock is enabled) and calls{' '}
+                Your key stays inside this browser and is never included in backups or exports. It calls{' '}
                 <code className="font-mono text-ink-secondary">generativelanguage.googleapis.com</code> directly.
               </span>
               <a
@@ -718,7 +766,7 @@ export function DesktopAppTab({
             <p className="font-semibold">Couldn&apos;t find a running server at that address.</p>
             <p className="leading-relaxed">{probe.error}</p>
             <p className="text-[11px] opacity-90">
-              You can keep using <strong className="underline">Gemini Helium</strong> or{' '}
+              You can keep using <strong className="underline">Personal Assistant</strong> or{' '}
               <strong className="underline">Local Coach</strong> right now.
             </p>
           </div>
@@ -798,7 +846,7 @@ export function DesktopAppTab({
           <span>
             Built-in <strong className="text-ink">Local Coach</strong>,{' '}
             <strong className="text-ink">Notes Studio</strong>, and on-device models work 100% free with zero account.{' '}
-            <strong className="text-ink">Gemini Helium</strong> works via server config or your own encrypted Google AI Studio key.
+            <strong className="text-ink">Personal Assistant</strong> works via server config or your own encrypted Google AI Studio key.
           </span>
         </p>
       </div>

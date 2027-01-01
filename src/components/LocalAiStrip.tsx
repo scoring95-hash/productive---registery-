@@ -1,7 +1,6 @@
 import React from 'react';
 import { ArrowRight, Sparkles, X } from 'lucide-react';
 import { HeliumOrb3D } from './HeliumOrb3D';
-import { TiltCard3D } from './TiltCard3D';
 
 interface LocalAiStripProps {
   headline: string;
@@ -23,10 +22,9 @@ export function LocalAiStrip({
   primaryAction,
   onOpenAiTab,
 }: LocalAiStripProps) {
-  const isHelium = engineLabel.toLowerCase().includes('gemini helium');
+  const isAssistant = engineLabel.toLowerCase().includes('personal assistant');
 
   return (
-    <TiltCard3D maxTilt={2.5} glare={false} className="rounded-[var(--radius-panel)]">
       <section
         aria-label="AI suggestion"
         className="pr-panel p-5 sm:p-6 space-y-3.5 animate-soft-in"
@@ -35,7 +33,7 @@ export function LocalAiStrip({
           <div className="min-w-0 space-y-1.5">
             <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10px] font-semibold uppercase tracking-[0.08em] text-ink-muted">
               <span className="inline-flex items-center gap-1.5 text-ink-secondary">
-                {isHelium ? (
+                {isAssistant ? (
                   <HeliumOrb3D size="xs" tone="ready" />
                 ) : (
                   <Sparkles className="h-3 w-3 text-primary" aria-hidden="true" />
@@ -92,7 +90,7 @@ export function LocalAiStrip({
               className="pr-pill inline-flex min-h-[34px] items-center gap-1.5 border border-line bg-surface px-3 py-1.5 text-xs font-medium text-ink-secondary hover:border-line-strong hover:text-ink cursor-pointer whitespace-nowrap"
             >
               <Sparkles className="h-3 w-3 text-primary" aria-hidden="true" />
-              <span>Ask follow-up</span>
+              <span>Ask Personal Assistant</span>
             </button>
             {onOpenAiTab && (
               <button
@@ -100,13 +98,12 @@ export function LocalAiStrip({
                 onClick={onOpenAiTab}
                 className="inline-flex min-h-[34px] items-center gap-1 px-2 text-xs font-medium text-ink-secondary hover:text-ink cursor-pointer whitespace-nowrap"
               >
-                <span>Open AI</span>
+                <span>Open Assistant</span>
                 <ArrowRight className="h-3 w-3" aria-hidden="true" />
               </button>
             )}
           </div>
         )}
       </section>
-    </TiltCard3D>
   );
 }

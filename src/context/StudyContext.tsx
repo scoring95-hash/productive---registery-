@@ -43,7 +43,7 @@ import {
   WorkspaceConfig,
   YouTubeSource,
 } from '../types/study';
-import { createDefaultState } from '../data/defaults';
+import { createDefaultState, STATE_VERSION } from '../data/defaults';
 import {
   applySurfaceFinish,
   DepthMode,
@@ -71,6 +71,17 @@ import {
   saveTimerState,
 } from '../utils/storage';
 import { MonthlyArchiveFile } from '../utils/monthlyArchive';
+import {
+  advanceReview,
+  initialReviewSchedule,
+} from '../utils/reviewSchedule';
+import { validateBackupCandidate } from '../utils/backup';
+import {
+  guardAiAction,
+  isAutoApplySafe,
+  recordAiActionAudit,
+} from '../utils/aiActionGuard';
+import { setQuickStartDismissed } from '../utils/profilePrefs';
 import {
   flushVaultNow,
   isVaultLocked,
@@ -194,6 +205,8 @@ interface StudyContextValue {
   // Error / Lessons Log
   addErrorLog: (entry: Omit<ErrorLogEntry, 'id'>) => void;
   updateErrorLog: (id: string, partial: Partial<ErrorLogEntry>) => void;
+  /** Record a spaced review; passing the final interval resolves the entry. */
+  reviewErrorLog: (id: string, passed: boolean) => void;
   deleteErrorLog: (id: string) => void;
 
   // Customizable Phase & Countdown cards
@@ -208,6 +221,8 @@ interface StudyContextValue {
   // Grill Me / Recall custom cards
   addGrillCard: (entry: Omit<CustomGrillCard, 'id'>) => void;
   updateGrillCard: (id: string, partial: Partial<CustomGrillCard>) => void;
+  /** Record a spaced recall review for a card. */
+  reviewGrillCard: (id: string, passed: boolean) => void;
   deleteGrillCard: (id: string) => void;
 
   // YouTube Study Library & Freefall AI Action Runner
@@ -216,7 +231,10 @@ interface StudyContextValue {
   toggleYouTubeWatched: (id: string) => void;
   deleteYouTubeSource: (id: string) => void;
   applyProposedAction: (action: AiProposedAction) => { ok: boolean; message: string };
-  applyProposedActionsBatch: (actions: AiProposedAction[]) => { applied: number; failed: number };
+  applyProposedActionsBatch: (
+    actions: AiProposedAction[],
+    opts?: { autoApply?: boolean }
+  ) => { applied: number; failed: number; heldForReview: number; appliedIds: string[] };
   undoLastHeliumRun: () => boolean;
   canUndoHelium: boolean;
 
@@ -255,6 +273,7 @@ interface StudyContextValue {
 
   // Backup / Reset
   importJsonState: (rawText: string) => { ok: boolean; error?: string };
+  markBackupExported: () => void;
   mergeMonthlyArchive: (archive: MonthlyArchiveFile) => void;
   resetAllData: () => void;
 }
@@ -834,12 +853,21 @@ export function StudyProvider({ children }: { children: React.ReactNode }) {
       const bp = WORKSPACE_BLUEPRINTS.find((b) => b.id === blueprintId);
       if (!bp) return;
       const next = normalizeState(bp.build());
+      setQuickStartDismissed(true);
       setState((prev) => ({
         ...next,
+        onboardingTemplateId: bp.id,
+        lastBackupAt: prev.lastBackupAt,
         settings: {
           ...next.settings,
           theme: normalizeThemeId(prev.settings.theme),
           studentName: prev.settings.studentName || next.settings.studentName,
+          workspace: {
+            ...next.settings.workspace,
+            // Primary navigation labels stay consistent across templates;
+            // users can still rename them later in Customize.
+            navLabels: createDefaultState().settings.workspace.navLabels,
+          },
         },
       }));
       setSelectedDateRaw(getTodayKey());
@@ -1667,7 +1695,14 @@ export function StudyProvider({ children }: { children: React.ReactNode }) {
       const logName = latestStateRef.current.settings.workspace.errorLogTitle;
       setState((prev) => ({
         ...prev,
-        errorLog: [{ ...entry, id: makeId('err') }, ...prev.errorLog],
+        errorLog: [
+          {
+            ...initialReviewSchedule(entry.date || getTodayKey()),
+            ...entry,
+            id: makeId('err'),
+          },
+          ...prev.errorLog,
+        ],
       }));
       showToast(`Added to ${logName}.`, 'success');
     },
@@ -1680,6 +1715,40 @@ export function StudyProvider({ children }: { children: React.ReactNode }) {
       errorLog: prev.errorLog.map((e) => (e.id === id ? { ...e, ...partial } : e)),
     }));
   }, []);
+
+  const reviewErrorLog = useCallback(
+    (id: string, passed: boolean) => {
+      const today = getTodayKey();
+      const current = latestStateRef.current.errorLog.find((e) => e.id === id);
+      const preview = advanceReview(current, today, passed);
+      const mastered = preview.mastered;
+      const intervalDays = preview.intervalDays;
+      setState((prev) => ({
+        ...prev,
+        errorLog: prev.errorLog.map((e) => {
+          if (e.id !== id) return e;
+          const next = advanceReview(e, today, passed);
+          return {
+            ...e,
+            reviewStage: next.reviewStage,
+            reviewDueDate: next.reviewDueDate,
+            lastReviewedAt: next.lastReviewedAt,
+            reviewCount: next.reviewCount,
+            status: next.mastered ? ('Resolved' as const) : ('Revisit' as const),
+          };
+        }),
+      }));
+      showToast(
+        mastered
+          ? 'Mastered — this mistake is resolved.'
+          : passed
+            ? `Nice. Next review in ${intervalDays} day${intervalDays === 1 ? '' : 's'}.`
+            : 'No problem — it will come back tomorrow.',
+        mastered || passed ? 'success' : 'info'
+      );
+    },
+    [showToast]
+  );
 
   const deleteErrorLog = useCallback(
     (id: string) => {
@@ -1775,7 +1844,11 @@ export function StudyProvider({ children }: { children: React.ReactNode }) {
       setState((prev) => ({
         ...prev,
         customGrillCards: [
-          { ...entry, id: makeId('grill') },
+          {
+            ...initialReviewSchedule(getTodayKey()),
+            ...entry,
+            id: makeId('grill'),
+          },
           ...prev.customGrillCards,
         ],
       }));
@@ -1793,6 +1866,39 @@ export function StudyProvider({ children }: { children: React.ReactNode }) {
         ),
       }));
       showToast('Card updated.', 'success');
+    },
+    [showToast]
+  );
+
+  const reviewGrillCard = useCallback(
+    (id: string, passed: boolean) => {
+      const today = getTodayKey();
+      const current = latestStateRef.current.customGrillCards.find((c) => c.id === id);
+      const preview = advanceReview(current, today, passed);
+      const mastered = preview.mastered;
+      const intervalDays = preview.intervalDays;
+      setState((prev) => ({
+        ...prev,
+        customGrillCards: prev.customGrillCards.map((c) => {
+          if (c.id !== id) return c;
+          const next = advanceReview(c, today, passed);
+          return {
+            ...c,
+            reviewStage: next.reviewStage,
+            reviewDueDate: next.reviewDueDate,
+            lastReviewedAt: next.lastReviewedAt,
+            reviewCount: next.reviewCount,
+          };
+        }),
+      }));
+      showToast(
+        mastered
+          ? 'Mastered — this card moves to long-term review.'
+          : passed
+            ? `Got it. Next review in ${intervalDays} day${intervalDays === 1 ? '' : 's'}.`
+            : 'It will come back tomorrow.',
+        mastered || passed ? 'success' : 'info'
+      );
     },
     [showToast]
   );
@@ -1954,12 +2060,15 @@ export function StudyProvider({ children }: { children: React.ReactNode }) {
     saveDepthMode(snap.depth);
     heliumUndoRef.current = null;
     setCanUndoHelium(false);
-    showToast('Undid the last Helium action plan.', 'info');
+    showToast('Undid the last Personal Assistant action plan.', 'info');
     return true;
   }, [showToast]);
 
-  const applyProposedAction = useCallback(
-    (action: AiProposedAction, opts?: { skipUndo?: boolean; silent?: boolean }): { ok: boolean; message: string } => {
+  const applyProposedActionInner = useCallback(
+    (
+      action: AiProposedAction,
+      opts?: { skipUndo?: boolean; silent?: boolean; auto?: boolean }
+    ): { ok: boolean; message: string } => {
       const curState = latestStateRef.current;
       const defaultSubject = curState.settings.workspace.subjects[0] || 'General';
       const defaultLevel = curState.settings.workspace.grillLevels[0] || 'Core';
@@ -2233,6 +2342,7 @@ export function StudyProvider({ children }: { children: React.ReactNode }) {
                 ? args.takeaway.trim()
                 : 'Review before next test.',
             status: 'Revisit',
+            ...initialReviewSchedule(dateKey),
           };
           setState((prev) => ({ ...prev, errorLog: [entry, ...prev.errorLog] }));
           notify('Added entry to Error Log.');
@@ -2247,6 +2357,7 @@ export function StudyProvider({ children }: { children: React.ReactNode }) {
             question: typeof args.question === 'string' ? args.question.trim() : 'Recall question',
             answer: typeof args.answer === 'string' ? args.answer.trim() : 'Answer',
             formulaCue: typeof args.formulaCue === 'string' && args.formulaCue.trim() ? args.formulaCue.trim() : undefined,
+            ...initialReviewSchedule(getTodayKey()),
           };
           setState((prev) => ({
             ...prev,
@@ -2270,6 +2381,7 @@ export function StudyProvider({ children }: { children: React.ReactNode }) {
             question: `Avoid this mistake in ${e.chapter}: ${e.summary}`,
             answer: e.takeaway || 'Verify steps carefully before submitting.',
             formulaCue: e.mistakeType,
+            ...initialReviewSchedule(getTodayKey()),
           }));
           setState((prev) => ({
             ...prev,
@@ -2412,24 +2524,87 @@ export function StudyProvider({ children }: { children: React.ReactNode }) {
     [selectedDate, showToast, captureHeliumUndo, startTimer, pauseTimer, setActiveTab, setTheme]
   );
 
+  const applyProposedAction = useCallback(
+    (
+      action: AiProposedAction,
+      opts?: { skipUndo?: boolean; silent?: boolean; auto?: boolean }
+    ): { ok: boolean; message: string } => {
+      const guarded = guardAiAction(action.name, action.args);
+      if (!guarded.ok) {
+        if (!opts?.silent) showToast(guarded.error || 'Disallowed AI action.', 'warning');
+        recordAiActionAudit({
+          at: new Date().toISOString(),
+          name: String(action.name),
+          summary: String(action.summary || '').slice(0, 200),
+          ok: false,
+          auto: Boolean(opts?.auto),
+        });
+        return { ok: false, message: guarded.error || 'Disallowed AI action.' };
+      }
+      if (opts?.auto && !isAutoApplySafe(action.name)) {
+        return { ok: false, message: 'Held for your review (high-impact action).' };
+      }
+      const result = applyProposedActionInner(
+        { ...action, args: guarded.args },
+        opts
+      );
+      recordAiActionAudit({
+        at: new Date().toISOString(),
+        name: action.name,
+        summary: String(action.summary || '').slice(0, 200),
+        ok: result.ok,
+        auto: Boolean(opts?.auto),
+      });
+      return result;
+    },
+    [applyProposedActionInner, showToast]
+  );
+
   const applyProposedActionsBatch = useCallback(
-    (actions: AiProposedAction[]): { applied: number; failed: number } => {
-      if (actions.length === 0) return { applied: 0, failed: 0 };
+    (
+      actions: AiProposedAction[],
+      opts?: { autoApply?: boolean }
+    ): { applied: number; failed: number; heldForReview: number; appliedIds: string[] } => {
+      if (actions.length === 0) return { applied: 0, failed: 0, heldForReview: 0, appliedIds: [] };
       captureHeliumUndo();
       let applied = 0;
       let failed = 0;
+      let heldForReview = 0;
+      const appliedIds: string[] = [];
       for (const act of actions) {
-        const res = applyProposedAction(act, { skipUndo: true, silent: true });
-        if (res.ok) applied += 1;
-        else failed += 1;
+        if (opts?.autoApply && !isAutoApplySafe(act.name)) {
+          // Auto-apply never executes high-impact/destructive actions.
+          heldForReview += 1;
+          continue;
+        }
+        const res = applyProposedAction(act, {
+          skipUndo: true,
+          silent: true,
+          auto: Boolean(opts?.autoApply),
+        });
+        if (res.ok) {
+          applied += 1;
+          appliedIds.push(act.id);
+        } else {
+          failed += 1;
+        }
       }
       if (applied > 0) {
         showToast(
-          `Helium executed ${applied} action${applied === 1 ? '' : 's'} — Undo available anytime.`,
+          `Personal Assistant applied ${applied} action${applied === 1 ? '' : 's'} — Undo available anytime.${
+            heldForReview > 0
+              ? ` ${heldForReview} high-impact action${heldForReview === 1 ? '' : 's'} held for your review.`
+              : ''
+          }`,
           'success'
         );
+      } else if (heldForReview > 0) {
+        showToast(
+          `${heldForReview} high-impact action${heldForReview === 1 ? '' : 's'} held for your review — nothing was auto-applied.`,
+          'info'
+        );
       }
-      return { applied, failed };
+      return { applied, failed, heldForReview, appliedIds };
     },
     [captureHeliumUndo, applyProposedAction, showToast]
   );
@@ -2885,10 +3060,13 @@ export function StudyProvider({ children }: { children: React.ReactNode }) {
           };
         }
         const parsed = stripDangerousKeys(JSON.parse(rawText));
-        if (!isValidState(parsed)) {
+        const validation = validateBackupCandidate(parsed, STATE_VERSION);
+        if (!validation.ok || !isValidState(parsed)) {
           return {
             ok: false,
-            error: 'Invalid backup file. Expected a Productive Registry JSON export.',
+            error:
+              validation.error ||
+              'Invalid backup file. Expected a Productive Registry JSON export.',
           };
         }
         setState(normalizeState(parsed));
@@ -2903,6 +3081,10 @@ export function StudyProvider({ children }: { children: React.ReactNode }) {
     },
     [showToast]
   );
+
+  const markBackupExported = useCallback(() => {
+    setState((prev) => ({ ...prev, lastBackupAt: new Date().toISOString() }));
+  }, []);
 
   const mergeMonthlyArchive = useCallback(
     (archive: MonthlyArchiveFile) => {
@@ -3082,6 +3264,7 @@ export function StudyProvider({ children }: { children: React.ReactNode }) {
     deleteTest,
     addErrorLog,
     updateErrorLog,
+    reviewErrorLog,
     deleteErrorLog,
     updatePhaseCard,
     resetPhaseCards,
@@ -3089,6 +3272,7 @@ export function StudyProvider({ children }: { children: React.ReactNode }) {
     resetExamCards,
     addGrillCard,
     updateGrillCard,
+    reviewGrillCard,
     deleteGrillCard,
     addYouTubeSource,
     updateYouTubeSource,
@@ -3128,6 +3312,7 @@ export function StudyProvider({ children }: { children: React.ReactNode }) {
     toggleScheduledTask,
     deleteScheduledTask,
     importJsonState,
+    markBackupExported,
     mergeMonthlyArchive,
     resetAllData,
   };

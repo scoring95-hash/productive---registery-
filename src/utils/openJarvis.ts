@@ -328,12 +328,22 @@ export async function sendOpenJarvisChat(params: {
   const url = `${baseUrl}/v1/chat/completions`;
   const chosenModel = params.model.trim() || 'auto';
 
+  const timeoutController = new AbortController();
+  const timeoutTimer = window.setTimeout(() => timeoutController.abort(), 60000);
+  const onExternalAbort = () => timeoutController.abort(params.signal?.reason);
+  if (params.signal) {
+    if (params.signal.aborted) {
+      timeoutController.abort(params.signal.reason);
+    } else {
+      params.signal.addEventListener('abort', onExternalAbort, { once: true });
+    }
+  }
   const req = new Request(
     url,
     buildTargetFetchInit(url, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      signal: params.signal,
+      signal: timeoutController.signal,
       body: JSON.stringify({
         model: chosenModel,
         stream: false,
@@ -345,18 +355,32 @@ export async function sendOpenJarvisChat(params: {
     }) as RequestInit
   );
 
-  const resp = await fetch(req);
+  let resp: Response;
+  try {
+    resp = await fetch(req);
+  } finally {
+    window.clearTimeout(timeoutTimer);
+    params.signal?.removeEventListener('abort', onExternalAbort);
+  }
+  const rawText = await resp.text().catch(() => '');
+  if (rawText.length > 1000000) {
+    throw new Error('Local server response was too large.');
+  }
   if (!resp.ok) {
-    const errText = await resp.text().catch(() => '');
     throw new Error(
-      `Local OpenJarvis returned HTTP ${resp.status}${errText ? `: ${errText.slice(0, 180)}` : '.'}`
+      `Local OpenJarvis returned HTTP ${resp.status}${rawText ? `: ${rawText.slice(0, 180)}` : '.'}`
     );
   }
 
-  const data = (await resp.json()) as {
+  let data: {
     model?: string;
     choices?: Array<{ message?: { content?: string } }>;
   };
+  try {
+    data = JSON.parse(rawText) as typeof data;
+  } catch {
+    throw new Error('Local server returned invalid JSON.');
+  }
   const reply = data?.choices?.[0]?.message?.content?.trim();
   if (!reply) {
     throw new Error('Local server responded without message text. Check that a model is loaded.');

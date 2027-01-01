@@ -45,6 +45,11 @@ export interface CustomGrillCard {
   question: string;
   answer: string;
   formulaCue?: string;
+  /** Spaced-review schedule (optional for backward compatibility). */
+  reviewStage?: number;
+  reviewDueDate?: string; // YYYY-MM-DD
+  lastReviewedAt?: string; // YYYY-MM-DD
+  reviewCount?: number;
 }
 
 export type GymWindow = 'morning' | 'evening';
@@ -149,6 +154,11 @@ export interface ErrorLogEntry {
   mistakeType: MistakeType;
   takeaway: string;
   status: ErrorStatus;
+  /** Spaced-review schedule (optional for backward compatibility). */
+  reviewStage?: number;
+  reviewDueDate?: string; // YYYY-MM-DD
+  lastReviewedAt?: string; // YYYY-MM-DD
+  reviewCount?: number;
 }
 
 export interface Phase3Milestone {
@@ -487,4 +497,8 @@ export interface StudyOSState {
   monthNotes?: Record<string, MonthNote>;
   weeklyPlans?: WeeklyPlanItem[];
   scheduledTasks?: ScheduledDayTask[];
+  /** ISO timestamp of the last successful backup export. */
+  lastBackupAt?: string;
+  /** Blueprint/template chosen during onboarding, if any. */
+  onboardingTemplateId?: string;
 }

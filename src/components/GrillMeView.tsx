@@ -6,6 +6,8 @@ import { BUILTIN_GRILL_BANK, GrillQuestion } from '../data/grillBank';
 import { getTodayKey } from '../utils/storage';
 import { LocalAiStrip } from './LocalAiStrip';
 import { generateCardsWithLocalAi } from '../utils/localAiAssist';
+import { isReviewDue, reviewDueLabel } from '../utils/reviewSchedule';
+import { PersonalAssistantButton } from './PersonalAssistantButton';
 
 type GrillSource = 'mixed' | 'errors' | 'bridge' | 'custom';
 
@@ -20,6 +22,8 @@ interface ActiveItem {
   formulaCue?: string;
   errorLogId?: string;
   mistakeType?: MistakeType;
+  grillCardId?: string;
+  reviewDueDate?: string;
 }
 
 function shuffle<T>(arr: T[]): T[] {
@@ -34,10 +38,11 @@ function shuffle<T>(arr: T[]): T[] {
 export function GrillMeView() {
   const {
     state,
-    updateErrorLog,
+    reviewErrorLog,
     addErrorLog,
     addGrillCard,
     updateGrillCard,
+    reviewGrillCard,
     deleteGrillCard,
     setActiveTab,
     showToast,
@@ -80,7 +85,6 @@ export function GrillMeView() {
   const [missedItems, setMissedItems] = useState<ActiveItem[]>([]);
   const [sentErrorIds, setSentErrorIds] = useState<string[]>([]);
   const [sessionFinished, setSessionFinished] = useState(false);
-  const [autoResolveError, setAutoResolveError] = useState(true);
 
   // Add/Edit custom card state
   const [showAddCard, setShowAddCard] = useState(false);
@@ -149,7 +153,8 @@ export function GrillMeView() {
           kind: 'error',
           subject: e.subject,
           chapter: e.chapter,
-          badge: `${ws.errorLogTitle} · ${e.mistakeType}`,
+          badge: `${ws.errorLogTitle} · ${e.mistakeType} · ${reviewDueLabel(e, getTodayKey())}`,
+          reviewDueDate: e.reviewDueDate,
           prompt: `Past entry: "${e.summary}". Recall the exact rule, fix, or takeaway.`,
           answer: e.takeaway,
           errorLogId: e.id,
@@ -176,11 +181,19 @@ export function GrillMeView() {
           prompt: q.question,
           answer: q.answer,
           formulaCue: q.formulaCue,
+          grillCardId: q.isCustom ? q.id : undefined,
+          reviewDueDate: q.reviewDueDate,
         });
       });
     }
 
-    return items;
+    // Due spaced reviews first, then everything else.
+    const today = getTodayKey();
+    return items.sort((a, b) => {
+      const aDue = a.reviewDueDate && a.reviewDueDate <= today ? a.reviewDueDate : '9999-12-31';
+      const bDue = b.reviewDueDate && b.reviewDueDate <= today ? b.reviewDueDate : '9999-12-31';
+      return aDue.localeCompare(bDue);
+    });
   }, [source, subjectFilter, levelFilter, state.errorLog, allQuestions, bridgeTitles, ws.errorLogTitle]);
 
   // Countdown timer
@@ -199,11 +212,14 @@ export function GrillMeView() {
       if (!currentItem) return;
       if (passed) {
         setGotItIds((prev) => [...prev, currentItem.id]);
-        if (currentItem.kind === 'error' && currentItem.errorLogId && autoResolveError) {
-          updateErrorLog(currentItem.errorLogId, { status: 'Resolved' });
-        }
       } else {
         setMissedItems((prev) => [...prev, currentItem]);
+      }
+      // Spaced review: advance on pass, restart on miss (1→3→7→14 days).
+      if (currentItem.kind === 'error' && currentItem.errorLogId) {
+        reviewErrorLog(currentItem.errorLogId, passed);
+      } else if (currentItem.grillCardId) {
+        reviewGrillCard(currentItem.grillCardId, passed);
       }
 
       if (index + 1 >= queue.length) {
@@ -215,7 +231,7 @@ export function GrillMeView() {
         setSecondsLeft(secondsPerCard);
       }
     },
-    [currentItem, autoResolveError, updateErrorLog, index, queue.length, secondsPerCard]
+    [currentItem, reviewErrorLog, reviewGrillCard, index, queue.length, secondsPerCard]
   );
 
   // Keyboard shortcuts during active round (ignored when typing in inputs/textareas)
@@ -238,7 +254,12 @@ export function GrillMeView() {
   }, [sessionActive, sessionFinished, revealed, handleGrade]);
 
   const startSession = (itemsToRun?: ActiveItem[]) => {
-    const pool = itemsToRun ?? shuffle(availablePool).slice(0, 8);
+    const today = getTodayKey();
+    const due = availablePool.filter(
+      (i) => i.reviewDueDate && i.reviewDueDate <= today
+    );
+    const rest = shuffle(availablePool.filter((i) => !due.includes(i)));
+    const pool = itemsToRun ?? [...due, ...rest].slice(0, 8);
     if (pool.length === 0) {
       showToast('No cards match this filter. Add a custom card or switch mode.', 'warning');
       return;
@@ -386,6 +407,9 @@ export function GrillMeView() {
             </div>
             <span className="font-mono text-xs font-bold tabular-nums text-primary">
               {availablePool.length} cards ready
+              {availablePool.some((i) => i.reviewDueDate && i.reviewDueDate <= getTodayKey())
+                ? ` · ${availablePool.filter((i) => i.reviewDueDate && i.reviewDueDate <= getTodayKey()).length} due`
+                : ''}
             </span>
           </div>
 
@@ -461,15 +485,13 @@ export function GrillMeView() {
 
           <div className="flex flex-wrap items-center justify-between gap-3 border-t border-line pt-4">
             <div className="flex flex-wrap items-center gap-4 text-xs text-ink-secondary">
-              <label className="inline-flex items-center gap-2 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={autoResolveError}
-                  onChange={(e) => setAutoResolveError(e.target.checked)}
-                  className="h-3.5 w-3.5 accent-primary"
-                />
-                Auto-resolve {ws.errorLogTitle} items when nailed
-              </label>
+              <span>
+                Spaced review: items return after 1, 3, 7, then 14 days.
+              </span>
+              <PersonalAssistantButton
+                label="Quiz me with Assistant"
+                prompt={`Quiz me on ${subjects[0] || 'my current topics'} with active recall, one question at a time, focusing on my weakest areas.`}
+              />
               {BUILTIN_GRILL_BANK.length > 0 && (
                 <label className="inline-flex items-center gap-2 cursor-pointer">
                   <input
@@ -793,7 +815,10 @@ export function GrillMeView() {
               >
                 <div className="space-y-0.5">
                   <p className="text-xs text-ink-muted">
-                    {card.subject} · {card.chapter} · {card.level}
+                    {card.subject} · {card.chapter} · {card.level} ·{' '}
+                    <span className={isReviewDue(card, getTodayKey()) ? 'font-semibold text-alert' : undefined}>
+                      {reviewDueLabel(card, getTodayKey())}
+                    </span>
                   </p>
                   <p className="text-sm font-medium text-ink">{card.question}</p>
                   <p className="text-xs text-ink-secondary">{card.answer}</p>

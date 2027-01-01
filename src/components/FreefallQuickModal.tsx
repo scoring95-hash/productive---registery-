@@ -145,7 +145,10 @@ export function FreefallQuickModal({
   const ttsSupported = useMemo(() => isSpeechSynthesisSupported(), []);
 
   const ws = state.settings.workspace;
-  const aiLabel = ws.navLabels.ai || 'AI';
+  const aiLabel =
+    !ws.navLabels.ai || ws.navLabels.ai.trim().toLowerCase() === 'ai'
+      ? 'Personal Assistant'
+      : ws.navLabels.ai;
   const contextPrompts = useMemo(
     () => getContextSuggestions(activeTab, ws.subjects),
     [activeTab, ws.subjects]
@@ -282,7 +285,7 @@ export function FreefallQuickModal({
             runLocalFallback(
               gemErr instanceof Error
                 ? `${gemErr.message} Answered with Local Coach.`
-                : 'Gemini Helium unavailable — answered instantly with Local Coach.'
+                : 'Personal Assistant unavailable — answered instantly with Local Coach.'
             );
           }
         } else if (requestedProvider === 'browser-edge') {
@@ -504,6 +507,7 @@ export function FreefallQuickModal({
     <dialog
       ref={dialogRef}
       className="pr-dialog"
+      aria-label="Personal Assistant quick ask"
       onCancel={(e) => {
         e.preventDefault();
         onClose();
@@ -519,7 +523,7 @@ export function FreefallQuickModal({
             <HeliumOrb3D size="sm" tone={activeAi.statusTone} />
             <div className="min-w-0">
               <h2 className="pr-heading-sm flex items-center gap-2 text-sm font-bold text-ink">
-                <span>{activeAi.provider === 'gemini' ? 'Gemini Helium' : `Ask ${aiLabel}`}</span>
+                <span>{activeAi.provider === 'gemini' ? 'Personal Assistant' : `Ask ${aiLabel}`}</span>
               </h2>
               <p className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-ink-muted">
                 <span className="inline-flex items-center gap-1">
@@ -749,9 +753,9 @@ export function FreefallQuickModal({
               );
             })}
             {busy && (
-              <div className="flex items-center gap-2 rounded-2xl bg-surface-muted/45 px-3.5 py-2.5 text-xs text-ink-muted">
+              <div role="status" aria-live="polite" className="flex items-center gap-2 rounded-2xl bg-surface-muted/45 px-3.5 py-2.5 text-xs text-ink-muted">
                 <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
-                <span>Thinking…</span>
+                <span>Your Personal Assistant is thinking…</span>
               </div>
             )}
             <div ref={endRef} />
@@ -782,6 +786,7 @@ export function FreefallQuickModal({
                 ? 'Listening…'
                 : 'Ask anything, log time, add a task, or run a command…'
             }
+            aria-label="Ask your Personal Assistant"
             className="pr-control h-10 flex-1 px-3 text-sm"
           />
           <button
@@ -799,7 +804,7 @@ export function FreefallQuickModal({
         </form>
 
         <div className="flex items-center justify-between border-t border-line pt-2 text-[11px] text-ink-muted">
-          <span>Saved in {aiLabel} · ⌘J anytime · 100% private</span>
+          <span>Changes wait for your confirmation · ⌘J anytime</span>
           <button
             type="button"
             onClick={() => {
@@ -808,7 +813,7 @@ export function FreefallQuickModal({
             }}
             className="inline-flex items-center gap-1 font-medium text-primary hover:underline cursor-pointer"
           >
-            <span>Open {aiLabel}</span>
+            <span>Open Personal Assistant</span>
             <ArrowRight className="h-3 w-3" aria-hidden="true" />
           </button>
         </div>

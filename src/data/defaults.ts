@@ -130,9 +130,9 @@ export function createDefaultState(): StudyOSState {
           overview: 'Overview',
           today: 'Today',
           syllabus: 'Roadmap',
-          tests: 'Milestones & Log',
-          grill: 'Active Recall',
-          ai: 'AI',
+          tests: 'Tests & Log',
+          grill: 'Recall',
+          ai: 'Assistant',
           customize: 'Customize',
         },
         statusLabels: {

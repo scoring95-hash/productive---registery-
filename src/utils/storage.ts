@@ -18,6 +18,7 @@ import {
 } from '../data/defaults';
 import { isDarkTheme, normalizeThemeId } from '../data/themes';
 import { vaultGetItem, vaultRemoveItem, vaultSetItem } from './privacyCrypto';
+import { normalizeReviewFields } from './reviewSchedule';
 
 export interface PersistedTimerState {
   dateKey: string;
@@ -664,9 +665,47 @@ export function normalizeState(parsed: StudyOSState): StudyOSState {
       Array.isArray(parsed.phase3Milestones) && parsed.phase3Milestones.length > 0
         ? parsed.phase3Milestones
         : def.phase3Milestones,
+    errorLog: Array.isArray(parsed.errorLog)
+      ? parsed.errorLog
+          .filter(
+            (e) =>
+              Boolean(e) &&
+              typeof e.id === 'string' &&
+              typeof e.summary === 'string'
+          )
+          .map((e) => ({
+            ...e,
+            status: e.status === 'Resolved' ? ('Resolved' as const) : ('Revisit' as const),
+            ...(e.status === 'Resolved'
+              ? {}
+              : normalizeReviewFields(e, isValidDateKey(e.date) ? e.date : getTodayKey())),
+          }))
+      : [],
     customGrillCards: Array.isArray(parsed.customGrillCards)
       ? parsed.customGrillCards
+          .filter(
+            (c) =>
+              Boolean(c) &&
+              typeof c.id === 'string' &&
+              typeof c.question === 'string' &&
+              typeof c.answer === 'string'
+          )
+          .map((c) => ({
+            ...c,
+            ...normalizeReviewFields(c, getTodayKey(), {
+              dueImmediatelyIfLegacy: true,
+            }),
+          }))
       : [],
+    lastBackupAt:
+      typeof parsed.lastBackupAt === 'string' && parsed.lastBackupAt.length > 0
+        ? parsed.lastBackupAt
+        : undefined,
+    onboardingTemplateId:
+      typeof parsed.onboardingTemplateId === 'string' &&
+      parsed.onboardingTemplateId.trim().length > 0
+        ? parsed.onboardingTemplateId.trim()
+        : undefined,
     youtubeSources: Array.isArray(parsed.youtubeSources)
       ? parsed.youtubeSources
       : [],
@@ -756,7 +795,11 @@ export function loadState(): StudyOSState {
     const raw = vaultGetItem(STORAGE_KEY);
     if (!raw) return createDefaultState();
     const parsed = JSON.parse(raw);
-    if (isValidState(parsed) && parsed.version >= STATE_VERSION) {
+    // Accept older formats and migrate them; only a future format is unsafe.
+    if (
+      isValidState(parsed) &&
+      (typeof parsed.version !== 'number' || parsed.version <= STATE_VERSION)
+    ) {
       return normalizeState(parsed);
     }
     return createDefaultState();
@@ -809,14 +852,16 @@ export function saveTimerState(timer: PersistedTimerState | null): void {
 }
 
 export function isValidState(candidate: unknown): candidate is StudyOSState {
-  if (!candidate || typeof candidate !== 'object') return false;
+  // Structural check for localStorage loads so existing user data with benign
+  // non-URL strings or older fields is never silently dropped on reload.
+  // Strict URL, secret, and depth checks run on imports via validateBackupCandidate.
+  if (!candidate || typeof candidate !== 'object' || Array.isArray(candidate)) return false;
   const obj = candidate as Record<string, unknown>;
+  const isRec = (v: unknown) => Boolean(v) && typeof v === 'object' && !Array.isArray(v);
   return (
-    typeof obj.settings === 'object' &&
-    obj.settings !== null &&
+    isRec(obj.settings) &&
     Array.isArray(obj.chapters) &&
-    typeof obj.dailyLogs === 'object' &&
-    obj.dailyLogs !== null &&
+    isRec(obj.dailyLogs) &&
     Array.isArray(obj.tests) &&
     Array.isArray(obj.errorLog)
   );

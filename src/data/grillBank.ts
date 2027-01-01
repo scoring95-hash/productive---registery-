@@ -11,6 +11,7 @@ export interface GrillQuestion {
   answer: string;
   formulaCue?: string;
   isCustom?: boolean;
+  reviewDueDate?: string;
 }
 
 // Intentionally empty by default so no personal syllabus or exam-specific cards

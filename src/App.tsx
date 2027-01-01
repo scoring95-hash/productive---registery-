@@ -3,24 +3,66 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useEffect, useState } from 'react';
+import React, { Suspense, lazy, useEffect, useMemo, useState } from 'react';
 import { AlertTriangle } from 'lucide-react';
 import { NavTab } from './types/study';
 import { StudyProvider, useStudy } from './context/StudyContext';
 import { SidebarNav, TopBar } from './components/TopBar';
 import { OverviewView } from './components/OverviewView';
-import { TodayView } from './components/TodayView';
-import { SyllabusRoadmapView } from './components/SyllabusRoadmapView';
-import { TestsErrorLogView } from './components/TestsErrorLogView';
-import { GrillMeView } from './components/GrillMeView';
-import { CustomizeView } from './components/CustomizeView';
-import { QuickLogModal } from './components/QuickLogModal';
-import { AiPlanImportModal } from './components/AiPlanImportModal';
-import { FreefallQuickModal } from './components/FreefallQuickModal';
-import { FreefallAIView } from './components/FreefallAIView';
 import { Toast } from './components/Toast';
 import { AppLockGate } from './components/AppLockGate';
-import { CommandPalette } from './components/CommandPalette';
+import { getBackupStatus } from './utils/backup';
+import { exportStateAsJson, getTodayKey } from './utils/storage';
+
+// Heavy tabs and modals load on demand so first paint stays light.
+const TodayView = lazy(() =>
+  import('./components/TodayView').then((m) => ({ default: m.TodayView }))
+);
+const SyllabusRoadmapView = lazy(() =>
+  import('./components/SyllabusRoadmapView').then((m) => ({
+    default: m.SyllabusRoadmapView,
+  }))
+);
+const TestsErrorLogView = lazy(() =>
+  import('./components/TestsErrorLogView').then((m) => ({
+    default: m.TestsErrorLogView,
+  }))
+);
+const GrillMeView = lazy(() =>
+  import('./components/GrillMeView').then((m) => ({ default: m.GrillMeView }))
+);
+const CustomizeView = lazy(() =>
+  import('./components/CustomizeView').then((m) => ({ default: m.CustomizeView }))
+);
+const FreefallAIView = lazy(() =>
+  import('./components/FreefallAIView').then((m) => ({ default: m.FreefallAIView }))
+);
+const QuickLogModal = lazy(() =>
+  import('./components/QuickLogModal').then((m) => ({ default: m.QuickLogModal }))
+);
+const AiPlanImportModal = lazy(() =>
+  import('./components/AiPlanImportModal').then((m) => ({
+    default: m.AiPlanImportModal,
+  }))
+);
+const FreefallQuickModal = lazy(() =>
+  import('./components/FreefallQuickModal').then((m) => ({
+    default: m.FreefallQuickModal,
+  }))
+);
+const CommandPalette = lazy(() =>
+  import('./components/CommandPalette').then((m) => ({ default: m.CommandPalette }))
+);
+
+function ViewLoading() {
+  return (
+    <div aria-busy="true" aria-label="Loading" className="space-y-4">
+      <div className="pr-panel h-28 animate-pulse bg-surface-muted/60" />
+      <div className="pr-panel h-44 animate-pulse bg-surface-muted/40" />
+      <span className="sr-only">Loading…</span>
+    </div>
+  );
+}
 import {
   applyDiscreetModeDom,
   getAutoLockMinutes,
@@ -36,7 +78,28 @@ import { applyDepthMode, loadDepthMode } from './data/themes';
 const TAB_ORDER: NavTab[] = ['overview', 'today', 'syllabus', 'tests', 'grill', 'ai', 'customize'];
 
 function StudyShell() {
-  const { state, activeTab, setActiveTab, storageWarning, resetAllData, showToast } = useStudy();
+  const {
+    state,
+    activeTab,
+    setActiveTab,
+    storageWarning,
+    resetAllData,
+    showToast,
+    markBackupExported,
+    quickLogOpen,
+    planImportOpen,
+  } = useStudy();
+  const [backupBannerDismissed, setBackupBannerDismissed] = useState<boolean>(() => {
+    try {
+      return window.sessionStorage.getItem('pr-backup-banner-dismissed') === '1';
+    } catch {
+      return false;
+    }
+  });
+  const backupStatus = useMemo(
+    () => getBackupStatus(state, getTodayKey()),
+    [state]
+  );
   const [quickAiOpen, setQuickAiOpen] = useState(false);
   const [quickAiPrompt, setQuickAiPrompt] = useState<string | null>(null);
   const [commandOpen, setCommandOpen] = useState(false);
@@ -49,7 +112,7 @@ function StudyShell() {
     window.scrollTo({ top: 0, left: 0, behavior: 'auto' });
   }, [activeTab]);
 
-  // Apply persisted Discreet Mode + 3D Depth mode and probe live Gemini Helium health
+  // Apply persisted Discreet Mode + 3D Depth mode and probe live Personal Assistant health
   useEffect(() => {
     const syncPrefs = () => {
       applyDiscreetModeDom(getPrivacyPrefs().discreetMode);
@@ -243,18 +306,54 @@ function StudyShell() {
           </div>
         )}
 
+        {backupStatus.due && !backupBannerDismissed && !storageWarning && (
+          <div className="border-b border-line bg-surface px-4 py-2.5 text-xs text-ink-secondary sm:px-8 lg:px-10">
+            <div className="mx-auto flex max-w-[1340px] flex-wrap items-center gap-x-3 gap-y-1.5">
+              <span className="min-w-0 flex-1">{backupStatus.message}</span>
+              <button
+                type="button"
+                onClick={() => {
+                  exportStateAsJson(state);
+                  markBackupExported();
+                  showToast('Backup downloaded.', 'success');
+                }}
+                className="font-semibold text-primary underline-offset-4 hover:underline cursor-pointer"
+              >
+                Export backup
+              </button>
+              <button
+                type="button"
+                aria-label="Dismiss backup reminder"
+                onClick={() => {
+                  setBackupBannerDismissed(true);
+                  try {
+                    window.sessionStorage.setItem('pr-backup-banner-dismissed', '1');
+                  } catch {
+                    // Ignore storage restrictions
+                  }
+                }}
+                className="font-medium text-ink-muted hover:text-ink cursor-pointer"
+              >
+                Later
+              </button>
+            </div>
+          </div>
+        )}
+
         <main
           id="main-content"
           tabIndex={-1}
           className="mx-auto w-full max-w-[1360px] flex-1 px-4 pb-28 pt-5 sm:px-8 sm:pt-8 lg:px-11 lg:pb-20"
         >
-          {activeTab === 'overview' && <OverviewView />}
-          {activeTab === 'today' && <TodayView />}
-          {activeTab === 'syllabus' && <SyllabusRoadmapView />}
-          {activeTab === 'tests' && <TestsErrorLogView />}
-          {activeTab === 'grill' && <GrillMeView />}
-          {activeTab === 'ai' && <FreefallAIView />}
-          {activeTab === 'customize' && <CustomizeView />}
+          <Suspense fallback={<ViewLoading />}>
+            {activeTab === 'overview' && <OverviewView />}
+            {activeTab === 'today' && <TodayView />}
+            {activeTab === 'syllabus' && <SyllabusRoadmapView />}
+            {activeTab === 'tests' && <TestsErrorLogView />}
+            {activeTab === 'grill' && <GrillMeView />}
+            {activeTab === 'ai' && <FreefallAIView />}
+            {activeTab === 'customize' && <CustomizeView />}
+          </Suspense>
         </main>
 
         <footer className="hidden lg:block px-11 pb-8 pt-2">
@@ -265,25 +364,31 @@ function StudyShell() {
         </footer>
       </div>
 
-      <QuickLogModal />
-      <AiPlanImportModal />
-      <FreefallQuickModal
-        open={quickAiOpen}
-        onClose={() => {
+      <Suspense fallback={null}>
+        {quickLogOpen && <QuickLogModal />}
+        {planImportOpen && <AiPlanImportModal />}
+        {quickAiOpen && (
+          <FreefallQuickModal
+            open={quickAiOpen}
+            onClose={() => {
           setQuickAiOpen(false);
           setQuickAiPrompt(null);
         }}
-        initialPrompt={quickAiPrompt}
-        onInitialPromptConsumed={() => setQuickAiPrompt(null)}
-      />
-      <CommandPalette
-        open={commandOpen}
-        onClose={() => setCommandOpen(false)}
-        onOpenQuickAi={(prompt) => {
-          setQuickAiPrompt(prompt || null);
-          setQuickAiOpen(true);
-        }}
-      />
+            initialPrompt={quickAiPrompt}
+            onInitialPromptConsumed={() => setQuickAiPrompt(null)}
+          />
+        )}
+        {commandOpen && (
+          <CommandPalette
+            open={commandOpen}
+            onClose={() => setCommandOpen(false)}
+            onOpenQuickAi={(prompt) => {
+              setQuickAiPrompt(prompt || null);
+              setQuickAiOpen(true);
+            }}
+          />
+        )}
+      </Suspense>
       <Toast />
     </div>
   );

@@ -1,5 +1,15 @@
 import crypto from 'node:crypto';
 import express from 'express';
+import {
+  parseAllowedOrigins,
+  rateLimitMiddleware,
+  resolvePublicBaseUrl,
+} from './security.mjs';
+
+const TRUST_PROXY = process.env.TRUST_PROXY === '1' || process.env.TRUST_PROXY === 'true';
+const MCP_ALLOWED_ORIGINS = parseAllowedOrigins(process.env.MCP_ALLOWED_ORIGINS);
+const MAX_BATCH = 10;
+const MAX_TOOL_ARGS_BYTES = 1500000;
 
 export const MCP_SERVER_INFO = {
   name: 'productive-registry',
@@ -456,7 +466,7 @@ const TOOLS = [
     name: 'analyze_workspace_snapshot',
     title: 'Analyze Exported Workspace Backup',
     description:
-      'Analyzes a JSON backup exported from Productive Registry (Customize → Backups) to summarize progress, open errors, priority items, and next recommended actions.',
+      'Analyzes a JSON backup exported from Productive Registry (Customize → Backups) to summarize progress, open errors, priority items, and next recommended actions. WARNING: the backup you pass is sent to this MCP server — only use a deployment you trust, and never include API keys or secrets in a snapshot.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -541,6 +551,13 @@ function errTool(message) {
 }
 
 function executeTool(name, rawArgs = {}, publicBaseUrl = DEFAULT_PUBLIC_URL) {
+  try {
+    if (JSON.stringify(rawArgs).length > MAX_TOOL_ARGS_BYTES) {
+      return errTool('Tool arguments are too large.');
+    }
+  } catch {
+    return errTool('Tool arguments must be JSON-serializable.');
+  }
   const args = rawArgs && typeof rawArgs === 'object' ? rawArgs : {};
 
   switch (name) {
@@ -719,10 +736,10 @@ function executeTool(name, rawArgs = {}, publicBaseUrl = DEFAULT_PUBLIC_URL) {
       if (!snap || typeof snap !== 'object') {
         return errTool('Please provide a valid JSON backup object in `snapshot`.');
       }
-      const chapters = Array.isArray(snap.chapters) ? snap.chapters : [];
-      const errors = Array.isArray(snap.errorLog) ? snap.errorLog : [];
-      const tests = Array.isArray(snap.tests) ? snap.tests : [];
-      const yt = Array.isArray(snap.youtubeSources) ? snap.youtubeSources : [];
+      const chapters = (Array.isArray(snap.chapters) ? snap.chapters : []).slice(0, 10000);
+      const errors = (Array.isArray(snap.errorLog) ? snap.errorLog : []).slice(0, 10000);
+      const tests = (Array.isArray(snap.tests) ? snap.tests : []).slice(0, 10000);
+      const yt = (Array.isArray(snap.youtubeSources) ? snap.youtubeSources : []).slice(0, 10000);
       const done = chapters.filter((c) => c?.status === 'Done').length;
       const priority = chapters
         .filter((c) => c?.status === 'Priority Pending' || c?.highRoi)
@@ -952,14 +969,24 @@ function handleSingleMessage(msg, reqHeaders, publicBaseUrl) {
 }
 
 function getPublicBaseUrl(req) {
-  const proto = req.get('x-forwarded-proto') || req.protocol || 'https';
-  const host = req.get('x-forwarded-host') || req.get('host');
-  if (!host) return DEFAULT_PUBLIC_URL;
-  return `${proto.split(',')[0].trim()}://${host.split(',')[0].trim()}`;
+  return resolvePublicBaseUrl(req, {
+    configured: process.env.PUBLIC_BASE_URL || process.env.APP_URL || '',
+    trustProxy: TRUST_PROXY,
+    fallback: DEFAULT_PUBLIC_URL,
+  });
 }
 
-function setCorsHeaders(res) {
-  res.setHeader('Access-Control-Allow-Origin', '*');
+function setCorsHeaders(req, res) {
+  const origin = req?.get?.('origin');
+  if (MCP_ALLOWED_ORIGINS.length > 0) {
+    res.setHeader('Vary', 'Origin');
+    if (origin && MCP_ALLOWED_ORIGINS.includes(origin)) {
+      res.setHeader('Access-Control-Allow-Origin', origin);
+    }
+  } else {
+    // Read-only, credential-free tools; set MCP_ALLOWED_ORIGINS to restrict.
+    res.setHeader('Access-Control-Allow-Origin', '*');
+  }
   res.setHeader('Access-Control-Allow-Methods', 'GET, POST, DELETE, OPTIONS');
   res.setHeader(
     'Access-Control-Allow-Headers',
@@ -971,18 +998,18 @@ function setCorsHeaders(res) {
 export function mountMcpRoutes(app) {
   const jsonParser = express.json({ limit: '1mb' });
 
-  app.options('/mcp', (_req, res) => {
-    setCorsHeaders(res);
+  app.options('/mcp', (req, res) => {
+    setCorsHeaders(req, res);
     res.status(204).end();
   });
 
-  app.options('/.well-known/mcp.json', (_req, res) => {
-    setCorsHeaders(res);
+  app.options('/.well-known/mcp.json', (req, res) => {
+    setCorsHeaders(req, res);
     res.status(204).end();
   });
 
   app.get('/.well-known/mcp.json', (req, res) => {
-    setCorsHeaders(res);
+    setCorsHeaders(req, res);
     const base = getPublicBaseUrl(req);
     res.setHeader('Cache-Control', 'public, max-age=300');
     res.json({
@@ -1005,7 +1032,7 @@ export function mountMcpRoutes(app) {
   });
 
   app.get('/mcp', (req, res) => {
-    setCorsHeaders(res);
+    setCorsHeaders(req, res);
     const accept = String(req.get('accept') || '').toLowerCase();
     // MCP Streamable HTTP spec: return 405 when a client asks for standalone SSE streams not offered
     if (accept === 'text/event-stream' || (accept.includes('text/event-stream') && !accept.includes('application/json') && !accept.includes('text/html') && !accept.includes('*/*'))) {
@@ -1032,19 +1059,20 @@ export function mountMcpRoutes(app) {
           },
         },
       },
-      note: 'Connect this URL in any Streamable HTTP MCP client (Google AI Edge Gallery, Claude, Cursor, Antigravity). Personal browser data remains local in your browser unless exported and passed to analyze_workspace_snapshot.',
+      note: 'Connect this URL in any Streamable HTTP MCP client (Google AI Edge Gallery, Claude, Cursor, Antigravity). Personal browser data remains local unless you pass a backup to analyze_workspace_snapshot — that backup is sent to this server, so only use a deployment you trust and never include API keys.',
     });
   });
 
-  app.delete('/mcp', (_req, res) => {
-    setCorsHeaders(res);
+  app.delete('/mcp', (req, res) => {
+    setCorsHeaders(req, res);
     res.status(204).end();
   });
 
   app.post(
     '/mcp',
+    rateLimitMiddleware({ windowMs: 60000, max: 60, trustProxy: TRUST_PROXY }),
     (req, res, next) => {
-      setCorsHeaders(res);
+      setCorsHeaders(req, res);
       if (req.body && typeof req.body === 'object') {
         next();
         return;
@@ -1064,6 +1092,12 @@ export function mountMcpRoutes(app) {
       if (Array.isArray(body)) {
         if (body.length === 0) {
           res.status(400).json(jsonRpcError(null, -32600, 'Invalid Request: empty batch.'));
+          return;
+        }
+        if (body.length > MAX_BATCH) {
+          res.status(400).json(
+            jsonRpcError(null, -32600, `Invalid Request: batch exceeds ${MAX_BATCH} messages.`)
+          );
           return;
         }
         const responses = [];

@@ -1,6 +1,8 @@
 {
   "name": "Productive Registry",
-  "description": "A customizable, local-first daily operating system for students from Class 1 to Higher Studies as well as disciplined independent workers, creators, and professionals.",
+  "description": "A calm, customizable, local-first daily operating system for students and independent workers, with a built-in Personal Assistant for planning, spaced review, and weekly reflection.",
   "requestFramePermissions": [],
-  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
 }

@@ -6,12 +6,23 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { GoogleGenAI } from '@google/genai';
 import { mountMcpRoutes } from './server/mcp.mjs';
+import {
+  concurrencyMiddleware,
+  parseAllowedOrigins,
+  rateLimitMiddleware,
+  sameOriginMiddleware,
+} from './server/security.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const PORT = Number(process.env.PORT) || 3000;
 const IS_PROD = process.env.NODE_ENV === 'production';
+// Bind safely: loopback by default for local dev, all interfaces only in
+// production (cloud hosts) or when HOST is explicitly configured.
+const HOST = process.env.HOST?.trim() || (IS_PROD ? '0.0.0.0' : '127.0.0.1');
+const TRUST_PROXY = process.env.TRUST_PROXY === '1' || process.env.TRUST_PROXY === 'true';
+const ALLOWED_ORIGINS = parseAllowedOrigins(process.env.ALLOWED_ORIGINS);
 
 const MODEL_FAST = 'gemini-helium';
 
@@ -19,7 +30,7 @@ function getGeminiClient(): GoogleGenAI {
   const apiKey = process.env.GEMINI_API_KEY?.trim();
   if (!apiKey) {
     const err = new Error(
-      'Server Gemini Helium key is not configured yet. Add your own free Gemini API key in AI → Engines (encrypted in your browser vault) or use Local Coach.'
+      'Server Personal Assistant key is not configured yet. Add your own free Gemini API key in Assistant → Engines (encrypted in your browser vault) or use Local Coach.'
     ) as Error & { status?: number; code?: string };
     err.status = 503;
     err.code = 'MISSING_API_KEY';
@@ -27,7 +38,7 @@ function getGeminiClient(): GoogleGenAI {
   }
   return new GoogleGenAI({
     apiKey,
-    httpOptions: { headers: { 'User-Agent': 'productive-registry' } },
+    httpOptions: { headers: { 'User-Agent': 'productive-registry' }, timeout: 45000 },
   });
 }
 
@@ -60,13 +71,22 @@ function getErrorStatus(err: unknown): number {
 
 function formatErrorMessage(err: unknown): string {
   const raw = err instanceof Error ? err.message : 'Unexpected server error.';
+  // Log detail server-side only, scrubbed of anything key-shaped.
+  console.error('[api]', raw.replace(/AIza[0-9A-Za-z_-]{10,}/g, '[redacted]').slice(0, 300));
+  if (getErrorCode(err) === 'MISSING_API_KEY') {
+    return 'Server Personal Assistant is not configured. Add your own free Gemini API key in Assistant → Engines, or use Local Coach.';
+  }
   if (raw.includes('API_KEY_INVALID') || raw.includes('PERMISSION_DENIED')) {
-    return 'Your Gemini API key could not be verified. Please check it in Settings > Secrets.';
+    return 'The Gemini API key could not be verified.';
   }
   if (raw.includes('RESOURCE_EXHAUSTED')) {
-    return 'Rate limit or quota reached on the Gemini API key. Check your quota in Settings > Secrets.';
+    return 'Gemini rate limit or quota reached. Try again later or use Local Coach.';
   }
-  return raw;
+  return 'Something went wrong. Please try again, or use Local Coach.';
+}
+
+function tooLarge(res: Response, label: string): void {
+  res.status(413).json({ error: `${label} is too large.` });
 }
 
 function extractYouTubeVideoId(rawUrl: string): string | null {
@@ -484,6 +504,7 @@ const PROD_CSP_HEADER = [
 async function startServer() {
   const app = express();
   app.disable('x-powered-by');
+  if (TRUST_PROXY) app.set('trust proxy', 1);
   app.use((req, res, next) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('X-Frame-Options', 'DENY');
@@ -502,7 +523,37 @@ async function startServer() {
     }
     next();
   });
-  app.use(express.json({ limit: '4mb' }));
+  app.use(express.json({ limit: '2mb' }));
+  app.use(
+    (
+      err: Error & { type?: string; status?: number },
+      _req: Request,
+      res: Response,
+      next: (err?: unknown) => void
+    ) => {
+      if (err?.type === 'entity.too.large' || err?.status === 413) {
+        res.status(413).json({ error: 'Request body is too large.' });
+        return;
+      }
+      if (err instanceof SyntaxError) {
+        res.status(400).json({ error: 'Invalid JSON body.' });
+        return;
+      }
+      next(err);
+    }
+  );
+
+  // Abuse protection for the (potentially owner-funded) AI endpoints:
+  // same-origin for browsers, per-IP rate + concurrency limits for all.
+  // A public deployment must still put platform/auth protection in front
+  // of a server Gemini key — see SECURITY.md.
+  const aiRateLimit = rateLimitMiddleware({ windowMs: 60000, max: 30, trustProxy: TRUST_PROXY });
+  const aiConcurrency = concurrencyMiddleware({ maxPerClient: 3, trustProxy: TRUST_PROXY });
+  const lightRateLimit = rateLimitMiddleware({ windowMs: 60000, max: 120, trustProxy: TRUST_PROXY });
+  app.use('/api', sameOriginMiddleware({ allowedOrigins: ALLOWED_ORIGINS, trustProxy: TRUST_PROXY }));
+  app.use(['/api/ai', '/api/youtube/search', '/api/youtube/analyze', '/api/notebooklm'], aiRateLimit, aiConcurrency);
+  app.use('/api/youtube/oembed', lightRateLimit);
+
   mountMcpRoutes(app);
 
   // Lightweight bounded TTL caches for instant repeat YouTube loads & searches
@@ -559,9 +610,7 @@ async function startServer() {
   app.get('/api/health', (_req: Request, res: Response) => {
     res.json({
       ok: true,
-      service: 'productive-registry-ai',
       geminiConfigured: Boolean(process.env.GEMINI_API_KEY?.trim()),
-      geminiModel: MODEL_FAST,
     });
   });
 
@@ -571,6 +620,22 @@ async function startServer() {
       const { message, history, workspaceContext, dryRun, assistantMode } = req.body ?? {};
       if (typeof message !== 'string' || !message.trim()) {
         res.status(400).json({ error: 'Please enter a message or voice command.' });
+        return;
+      }
+      if (message.length > 8000) {
+        tooLarge(res, 'Message');
+        return;
+      }
+      if (Array.isArray(history) && history.length > 20) {
+        tooLarge(res, 'Conversation history');
+        return;
+      }
+      if (
+        workspaceContext &&
+        typeof workspaceContext === 'object' &&
+        JSON.stringify(workspaceContext).length > 24000
+      ) {
+        tooLarge(res, 'Workspace context');
         return;
       }
 
@@ -598,7 +663,7 @@ async function startServer() {
           : 'general';
 
       const systemInstruction = [
-        'You are the built-in AI assistant inside Productive Registry.',
+        'You are Personal Assistant, the built-in assistant inside Productive Registry.',
         modeGuidance[selectedMode],
         'Format responses cleanly with short paragraphs, bold labels, or bullet points so they are effortless to scan.',
         'When the user asks to log a session, add a roadmap chapter/task, add a daily/weekly/monthly goal, record an error/mistake, create a Grill Me flashcard, schedule a test, toggle MVD mode, or update Tech/AI minutes, call the matching tool function.',
@@ -618,7 +683,8 @@ async function startServer() {
                 Boolean(m) &&
                 (m.role === 'user' || m.role === 'assistant') &&
                 typeof m.content === 'string' &&
-                m.content.trim().length > 0
+                m.content.trim().length > 0 &&
+                m.content.length <= 4000
             )
         : [];
 
@@ -683,6 +749,10 @@ async function startServer() {
         res.status(400).json({ error: 'Please paste a YouTube video link.' });
         return;
       }
+      if (url.length > 2048) {
+        tooLarge(res, 'URL');
+        return;
+      }
 
       const videoId = extractYouTubeVideoId(url);
       if (!videoId) {
@@ -716,6 +786,10 @@ async function startServer() {
       const { query, subject } = req.body ?? {};
       if (typeof query !== 'string' || query.trim().length < 2) {
         res.status(400).json({ error: 'Please enter a topic to search on YouTube.' });
+        return;
+      }
+      if (query.length > 300 || (typeof subject === 'string' && subject.length > 100)) {
+        tooLarge(res, 'Search query');
         return;
       }
 
@@ -787,6 +861,16 @@ async function startServer() {
   app.post('/api/youtube/analyze', async (req: Request, res: Response) => {
     try {
       const { url, title, author, subject, chapter, transcriptOrNotes } = req.body ?? {};
+      if (
+        (typeof url === 'string' && url.length > 2048) ||
+        (typeof transcriptOrNotes === 'string' && transcriptOrNotes.length > 60000) ||
+        [title, author, subject, chapter].some(
+          (v) => typeof v === 'string' && v.length > 300
+        )
+      ) {
+        tooLarge(res, 'Analysis input');
+        return;
+      }
       const videoId = typeof url === 'string' ? extractYouTubeVideoId(url) : null;
       if (!videoId) {
         res.status(400).json({ error: 'Please provide a valid YouTube URL.' });
@@ -923,6 +1007,10 @@ async function startServer() {
         });
         return;
       }
+      if (text.length > 60000) {
+        tooLarge(res, 'Pasted text');
+        return;
+      }
 
       const ai = getGeminiClient();
       const interaction = await ai.interactions.create({
@@ -1021,6 +1109,10 @@ async function startServer() {
         res.status(400).json({
           error: 'Paste a roadmap, syllabus, monthly plan, or list of daily, weekly, or monthly goals.',
         });
+        return;
+      }
+      if (text.length > 80000) {
+        tooLarge(res, 'Plan text');
         return;
       }
 
@@ -1403,7 +1495,12 @@ async function startServer() {
         return;
       }
 
-      const compactJson = JSON.stringify(snapshot).slice(0, 16000);
+      const snapshotJson = JSON.stringify(snapshot);
+      if (snapshotJson.length > 64000) {
+        tooLarge(res, 'Workspace snapshot');
+        return;
+      }
+      const compactJson = snapshotJson.slice(0, 16000);
       const ai = getGeminiClient();
 
       const interaction = await ai.interactions.create({
@@ -1556,8 +1653,13 @@ async function startServer() {
     app.use(vite.middlewares);
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
-    console.log(`Productive Registry server running at http://localhost:${PORT}`);
+  app.listen(PORT, HOST, () => {
+    console.log(`Productive Registry server running at http://${HOST}:${PORT}`);
+    if (IS_PROD && process.env.GEMINI_API_KEY?.trim()) {
+      console.warn(
+        '[security] A server GEMINI_API_KEY is configured. AI endpoints are rate-limited and same-origin checked, but a public deployment must also use platform/auth protection or user BYOK — see SECURITY.md.'
+      );
+    }
   });
 }
 
