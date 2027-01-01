@@ -133,9 +133,9 @@ export function runLocalCoach(params: {
       ],
     };
   }
-  if (/\b(light mode|day mode|minimal studio)\b/.test(ql)) {
+  if (/\b(light mode|day mode|gallery pearl|minimal studio)\b/.test(ql)) {
     return {
-      reply: 'Ready to switch back to **Minimal Studio** light mode.',
+      reply: 'Ready to switch back to **Gallery Pearl** light mode.',
       actions: [],
       uiActions: [
         { id: makeActionId('ui'), kind: 'setTheme', theme: 'calm', label: 'Switch to Light Mode' },

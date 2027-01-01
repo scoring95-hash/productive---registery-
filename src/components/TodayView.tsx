@@ -314,7 +314,7 @@ export function TodayView() {
             <h1 className="pr-heading text-[26px] font-bold tracking-[-0.03em] text-ink sm:text-[32px]">
               {selectedDate === todayKey ? 'Today’s Desk' : formatReadableDate(selectedDate)}
             </h1>
-            <div className="pr-pill inline-flex items-center bg-surface-muted/80 p-0.5">
+            <div className="pr-pill inline-flex items-center border border-line/65 bg-surface-muted/65 p-0.5">
               <button
                 type="button"
                 onClick={() => setSelectedDate(shiftDateKey(selectedDate, -1))}

@@ -461,9 +461,9 @@ export function normalizeState(parsed: StudyOSState): StudyOSState {
       ...def.settings,
       ...parsed.settings,
       theme:
-        parsed.settings?.designPreset === 'simple-mono-v7'
+        parsed.settings?.designPreset === 'obsidian-atelier-v8'
           ? normalizeThemeId(parsed.settings?.theme)
-          : 'calm',
+          : 'night',
       lastLightTheme: (() => {
         const raw = parsed.settings?.lastLightTheme;
         if (raw) {
@@ -473,7 +473,7 @@ export function normalizeState(parsed: StudyOSState): StudyOSState {
         const cur = normalizeThemeId(parsed.settings?.theme);
         return !isDarkTheme(cur) ? cur : 'calm';
       })(),
-      designPreset: 'simple-mono-v7',
+      designPreset: 'obsidian-atelier-v8',
       sleepHours:
         typeof parsed.settings?.sleepHours === 'number' && Number.isFinite(parsed.settings.sleepHours)
           ? Math.max(4, Math.min(14, parsed.settings.sleepHours))

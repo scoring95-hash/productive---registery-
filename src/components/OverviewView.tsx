@@ -990,7 +990,7 @@ export function OverviewView() {
 
         <div className="flex w-full flex-col gap-2.5 sm:w-auto sm:flex-row sm:flex-wrap sm:items-center">
           <div
-            className="grid grid-cols-3 gap-0.5 rounded-full bg-surface-muted/85 p-1 sm:flex sm:items-center"
+            className="grid grid-cols-3 gap-0.5 rounded-full border border-line/65 bg-surface-muted/65 p-1 sm:flex sm:items-center"
             role="group"
             aria-label="Progress view"
           >
@@ -1011,10 +1011,10 @@ export function OverviewView() {
                     setTimeframe(opt.id);
                     setHoveredKey(null);
                   }}
-                  className={`pr-pill min-h-[34px] px-3 py-1 text-center text-xs transition-all duration-150 whitespace-nowrap cursor-pointer sm:min-h-[30px] sm:px-3.5 ${
+                  className={`pr-pill min-h-[34px] px-3 py-1 text-center text-xs whitespace-nowrap cursor-pointer sm:min-h-[30px] sm:px-3.5 ${
                     active
-                      ? 'bg-surface font-semibold text-ink shadow-xs'
-                      : 'font-medium text-ink-muted hover:text-ink'
+                      ? 'bg-surface font-semibold text-ink shadow-xs ring-1 ring-primary/40'
+                      : 'font-medium text-ink-secondary hover:text-ink'
                   }`}
                 >
                   {opt.label}

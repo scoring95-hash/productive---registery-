@@ -20,9 +20,21 @@ export function Toast() {
       aria-live="polite"
     >
       <div
-        className={`flex items-center justify-between gap-3 rounded-2xl border px-4 py-3 text-[13px] font-medium shadow-xl backdrop-blur-xl ${toneStyle}`}
+        className={`flex items-center justify-between gap-3 rounded-2xl border px-4 py-3 text-[13px] font-medium shadow-2xl backdrop-blur-xl ${toneStyle}`}
       >
-        <span className="leading-snug">{toast.text}</span>
+        <span className="flex items-center gap-2.5 leading-snug">
+          <span
+            aria-hidden="true"
+            className={`h-1.5 w-1.5 shrink-0 rounded-full ${
+              toast.tone === 'warning'
+                ? 'bg-boards'
+                : toast.tone === 'success'
+                  ? 'bg-recovery'
+                  : 'bg-primary'
+            }`}
+          />
+          <span>{toast.text}</span>
+        </span>
         <div className="flex items-center gap-1.5 shrink-0">
           {toast.action && (
             <button
