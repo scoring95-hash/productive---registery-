@@ -60,6 +60,8 @@ import {
 } from '../../utils/webEdgeAI';
 import {
   GEMINI_HELIUM_LABEL,
+  getGeminiHeliumStatus,
+  getGeminiStatusMeta,
   sendGeminiHeliumChat,
 } from '../../utils/geminiHelium';
 import { SimpleMarkdown } from '../SimpleMarkdown';
@@ -131,6 +133,7 @@ export function AiAssistantTab({
   const [provider, setProvider] = useState<AiProviderId>(() => loadOpenJarvisConfig().provider);
   const [ojConfig, setOjConfig] = useState(() => loadOpenJarvisConfig());
   const [webEdgeSnap, setWebEdgeSnap] = useState(() => getWebEdgeSnapshot());
+  const [heliumStatus, setHeliumStatus] = useState(() => getGeminiHeliumStatus());
 
   useEffect(() => {
     return subscribeWebEdge(() => setWebEdgeSnap(getWebEdgeSnapshot()));
@@ -182,13 +185,22 @@ export function AiAssistantTab({
       setOjConfig(cfg);
       setProvider(cfg.provider);
     };
+    const onGeminiSync = () => {
+      setHeliumStatus(getGeminiHeliumStatus());
+    };
     window.addEventListener('pr-ai-chat-updated', onSync);
     window.addEventListener('pr-local-data-cleared', onSync);
     window.addEventListener('pr-openjarvis-config-updated', onOjSync);
+    window.addEventListener('pr-gemini-status-updated', onGeminiSync);
+    window.addEventListener('pr-gemini-config-updated', onGeminiSync);
+    window.addEventListener('pr-privacy-prefs-updated', onGeminiSync);
     return () => {
       window.removeEventListener('pr-ai-chat-updated', onSync);
       window.removeEventListener('pr-local-data-cleared', onSync);
       window.removeEventListener('pr-openjarvis-config-updated', onOjSync);
+      window.removeEventListener('pr-gemini-status-updated', onGeminiSync);
+      window.removeEventListener('pr-gemini-config-updated', onGeminiSync);
+      window.removeEventListener('pr-privacy-prefs-updated', onGeminiSync);
     };
   }, []);
 
@@ -752,11 +764,13 @@ export function AiAssistantTab({
                   {(['gemini', 'local-coach', 'browser-edge', 'openjarvis'] as AiProviderId[]).map((pid) => {
                     const meta = PROVIDER_META[pid];
                     const suffix =
-                      pid === 'browser-edge'
-                        ? webEdgeSnap.status === 'ready'
-                          ? ' · Ready'
-                          : ' · Not loaded'
-                        : ` · ${meta.badge}`;
+                      pid === 'gemini'
+                        ? ` · ${getGeminiStatusMeta(heliumStatus).shortLabel}`
+                        : pid === 'browser-edge'
+                          ? webEdgeSnap.status === 'ready'
+                            ? ' · Ready'
+                            : ' · Not loaded'
+                          : ` · ${meta.badge}`;
                     return (
                       <option key={pid} value={pid} className="bg-surface text-ink">
                         {meta.label}
@@ -768,8 +782,20 @@ export function AiAssistantTab({
               </label>
 
               <p className="text-[11px] leading-relaxed text-ink-muted">
-                {PROVIDER_META[provider].hint}
+                {provider === 'gemini'
+                  ? getGeminiStatusMeta(heliumStatus).detail
+                  : PROVIDER_META[provider].hint}
               </p>
+
+              {provider === 'gemini' && heliumStatus === 'needs-key' && onOpenOpenJarvis && (
+                <button
+                  type="button"
+                  onClick={onOpenOpenJarvis}
+                  className="pr-btn-radius min-h-[36px] w-full border border-boards/40 bg-boards-soft/65 px-3 py-1.5 text-xs font-semibold text-boards hover:bg-boards-soft cursor-pointer"
+                >
+                  Add Gemini API key →
+                </button>
+              )}
 
               {provider === 'browser-edge' && webEdgeSnap.status !== 'ready' && onOpenOpenJarvis && (
                 <button

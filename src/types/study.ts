@@ -378,13 +378,26 @@ export interface CatchUpSnapshot {
 export type AiActionName =
   | 'logStudySession'
   | 'addScheduledTask'
+  | 'rescheduleTask'
+  | 'rebalanceMissedTasks'
+  | 'completeTask'
   | 'addChapterItem'
+  | 'updateChapterStatus'
   | 'addGoalItem'
+  | 'completeGoal'
   | 'addErrorLogEntry'
   | 'addGrillCard'
+  | 'generateErrorFlashcards'
   | 'addScheduledTest'
+  | 'addRechargeDate'
+  | 'removeRechargeDate'
   | 'setMvdMode'
-  | 'logTechMinutes';
+  | 'logTechMinutes'
+  | 'startFocusTimer'
+  | 'pauseFocusTimer'
+  | 'navigateToTab'
+  | 'setAppTheme'
+  | 'setDepthMode';
 
 export interface AiProposedAction {
   id: string;

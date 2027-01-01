@@ -39,6 +39,7 @@ import {
   sendGeminiHeliumChat,
 } from '../utils/geminiHelium';
 import { SimpleMarkdown } from './SimpleMarkdown';
+import { HeliumOrb3D } from './HeliumOrb3D';
 import {
   getSpeechRecognitionCtor,
   SpeechRecognitionInstance,
@@ -155,10 +156,16 @@ export function FreefallQuickModal({
     const sync = () => setActiveAi(getActiveAiInfo());
     const unsub = subscribeWebEdge(sync);
     window.addEventListener('pr-openjarvis-config-updated', sync);
+    window.addEventListener('pr-gemini-status-updated', sync);
+    window.addEventListener('pr-gemini-config-updated', sync);
+    window.addEventListener('pr-privacy-prefs-updated', sync);
     window.addEventListener('storage', sync);
     return () => {
       unsub();
       window.removeEventListener('pr-openjarvis-config-updated', sync);
+      window.removeEventListener('pr-gemini-status-updated', sync);
+      window.removeEventListener('pr-gemini-config-updated', sync);
+      window.removeEventListener('pr-privacy-prefs-updated', sync);
       window.removeEventListener('storage', sync);
     };
   }, []);
@@ -508,26 +515,46 @@ export function FreefallQuickModal({
       <div className="pr-panel flex max-h-[82vh] flex-col p-4 sm:p-5 gap-3.5">
         <div className="mx-auto -mt-1 h-1.5 w-10 rounded-full bg-line-strong sm:hidden" aria-hidden="true" />
         <div className="flex items-start justify-between gap-2">
-          <div className="min-w-0">
-            <h2 className="pr-heading-sm flex items-center gap-2 text-sm font-bold text-ink">
-              <Sparkles className="h-4 w-4 text-primary" aria-hidden="true" />
-              <span>Ask {aiLabel}</span>
-            </h2>
-            <p className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-ink-muted">
-              <span className="inline-flex items-center gap-1">
-                <Cpu className="h-3 w-3" aria-hidden="true" />
-                <span>{activeAi.shortLabel}</span>
-              </span>
-              {activeAi.provider !== 'local-coach' && !activeAi.ready && (
-                <button
-                  type="button"
-                  onClick={handleSwitchToLocalCoach}
-                  className="text-primary hover:underline cursor-pointer"
-                >
-                  Use instant Local Coach
-                </button>
-              )}
-            </p>
+          <div className="flex items-center gap-2.5 min-w-0">
+            <HeliumOrb3D size="sm" tone={activeAi.statusTone} />
+            <div className="min-w-0">
+              <h2 className="pr-heading-sm flex items-center gap-2 text-sm font-bold text-ink">
+                <span>{activeAi.provider === 'gemini' ? 'Gemini Helium' : `Ask ${aiLabel}`}</span>
+              </h2>
+              <p className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-ink-muted">
+                <span className="inline-flex items-center gap-1">
+                  <Cpu className="h-3 w-3" aria-hidden="true" />
+                  <span>{activeAi.label}</span>
+                </span>
+                {activeAi.provider === 'gemini' && !activeAi.ready && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      try {
+                        window.sessionStorage.setItem('pr-ai-section', 'openjarvis');
+                      } catch {
+                        // Ignore
+                      }
+                      setActiveTab('ai');
+                      window.dispatchEvent(new Event('pr-ai-navigate'));
+                      onClose();
+                    }}
+                    className="font-semibold text-primary hover:underline cursor-pointer"
+                  >
+                    Set up key →
+                  </button>
+                )}
+                {activeAi.provider !== 'local-coach' && !activeAi.ready && (
+                  <button
+                    type="button"
+                    onClick={handleSwitchToLocalCoach}
+                    className="text-ink-secondary hover:text-ink hover:underline cursor-pointer"
+                  >
+                    Use Local Coach
+                  </button>
+                )}
+              </p>
+            </div>
           </div>
           <div className="flex items-center gap-1.5 shrink-0">
             {ttsSupported && (

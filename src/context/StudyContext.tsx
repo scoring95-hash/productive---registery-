@@ -46,11 +46,13 @@ import {
 import { createDefaultState } from '../data/defaults';
 import {
   applySurfaceFinish,
+  DepthMode,
   getThemeMeta,
   isDarkTheme,
   loadSurfaceFinish,
   MAIN_THEME_IDS,
   normalizeThemeId,
+  saveDepthMode,
   ThemeId,
 } from '../data/themes';
 import { WORKSPACE_BLUEPRINTS } from '../data/blueprints';
@@ -214,6 +216,9 @@ interface StudyContextValue {
   toggleYouTubeWatched: (id: string) => void;
   deleteYouTubeSource: (id: string) => void;
   applyProposedAction: (action: AiProposedAction) => { ok: boolean; message: string };
+  applyProposedActionsBatch: (actions: AiProposedAction[]) => { applied: number; failed: number };
+  undoLastHeliumRun: () => boolean;
+  canUndoHelium: boolean;
 
   // Goals (Daily / Weekly / Monthly) & Batch AI Import + Catch-Up
   addGoal: (entry: Omit<GoalItem, 'id' | 'createdAt'>) => void;
@@ -1896,8 +1901,65 @@ export function StudyProvider({ children }: { children: React.ReactNode }) {
     [showToast]
   );
 
+  const heliumUndoRef = useRef<{
+    scheduledTasks: StudyOSState['scheduledTasks'];
+    goals: StudyOSState['goals'];
+    chapters: StudyOSState['chapters'];
+    rechargeDates: StudyOSState['rechargeDates'];
+    customGrillCards: StudyOSState['customGrillCards'];
+    dailyLogs: StudyOSState['dailyLogs'];
+    timer: PersistedTimerState | null;
+    theme: ThemeId;
+    depth: DepthMode;
+  } | null>(null);
+  const [canUndoHelium, setCanUndoHelium] = useState(false);
+
+  const captureHeliumUndo = useCallback(() => {
+    const snap = latestStateRef.current;
+    let currentDepth: DepthMode = 'sculpted';
+    try {
+      const attr = document.documentElement.getAttribute('data-depth');
+      if (attr === 'immersive' || attr === 'flat' || attr === 'sculpted') currentDepth = attr;
+    } catch {
+      // Ignore
+    }
+    heliumUndoRef.current = {
+      scheduledTasks: JSON.parse(JSON.stringify(snap.scheduledTasks ?? [])),
+      goals: JSON.parse(JSON.stringify(snap.goals ?? [])),
+      chapters: JSON.parse(JSON.stringify(snap.chapters)),
+      rechargeDates: [...(snap.rechargeDates ?? [])],
+      customGrillCards: JSON.parse(JSON.stringify(snap.customGrillCards)),
+      dailyLogs: JSON.parse(JSON.stringify(snap.dailyLogs)),
+      timer: latestTimerRef.current ? { ...latestTimerRef.current } : null,
+      theme: normalizeThemeId(snap.settings.theme),
+      depth: currentDepth,
+    };
+    setCanUndoHelium(true);
+  }, []);
+
+  const undoLastHeliumRun = useCallback((): boolean => {
+    const snap = heliumUndoRef.current;
+    if (!snap) return false;
+    setState((prev) => ({
+      ...prev,
+      settings: { ...prev.settings, theme: snap.theme },
+      scheduledTasks: snap.scheduledTasks,
+      goals: snap.goals,
+      chapters: snap.chapters,
+      rechargeDates: snap.rechargeDates,
+      customGrillCards: snap.customGrillCards,
+      dailyLogs: snap.dailyLogs,
+    }));
+    setTimer(snap.timer);
+    saveDepthMode(snap.depth);
+    heliumUndoRef.current = null;
+    setCanUndoHelium(false);
+    showToast('Undid the last Helium action plan.', 'info');
+    return true;
+  }, [showToast]);
+
   const applyProposedAction = useCallback(
-    (action: AiProposedAction): { ok: boolean; message: string } => {
+    (action: AiProposedAction, opts?: { skipUndo?: boolean; silent?: boolean }): { ok: boolean; message: string } => {
       const curState = latestStateRef.current;
       const defaultSubject = curState.settings.workspace.subjects[0] || 'General';
       const defaultLevel = curState.settings.workspace.grillLevels[0] || 'Core';
@@ -1905,6 +1967,9 @@ export function StudyProvider({ children }: { children: React.ReactNode }) {
       const defaultTestType = curState.settings.workspace.testTypes[0] || 'Mock';
       const args = action.args || {};
       const dateKey = selectedDate || getTodayKey();
+      const notify = (msg: string, kind: 'success' | 'info' | 'warning' = 'success') => {
+        if (!opts?.silent) showToast(msg, kind);
+      };
 
       switch (action.name) {
         case 'logStudySession': {
@@ -1936,7 +2001,7 @@ export function StudyProvider({ children }: { children: React.ReactNode }) {
               },
             };
           });
-          showToast(`Logged ${durationMin}m ${subject} session.`, 'success');
+          notify(`Logged ${durationMin}m ${subject} session.`);
           return { ok: true, message: `Logged ${durationMin}m session in ${subject}.` };
         }
         case 'addScheduledTask': {
@@ -1962,8 +2027,102 @@ export function StudyProvider({ children }: { children: React.ReactNode }) {
             ...prev,
             scheduledTasks: [task, ...(prev.scheduledTasks ?? [])],
           }));
-          showToast(`Added task "${title}" for ${taskDate}.`, 'success');
+          notify(`Added task "${title}" for ${taskDate}.`);
           return { ok: true, message: `Added task "${title}".` };
+        }
+        case 'rescheduleTask': {
+          if (!opts?.skipUndo) captureHeliumUndo();
+          const taskId = typeof args.taskId === 'string' ? args.taskId : '';
+          const toDate =
+            typeof args.toDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(args.toDate)
+              ? args.toDate
+              : dateKey;
+          const toSlot =
+            typeof args.toSlot === 'string' && args.toSlot.trim() ? args.toSlot.trim() : 'Off-Day';
+          const titleMatch = typeof args.titleMatch === 'string' ? args.titleMatch.toLowerCase().trim() : '';
+          let movedTitle = '';
+          setState((prev) => {
+            const list = prev.scheduledTasks ?? [];
+            const next = list.map((t) => {
+              const hit = taskId ? t.id === taskId : Boolean(titleMatch && !t.done && t.title.toLowerCase().includes(titleMatch));
+              if (!hit || movedTitle) return t;
+              movedTitle = t.title;
+              return { ...t, date: toDate, slot: toSlot };
+            });
+            return { ...prev, scheduledTasks: next };
+          });
+          notify(movedTitle ? `Moved "${movedTitle}" to ${toDate}.` : 'No matching task found.', movedTitle ? 'success' : 'warning');
+          return { ok: Boolean(movedTitle), message: movedTitle ? `Moved "${movedTitle}" to ${toDate}.` : 'Task not found.' };
+        }
+        case 'rebalanceMissedTasks': {
+          if (!opts?.skipUndo) captureHeliumUndo();
+          const rawMoves = Array.isArray(args.moves) ? args.moves : [];
+          if (rawMoves.length === 0) {
+            return { ok: false, message: 'No moves to apply.' };
+          }
+          setState((prev) => {
+            const existing = [...(prev.scheduledTasks ?? [])];
+            const splitRemovedIds = new Set<string>();
+            const additions: ScheduledDayTask[] = [];
+
+            for (const m of rawMoves) {
+              if (!m || typeof m !== 'object') continue;
+              const rec = m as {
+                taskId?: string;
+                title?: string;
+                toDate?: string;
+                toSlot?: string;
+                hours?: number;
+                isSplitPart?: boolean;
+              };
+              const toDate =
+                typeof rec.toDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(rec.toDate)
+                  ? rec.toDate
+                  : dateKey;
+              const toSlot =
+                typeof rec.toSlot === 'string' && rec.toSlot.trim()
+                  ? rec.toSlot.trim()
+                  : 'Off-Day';
+              if (rec.isSplitPart && rec.taskId) {
+                splitRemovedIds.add(rec.taskId);
+                additions.push({
+                  id: makeId('task'),
+                  date: toDate,
+                  slot: toSlot,
+                  title: rec.title || 'Recovered task',
+                  hours: Number(rec.hours) || 1,
+                  done: false,
+                  isRest: false,
+                });
+              } else if (rec.taskId) {
+                const idx = existing.findIndex((t) => t.id === rec.taskId);
+                if (idx >= 0) {
+                  existing[idx] = { ...existing[idx], date: toDate, slot: toSlot };
+                }
+              }
+            }
+            const remaining = existing.filter((t) => !splitRemovedIds.has(t.id));
+            return { ...prev, scheduledTasks: [...additions, ...remaining] };
+          });
+          notify(`Balanced ${rawMoves.length} task move${rawMoves.length === 1 ? '' : 's'} into your off days.`);
+          return { ok: true, message: `Shifted ${rawMoves.length} task move${rawMoves.length === 1 ? '' : 's'} into off days.` };
+        }
+        case 'completeTask': {
+          if (!opts?.skipUndo) captureHeliumUndo();
+          const taskId = typeof args.taskId === 'string' ? args.taskId : '';
+          const titleMatch = typeof args.titleMatch === 'string' ? args.titleMatch.toLowerCase().trim() : '';
+          let doneTitle = '';
+          setState((prev) => ({
+            ...prev,
+            scheduledTasks: (prev.scheduledTasks ?? []).map((t) => {
+              const hit = taskId ? t.id === taskId : Boolean(titleMatch && !t.done && t.title.toLowerCase().includes(titleMatch));
+              if (!hit || doneTitle) return t;
+              doneTitle = t.title;
+              return { ...t, done: true };
+            }),
+          }));
+          notify(doneTitle ? `Completed "${doneTitle}".` : 'No matching task found.', doneTitle ? 'success' : 'warning');
+          return { ok: Boolean(doneTitle), message: doneTitle ? `Marked "${doneTitle}" done.` : 'Task not found.' };
         }
         case 'addChapterItem': {
           const title = typeof args.title === 'string' && args.title.trim() ? args.title.trim() : 'New Topic';
@@ -1987,8 +2146,33 @@ export function StudyProvider({ children }: { children: React.ReactNode }) {
             highRoi: Boolean(args.highRoi),
           };
           setState((prev) => ({ ...prev, chapters: [item, ...prev.chapters] }));
-          showToast(`Added "${title}" to roadmap.`, 'success');
+          notify(`Added "${title}" to roadmap.`);
           return { ok: true, message: `Added "${title}" (${subject}).` };
+        }
+        case 'updateChapterStatus': {
+          if (!opts?.skipUndo) captureHeliumUndo();
+          const chId = typeof args.chapterId === 'string' ? args.chapterId : '';
+          const titleMatch = typeof args.titleMatch === 'string' ? args.titleMatch.toLowerCase().trim() : '';
+          const statusRaw = args.status;
+          const nextStatus: ChapterStatus =
+            statusRaw === 'Done' ||
+            statusRaw === 'Needs Practice' ||
+            statusRaw === 'Priority Pending' ||
+            statusRaw === 'Backlog'
+              ? statusRaw
+              : 'Done';
+          let updatedTitle = '';
+          setState((prev) => ({
+            ...prev,
+            chapters: prev.chapters.map((c) => {
+              const hit = chId ? c.id === chId : Boolean(titleMatch && c.title.toLowerCase().includes(titleMatch));
+              if (!hit || updatedTitle) return c;
+              updatedTitle = c.title;
+              return { ...c, status: nextStatus };
+            }),
+          }));
+          notify(updatedTitle ? `Updated "${updatedTitle}" to ${nextStatus}.` : 'Chapter not found.', updatedTitle ? 'success' : 'warning');
+          return { ok: Boolean(updatedTitle), message: updatedTitle ? `Updated "${updatedTitle}".` : 'Chapter not found.' };
         }
         case 'addGoalItem': {
           const title = typeof args.title === 'string' && args.title.trim() ? args.title.trim() : 'New Goal';
@@ -2013,8 +2197,25 @@ export function StudyProvider({ children }: { children: React.ReactNode }) {
             createdAt: new Date().toISOString(),
           };
           setState((prev) => ({ ...prev, goals: [goal, ...(prev.goals ?? [])] }));
-          showToast(`Added ${horizon} goal: "${title}".`, 'success');
+          notify(`Added ${horizon} goal: "${title}".`);
           return { ok: true, message: `Added ${horizon} goal "${title}".` };
+        }
+        case 'completeGoal': {
+          if (!opts?.skipUndo) captureHeliumUndo();
+          const goalId = typeof args.goalId === 'string' ? args.goalId : '';
+          const titleMatch = typeof args.titleMatch === 'string' ? args.titleMatch.toLowerCase().trim() : '';
+          let doneTitle = '';
+          setState((prev) => ({
+            ...prev,
+            goals: (prev.goals ?? []).map((g) => {
+              const hit = goalId ? g.id === goalId : Boolean(titleMatch && !g.done && g.title.toLowerCase().includes(titleMatch));
+              if (!hit || doneTitle) return g;
+              doneTitle = g.title;
+              return { ...g, done: true };
+            }),
+          }));
+          notify(doneTitle ? `Completed goal "${doneTitle}".` : 'Goal not found.', doneTitle ? 'success' : 'warning');
+          return { ok: Boolean(doneTitle), message: doneTitle ? `Completed goal "${doneTitle}".` : 'Goal not found.' };
         }
         case 'addErrorLogEntry': {
           const entry: ErrorLogEntry = {
@@ -2034,7 +2235,7 @@ export function StudyProvider({ children }: { children: React.ReactNode }) {
             status: 'Revisit',
           };
           setState((prev) => ({ ...prev, errorLog: [entry, ...prev.errorLog] }));
-          showToast('Added entry to Error Log.', 'success');
+          notify('Added entry to Error Log.');
           return { ok: true, message: 'Added entry to Error Log.' };
         }
         case 'addGrillCard': {
@@ -2051,8 +2252,31 @@ export function StudyProvider({ children }: { children: React.ReactNode }) {
             ...prev,
             customGrillCards: [card, ...prev.customGrillCards],
           }));
-          showToast('Added flashcard to Grill Me.', 'success');
+          notify('Added flashcard to Grill Me.');
           return { ok: true, message: 'Added flashcard to Grill Me.' };
+        }
+        case 'generateErrorFlashcards': {
+          if (!opts?.skipUndo) captureHeliumUndo();
+          const limit = Math.max(1, Math.min(10, Number(args.limit) || 5));
+          const openErrs = curState.errorLog.filter((e) => e.status === 'Revisit').slice(0, limit);
+          if (openErrs.length === 0) {
+            return { ok: false, message: 'No open mistakes to convert.' };
+          }
+          const created: CustomGrillCard[] = openErrs.map((e) => ({
+            id: makeId('gr'),
+            subject: e.subject || defaultSubject,
+            chapter: e.chapter || 'Review',
+            level: defaultLevel,
+            question: `Avoid this mistake in ${e.chapter}: ${e.summary}`,
+            answer: e.takeaway || 'Verify steps carefully before submitting.',
+            formulaCue: e.mistakeType,
+          }));
+          setState((prev) => ({
+            ...prev,
+            customGrillCards: [...created, ...prev.customGrillCards],
+          }));
+          notify(`Created ${created.length} Grill Me flashcards from open mistakes.`);
+          return { ok: true, message: `Created ${created.length} flashcards.` };
         }
         case 'addScheduledTest': {
           const dateStr =
@@ -2070,10 +2294,32 @@ export function StudyProvider({ children }: { children: React.ReactNode }) {
             status: 'Upcoming',
           };
           setState((prev) => ({ ...prev, tests: [...prev.tests, test] }));
-          showToast(`Scheduled "${test.title}" for ${dateStr}.`, 'success');
+          notify(`Scheduled "${test.title}" for ${dateStr}.`);
           return { ok: true, message: `Scheduled "${test.title}".` };
         }
+        case 'addRechargeDate': {
+          const d =
+            typeof args.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(args.date)
+              ? args.date
+              : getTodayKey();
+          setState((prev) => ({
+            ...prev,
+            rechargeDates: Array.from(new Set([...(prev.rechargeDates ?? []), d])).sort(),
+          }));
+          notify(`Protected ${d} as an off/recharge day.`);
+          return { ok: true, message: `Added off day ${d}.` };
+        }
+        case 'removeRechargeDate': {
+          const d = typeof args.date === 'string' ? args.date : '';
+          setState((prev) => ({
+            ...prev,
+            rechargeDates: (prev.rechargeDates ?? []).filter((x) => x !== d),
+          }));
+          notify(`Removed ${d} from off days.`, 'info');
+          return { ok: true, message: `Removed off day ${d}.` };
+        }
         case 'setMvdMode': {
+          if (!opts?.skipUndo) captureHeliumUndo();
           const enabled = Boolean(args.enabled);
           setState((prev) => {
             const log = getOrCreateDailyLog(prev.dailyLogs, dateKey);
@@ -2085,7 +2331,7 @@ export function StudyProvider({ children }: { children: React.ReactNode }) {
               },
             };
           });
-          showToast(enabled ? 'MVD mode turned on.' : 'Returned to your daily plan.', 'info');
+          notify(enabled ? 'MVD mode turned on.' : 'Returned to your daily plan.', 'info');
           return { ok: true, message: enabled ? 'MVD mode enabled.' : 'MVD mode disabled.' };
         }
         case 'logTechMinutes': {
@@ -2109,14 +2355,83 @@ export function StudyProvider({ children }: { children: React.ReactNode }) {
               },
             };
           });
-          showToast('Updated daily Tech & AI time.', 'success');
+          notify('Updated daily Tech & AI time.');
           return { ok: true, message: 'Updated daily Tech & AI time.' };
+        }
+        case 'startFocusTimer': {
+          if (!opts?.skipUndo) captureHeliumUndo();
+          const blocks = getExecutionBlocks(curState.settings);
+          const slot =
+            typeof args.slot === 'string' && args.slot.trim()
+              ? args.slot.trim()
+              : blocks.find((b) => !b.isRecovery)?.id || 'block1';
+          startTimer(slot);
+          notify(`Focus timer started (${slot}).`);
+          return { ok: true, message: `Started timer (${slot}).` };
+        }
+        case 'pauseFocusTimer': {
+          if (!opts?.skipUndo) captureHeliumUndo();
+          pauseTimer();
+          notify('Focus timer paused.', 'info');
+          return { ok: true, message: 'Paused focus timer.' };
+        }
+        case 'navigateToTab': {
+          const raw = String(args.tab || 'overview');
+          const valid: NavTab[] = ['overview', 'today', 'syllabus', 'tests', 'grill', 'ai', 'customize'];
+          const tab = valid.includes(raw as NavTab) ? (raw as NavTab) : 'overview';
+          setActiveTab(tab);
+          return { ok: true, message: `Opened ${tab}.` };
+        }
+        case 'setAppTheme': {
+          if (!opts?.skipUndo) captureHeliumUndo();
+          const theme = normalizeThemeId(args.theme);
+          setState((prev) => ({
+            ...prev,
+            settings: {
+              ...prev.settings,
+              theme,
+              ...(!isDarkTheme(theme) ? { lastLightTheme: theme } : {}),
+            },
+          }));
+          notify(`Switched theme to ${getThemeMeta(theme).name}.`, 'info');
+          return { ok: true, message: `Switched theme to ${theme}.` };
+        }
+        case 'setDepthMode': {
+          if (!opts?.skipUndo) captureHeliumUndo();
+          const raw = String(args.depth || 'sculpted');
+          const depth: DepthMode =
+            raw === 'immersive' || raw === 'flat' ? raw : 'sculpted';
+          saveDepthMode(depth);
+          notify(`3D depth set to ${depth}.`, 'info');
+          return { ok: true, message: `3D depth set to ${depth}.` };
         }
         default:
           return { ok: false, message: `Unknown action: ${String(action.name)}` };
       }
     },
-    [selectedDate, showToast]
+    [selectedDate, showToast, captureHeliumUndo, startTimer, pauseTimer, setActiveTab, setTheme]
+  );
+
+  const applyProposedActionsBatch = useCallback(
+    (actions: AiProposedAction[]): { applied: number; failed: number } => {
+      if (actions.length === 0) return { applied: 0, failed: 0 };
+      captureHeliumUndo();
+      let applied = 0;
+      let failed = 0;
+      for (const act of actions) {
+        const res = applyProposedAction(act, { skipUndo: true, silent: true });
+        if (res.ok) applied += 1;
+        else failed += 1;
+      }
+      if (applied > 0) {
+        showToast(
+          `Helium executed ${applied} action${applied === 1 ? '' : 's'} — Undo available anytime.`,
+          'success'
+        );
+      }
+      return { applied, failed };
+    },
+    [captureHeliumUndo, applyProposedAction, showToast]
   );
 
   const addGoal = useCallback(
@@ -2780,6 +3095,9 @@ export function StudyProvider({ children }: { children: React.ReactNode }) {
     toggleYouTubeWatched,
     deleteYouTubeSource,
     applyProposedAction,
+    applyProposedActionsBatch,
+    undoLastHeliumRun,
+    canUndoHelium,
     addGoal,
     addGoalsBatch,
     toggleGoal,

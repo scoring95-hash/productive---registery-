@@ -18,24 +18,38 @@ const MODEL_FAST = 'gemini-helium';
 function getGeminiClient(): GoogleGenAI {
   const apiKey = process.env.GEMINI_API_KEY?.trim();
   if (!apiKey) {
-    throw new Error(
-      'GEMINI_API_KEY is not configured. Open Settings > Secrets in AI Studio to attach your Gemini API key.'
-    );
+    const err = new Error(
+      'Server Gemini Helium key is not configured yet. Add your own free Gemini API key in AI → Engines (encrypted in your browser vault) or use Local Coach.'
+    ) as Error & { status?: number; code?: string };
+    err.status = 503;
+    err.code = 'MISSING_API_KEY';
+    throw err;
   }
   return new GoogleGenAI({
     apiKey,
-    httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+    httpOptions: { headers: { 'User-Agent': 'productive-registry' } },
   });
+}
+
+function getErrorCode(err: unknown): string | undefined {
+  if (err && typeof err === 'object') {
+    const rec = err as { code?: unknown; message?: unknown };
+    if (rec.code === 'MISSING_API_KEY') return 'MISSING_API_KEY';
+    if (typeof rec.message === 'string' && rec.message.includes('GEMINI_API_KEY')) {
+      return 'MISSING_API_KEY';
+    }
+  }
+  return undefined;
 }
 
 function getErrorStatus(err: unknown): number {
   if (err && typeof err === 'object') {
-    const rec = err as { status?: number; code?: number; message?: string };
+    const rec = err as { status?: number; code?: number | string; message?: string };
     if (typeof rec.status === 'number' && rec.status >= 400 && rec.status < 600) {
       return rec.status;
     }
     if (typeof rec.message === 'string') {
-      if (rec.message.includes('GEMINI_API_KEY')) return 503;
+      if (rec.message.includes('GEMINI_API_KEY') || rec.message.includes('not configured yet')) return 503;
       if (rec.message.includes('API_KEY_INVALID')) return 401;
       if (rec.message.includes('PERMISSION_DENIED')) return 403;
       if (rec.message.includes('RESOURCE_EXHAUSTED')) return 429;
@@ -287,6 +301,123 @@ const WORKSPACE_TOOLS = [
       required: ['minutes', 'mode'],
     },
   },
+  {
+    type: 'function' as const,
+    name: 'rescheduleTask',
+    description: 'Move an incomplete scheduled task to another date (such as an off/recharge day) and slot.',
+    parameters: {
+      type: 'object',
+      properties: {
+        taskId: { type: 'string' },
+        titleMatch: { type: 'string' },
+        toDate: { type: 'string', description: 'YYYY-MM-DD' },
+        toSlot: { type: 'string' },
+      },
+      required: ['toDate'],
+    },
+  },
+  {
+    type: 'function' as const,
+    name: 'completeTask',
+    description: 'Mark a scheduled task as done.',
+    parameters: {
+      type: 'object',
+      properties: { taskId: { type: 'string' }, titleMatch: { type: 'string' } },
+    },
+  },
+  {
+    type: 'function' as const,
+    name: 'completeGoal',
+    description: 'Mark a daily, weekly, or monthly goal as completed.',
+    parameters: {
+      type: 'object',
+      properties: { goalId: { type: 'string' }, titleMatch: { type: 'string' } },
+    },
+  },
+  {
+    type: 'function' as const,
+    name: 'updateChapterStatus',
+    description: 'Update the status of a syllabus/roadmap chapter.',
+    parameters: {
+      type: 'object',
+      properties: {
+        chapterId: { type: 'string' },
+        titleMatch: { type: 'string' },
+        status: { type: 'string', enum: ['Done', 'Needs Practice', 'Priority Pending', 'Backlog'] },
+      },
+      required: ['status'],
+    },
+  },
+  {
+    type: 'function' as const,
+    name: 'addRechargeDate',
+    description: 'Protect a date as an off/recharge day.',
+    parameters: {
+      type: 'object',
+      properties: { date: { type: 'string', description: 'YYYY-MM-DD' } },
+      required: ['date'],
+    },
+  },
+  {
+    type: 'function' as const,
+    name: 'generateErrorFlashcards',
+    description: 'Convert open Error Log mistakes into Grill Me active-recall flashcards.',
+    parameters: {
+      type: 'object',
+      properties: { limit: { type: 'number' } },
+    },
+  },
+  {
+    type: 'function' as const,
+    name: 'startFocusTimer',
+    description: 'Start the live focus session timer.',
+    parameters: {
+      type: 'object',
+      properties: { slot: { type: 'string' } },
+    },
+  },
+  {
+    type: 'function' as const,
+    name: 'pauseFocusTimer',
+    description: 'Pause the active focus session timer.',
+    parameters: { type: 'object', properties: {} },
+  },
+  {
+    type: 'function' as const,
+    name: 'navigateToTab',
+    description: 'Switch the UI to another tab.',
+    parameters: {
+      type: 'object',
+      properties: {
+        tab: { type: 'string', enum: ['overview', 'today', 'syllabus', 'tests', 'grill', 'ai', 'customize'] },
+      },
+      required: ['tab'],
+    },
+  },
+  {
+    type: 'function' as const,
+    name: 'setAppTheme',
+    description: 'Switch the app color theme.',
+    parameters: {
+      type: 'object',
+      properties: {
+        theme: { type: 'string', enum: ['calm', 'paper', 'night', 'cyan', 'magenta', 'lime'] },
+      },
+      required: ['theme'],
+    },
+  },
+  {
+    type: 'function' as const,
+    name: 'setDepthMode',
+    description: 'Switch the 3D depth intensity across the UI.',
+    parameters: {
+      type: 'object',
+      properties: {
+        depth: { type: 'string', enum: ['sculpted', 'immersive', 'flat'] },
+      },
+      required: ['depth'],
+    },
+  },
 ];
 
 function summarizeProposedAction(name: string, args: Record<string, unknown>): string {
@@ -307,6 +438,28 @@ function summarizeProposedAction(name: string, args: Record<string, unknown>): s
       return `${args.enabled ? 'Enable' : 'Disable'} Minimum Viable Day (MVD) mode`;
     case 'logTechMinutes':
       return `${args.mode === 'set' ? 'Set' : 'Add'} ${args.minutes ?? 0}m of Tech & AI time`;
+    case 'rescheduleTask':
+      return `Move "${args.titleMatch ?? 'task'}" → ${args.toDate ?? 'off day'}`;
+    case 'completeTask':
+      return `Complete task "${args.titleMatch ?? 'task'}"`;
+    case 'completeGoal':
+      return `Complete goal "${args.titleMatch ?? 'goal'}"`;
+    case 'updateChapterStatus':
+      return `Set "${args.titleMatch ?? 'chapter'}" to ${args.status ?? 'Done'}`;
+    case 'addRechargeDate':
+      return `Protect ${args.date ?? 'date'} as an off day`;
+    case 'generateErrorFlashcards':
+      return `Create flashcards from open mistakes`;
+    case 'startFocusTimer':
+      return `Start focus timer (${args.slot ?? 'Block 1'})`;
+    case 'pauseFocusTimer':
+      return `Pause active focus timer`;
+    case 'navigateToTab':
+      return `Open ${args.tab ?? 'overview'} view`;
+    case 'setAppTheme':
+      return `Switch theme to ${args.theme ?? 'calm'}`;
+    case 'setDepthMode':
+      return `Set 3D depth to ${args.depth ?? 'sculpted'}`;
     default:
       return `Run action: ${name}`;
   }
@@ -325,7 +478,7 @@ const PROD_CSP_HEADER = [
   "media-src 'self' blob: data:",
   "worker-src 'self' blob:",
   "frame-src 'self' https://www.youtube-nocookie.com https://www.youtube.com",
-  "connect-src 'self' https://cdn.jsdelivr.net https://huggingface.co https://*.huggingface.co https://*.hf.co http://127.0.0.1:* http://localhost:* https://127.0.0.1:* https://localhost:* http://*.local:*",
+  "connect-src 'self' https://generativelanguage.googleapis.com https://cdn.jsdelivr.net https://huggingface.co https://*.huggingface.co https://*.hf.co http://127.0.0.1:* http://localhost:* https://127.0.0.1:* https://localhost:* http://*.local:*",
 ].join('; ');
 
 async function startServer() {
@@ -518,7 +671,7 @@ async function startServer() {
         model: MODEL_FAST,
       });
     } catch (err) {
-      res.status(getErrorStatus(err)).json({ error: formatErrorMessage(err) });
+      res.status(getErrorStatus(err)).json({ error: formatErrorMessage(err), ...(getErrorCode(err) ? { code: getErrorCode(err) } : {}) });
     }
   });
 
@@ -626,7 +779,7 @@ async function startServer() {
 
       res.json({ results: verified });
     } catch (err) {
-      res.status(getErrorStatus(err)).json({ error: formatErrorMessage(err) });
+      res.status(getErrorStatus(err)).json({ error: formatErrorMessage(err), ...(getErrorCode(err) ? { code: getErrorCode(err) } : {}) });
     }
   });
 
@@ -756,7 +909,7 @@ async function startServer() {
         usedTranscript: hasNotes,
       });
     } catch (err) {
-      res.status(getErrorStatus(err)).json({ error: formatErrorMessage(err) });
+      res.status(getErrorStatus(err)).json({ error: formatErrorMessage(err), ...(getErrorCode(err) ? { code: getErrorCode(err) } : {}) });
     }
   });
 
@@ -856,7 +1009,7 @@ async function startServer() {
         tasks: Array.isArray(parsed.tasks) ? parsed.tasks : [],
       });
     } catch (err) {
-      res.status(getErrorStatus(err)).json({ error: formatErrorMessage(err) });
+      res.status(getErrorStatus(err)).json({ error: formatErrorMessage(err), ...(getErrorCode(err) ? { code: getErrorCode(err) } : {}) });
     }
   });
 
@@ -1237,7 +1390,7 @@ async function startServer() {
         milestones,
       });
     } catch (err) {
-      res.status(getErrorStatus(err)).json({ error: formatErrorMessage(err) });
+      res.status(getErrorStatus(err)).json({ error: formatErrorMessage(err), ...(getErrorCode(err) ? { code: getErrorCode(err) } : {}) });
     }
   });
 
@@ -1378,7 +1531,7 @@ async function startServer() {
           : [],
       });
     } catch (err) {
-      res.status(getErrorStatus(err)).json({ error: formatErrorMessage(err) });
+      res.status(getErrorStatus(err)).json({ error: formatErrorMessage(err), ...(getErrorCode(err) ? { code: getErrorCode(err) } : {}) });
     }
   });
 

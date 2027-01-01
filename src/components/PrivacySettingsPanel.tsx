@@ -833,9 +833,9 @@ export function PrivacySettingsPanel({ onLockNow }: PrivacySettingsPanelProps) {
           </p>
         </div>
         <div className="px-4 py-3">
-          <p className="text-xs font-semibold text-ink">Private AI &amp; Vault Boundary</p>
+          <p className="text-xs font-semibold text-ink">Gemini Helium &amp; Vault Boundary</p>
           <p className="mt-0.5 text-[11px] leading-relaxed text-ink-muted">
-            Passcode locks encrypt live data &amp; monthly files with AES-256-GCM (public model weights stay unencrypted).
+            When Gemini Helium is active, prompts go to <code className="font-mono">/api/ai/*</code> or directly to Google&apos;s API using your vault-encrypted key. Strict Offline Shield blocks all of them.
           </p>
         </div>
         <div className="px-4 py-3">

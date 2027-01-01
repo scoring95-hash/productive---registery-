@@ -25,6 +25,7 @@ import {
   setQuickStartDismissed,
 } from '../utils/profilePrefs';
 import { getActiveAiInfo, runUnifiedCatchUp } from '../utils/localCatchUp';
+import { HeliumCommandHead } from './HeliumCommandHead';
 import { subscribeWebEdge } from '../utils/webEdgeAI';
 import { PlanMetaBudgetPanel } from './PlanMetaBudgetPanel';
 import {
@@ -153,12 +154,18 @@ export function OverviewView() {
     const syncQuickStart = () => setQuickStartHidden(isQuickStartDismissed());
     const unsubEdge = subscribeWebEdge(syncAi);
     window.addEventListener('pr-openjarvis-config-updated', syncAi);
+    window.addEventListener('pr-gemini-status-updated', syncAi);
+    window.addEventListener('pr-gemini-config-updated', syncAi);
+    window.addEventListener('pr-privacy-prefs-updated', syncAi);
     window.addEventListener('pr-quick-start-updated', syncQuickStart);
     window.addEventListener('storage', syncAi);
     window.addEventListener('storage', syncQuickStart);
     return () => {
       unsubEdge();
       window.removeEventListener('pr-openjarvis-config-updated', syncAi);
+      window.removeEventListener('pr-gemini-status-updated', syncAi);
+      window.removeEventListener('pr-gemini-config-updated', syncAi);
+      window.removeEventListener('pr-privacy-prefs-updated', syncAi);
       window.removeEventListener('pr-quick-start-updated', syncQuickStart);
       window.removeEventListener('storage', syncAi);
       window.removeEventListener('storage', syncQuickStart);
@@ -936,7 +943,20 @@ export function OverviewView() {
   };
 
   return (
-    <div className="space-y-7 animate-soft-in">
+    <div className="space-y-6 animate-soft-in">
+      {/* Helium — Complete 3D Autonomous Command Head */}
+      <HeliumCommandHead
+        onOpenAiEngines={() => {
+          try {
+            window.sessionStorage.setItem('pr-ai-section', 'openjarvis');
+          } catch {
+            // Ignore
+          }
+          setActiveTab('ai');
+          window.dispatchEvent(new Event('pr-ai-navigate'));
+        }}
+      />
+
       {/* Top Heading + Segmented View Switcher + Primary Actions */}
       <section className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
         <div>
@@ -1040,6 +1060,14 @@ export function OverviewView() {
                 <>
                   <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
                   <span>Catch Up</span>
+                  {activeAi.provider === 'gemini' && (
+                    <span
+                      aria-hidden="true"
+                      className={`h-1.5 w-1.5 rounded-full ${
+                        activeAi.ready ? 'bg-recovery' : 'bg-boards'
+                      }`}
+                    />
+                  )}
                 </>
               )}
             </button>
@@ -1392,6 +1420,23 @@ export function OverviewView() {
             </div>
 
             <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+              {lastCatchUp.engineLabel?.includes('unavailable') && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    try {
+                      window.sessionStorage.setItem('pr-ai-section', 'openjarvis');
+                    } catch {
+                      // Ignore
+                    }
+                    setActiveTab('ai');
+                    window.dispatchEvent(new Event('pr-ai-navigate'));
+                  }}
+                  className="pr-pill inline-flex items-center gap-1 border border-boards/40 bg-boards-soft/70 px-3 py-1.5 text-[11px] font-semibold text-boards hover:bg-boards-soft cursor-pointer"
+                >
+                  <span>Set up Gemini Helium →</span>
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => setActiveTab('ai')}
