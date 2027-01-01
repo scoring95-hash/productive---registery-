@@ -397,10 +397,15 @@ export function StudyProvider({ children }: { children: React.ReactNode }) {
     return () => window.clearTimeout(id);
   }, [toast?.id]);
 
-  // Keyboard shortcut: Cmd/Ctrl + K opens Quick Log
+  // Keyboard shortcut: Alt+L opens Quick Log (Cmd/Ctrl+K is reserved for Command & AI Palette)
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+      if (e.altKey && !e.metaKey && !e.ctrlKey && !e.shiftKey && e.key.toLowerCase() === 'l') {
+        const target = e.target as HTMLElement | null;
+        const tag = target?.tagName?.toLowerCase();
+        if (tag === 'input' || tag === 'textarea' || tag === 'select' || target?.isContentEditable) {
+          return;
+        }
         e.preventDefault();
         setQuickLogMode('lecture');
         setQuickLogOpen((prev) => !prev);
@@ -1921,6 +1926,32 @@ export function StudyProvider({ children }: { children: React.ReactNode }) {
           });
           showToast(`Logged ${durationMin}m ${subject} session.`, 'success');
           return { ok: true, message: `Logged ${durationMin}m session in ${subject}.` };
+        }
+        case 'addScheduledTask': {
+          const title = typeof args.title === 'string' && args.title.trim() ? args.title.trim() : 'New Task';
+          const taskDate =
+            typeof args.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(args.date)
+              ? args.date
+              : dateKey;
+          const slot =
+            typeof args.slot === 'string' && args.slot.trim() ? args.slot.trim() : 'Anytime';
+          const hoursRaw = Number(args.hours);
+          const hours = Number.isFinite(hoursRaw) && hoursRaw > 0 ? Math.min(12, hoursRaw) : undefined;
+          const task: ScheduledDayTask = {
+            id: makeId('task'),
+            date: taskDate,
+            slot,
+            title,
+            hours,
+            done: false,
+            isRest: Boolean(args.isRest),
+          };
+          setState((prev) => ({
+            ...prev,
+            scheduledTasks: [task, ...(prev.scheduledTasks ?? [])],
+          }));
+          showToast(`Added task "${title}" for ${taskDate}.`, 'success');
+          return { ok: true, message: `Added task "${title}".` };
         }
         case 'addChapterItem': {
           const title = typeof args.title === 'string' && args.title.trim() ? args.title.trim() : 'New Topic';

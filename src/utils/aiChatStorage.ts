@@ -175,6 +175,7 @@ export function getActionDestination(actionName: AiProposedAction['name']): {
     case 'addGrillCard':
       return { tab: 'grill', label: 'Open Grill Me' };
     case 'logStudySession':
+    case 'addScheduledTask':
     case 'setMvdMode':
     case 'logTechMinutes':
     default:

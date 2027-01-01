@@ -71,6 +71,20 @@ export function LocalAiStrip({
               <span>{primaryAction.label}</span>
             </button>
           )}
+          <button
+            type="button"
+            onClick={() =>
+              window.dispatchEvent(
+                new CustomEvent('pr-open-quick-ai', {
+                  detail: `Help me follow up on: ${headline}`,
+                })
+              )
+            }
+            className="pr-pill inline-flex min-h-[34px] items-center gap-1.5 border border-line bg-surface px-3 py-1.5 text-xs font-medium text-ink-secondary hover:border-line-strong hover:text-ink cursor-pointer whitespace-nowrap"
+          >
+            <Sparkles className="h-3 w-3 text-primary" aria-hidden="true" />
+            <span>Ask follow-up</span>
+          </button>
           {onOpenAiTab && (
             <button
               type="button"

@@ -36,6 +36,7 @@ const TAB_ORDER: NavTab[] = ['overview', 'today', 'syllabus', 'tests', 'grill', 
 function StudyShell() {
   const { state, activeTab, setActiveTab, storageWarning, resetAllData, showToast } = useStudy();
   const [quickAiOpen, setQuickAiOpen] = useState(false);
+  const [quickAiPrompt, setQuickAiPrompt] = useState<string | null>(null);
   const [commandOpen, setCommandOpen] = useState(false);
   const [isLocked, setIsLocked] = useState<boolean>(() => hasAppPasscode());
   const ws = state.settings.workspace;
@@ -61,6 +62,7 @@ function StudyShell() {
       if (!hasAppPasscode()) return;
       lockAppVault({ broadcast });
       setQuickAiOpen(false);
+      setQuickAiPrompt(null);
       setCommandOpen(false);
       setIsLocked(true);
     };
@@ -71,17 +73,29 @@ function StudyShell() {
     const onOpenCmd = () => {
       if (!hasAppPasscode() || !isLocked) setCommandOpen(true);
     };
+    const onOpenQuickAi = (ev: Event) => {
+      if (hasAppPasscode() && isLocked) return;
+      const detail = (ev as CustomEvent<string | undefined>).detail;
+      if (typeof detail === 'string' && detail.trim()) {
+        setQuickAiPrompt(detail.trim());
+      } else {
+        setQuickAiPrompt(null);
+      }
+      setQuickAiOpen(true);
+    };
     const unsubCrossTab = subscribeCrossTabLock(() => {
       enterLockedState(false);
     });
     window.addEventListener('pr-lock-now', onLockNow);
     window.addEventListener('pr-privacy-lock-updated', onPolicyChanged);
     window.addEventListener('pr-open-command-palette', onOpenCmd);
+    window.addEventListener('pr-open-quick-ai', onOpenQuickAi);
     return () => {
       unsubCrossTab();
       window.removeEventListener('pr-lock-now', onLockNow);
       window.removeEventListener('pr-privacy-lock-updated', onPolicyChanged);
       window.removeEventListener('pr-open-command-palette', onOpenCmd);
+      window.removeEventListener('pr-open-quick-ai', onOpenQuickAi);
     };
   }, [isLocked]);
 
@@ -128,7 +142,7 @@ function StudyShell() {
     };
   }, [isLocked]);
 
-  // Quick keyboard shortcuts: Cmd/Ctrl+J for Quick AI, Alt+P for Discreet Mode, Alt+1..7 to switch tabs
+  // Quick keyboard shortcuts: Cmd/Ctrl+K for Command & AI Palette, Cmd/Ctrl+J for Quick AI, Alt+P for Discreet Mode, Alt+1..7 to switch tabs
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (isLocked) return;
@@ -191,7 +205,12 @@ function StudyShell() {
       <SidebarNav />
 
       <div className="flex min-w-0 flex-1 flex-col">
-        <TopBar onOpenQuickAi={() => setQuickAiOpen(true)} />
+        <TopBar
+          onOpenQuickAi={() => {
+            setQuickAiPrompt(null);
+            setQuickAiOpen(true);
+          }}
+        />
 
         {storageWarning && (
           <div
@@ -224,7 +243,7 @@ function StudyShell() {
 
         <footer className="hidden lg:block px-10 pb-8 pt-2">
           <div className="mx-auto max-w-[1340px] border-t border-line/50 pt-4 text-[11px] text-ink-muted">
-            {appName} · Stored locally · ⌘K commands · Alt+1–7 views · Alt+P discreet mode
+            {appName} · Local &amp; private · ⌘K search &amp; AI · ⌘J quick AI · Alt+L quick log · Alt+1–7 views · Alt+P discreet
           </div>
         </footer>
       </div>
@@ -233,12 +252,20 @@ function StudyShell() {
       <AiPlanImportModal />
       <FreefallQuickModal
         open={quickAiOpen}
-        onClose={() => setQuickAiOpen(false)}
+        onClose={() => {
+          setQuickAiOpen(false);
+          setQuickAiPrompt(null);
+        }}
+        initialPrompt={quickAiPrompt}
+        onInitialPromptConsumed={() => setQuickAiPrompt(null)}
       />
       <CommandPalette
         open={commandOpen}
         onClose={() => setCommandOpen(false)}
-        onOpenQuickAi={() => setQuickAiOpen(true)}
+        onOpenQuickAi={(prompt) => {
+          setQuickAiPrompt(prompt || null);
+          setQuickAiOpen(true);
+        }}
       />
       <Toast />
     </div>

@@ -376,6 +376,7 @@ export interface CatchUpSnapshot {
 
 export type AiActionName =
   | 'logStudySession'
+  | 'addScheduledTask'
   | 'addChapterItem'
   | 'addGoalItem'
   | 'addErrorLogEntry'

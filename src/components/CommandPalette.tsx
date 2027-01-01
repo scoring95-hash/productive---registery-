@@ -33,9 +33,12 @@ import {
   updatePrivacyPrefs,
 } from '../utils/privacyCrypto';
 
+import { getActiveAiInfo } from '../utils/localCatchUp';
+import { subscribeWebEdge } from '../utils/webEdgeAI';
+
 interface CommandItem {
   id: string;
-  group: 'Quick Actions' | 'Go To' | 'Appearance' | 'Privacy' | 'Your Items';
+  group: 'Ask AI' | 'Quick Actions' | 'Go To' | 'Appearance' | 'Privacy' | 'Your Items';
   label: string;
   subtitle?: string;
   keywords?: string;
@@ -47,7 +50,27 @@ interface CommandItem {
 interface CommandPaletteProps {
   open: boolean;
   onClose: () => void;
-  onOpenQuickAi: () => void;
+  onOpenQuickAi: (initialPrompt?: string) => void;
+}
+
+function getContextPrompt(tab: NavTab): string {
+  switch (tab) {
+    case 'today':
+      return 'Plan my remaining blocks for today';
+    case 'syllabus':
+      return 'Pick my next priority roadmap item';
+    case 'tests':
+      return 'Find patterns in my open mistakes';
+    case 'grill':
+      return 'Quiz me on weak topics';
+    case 'ai':
+      return 'Summarize my saved notes';
+    case 'customize':
+      return 'Suggest a calm daily routine';
+    case 'overview':
+    default:
+      return 'Plan my day calmly';
+  }
 }
 
 function openCustomizeSection(
@@ -70,6 +93,7 @@ export function CommandPalette({
 }: CommandPaletteProps) {
   const {
     state,
+    activeTab,
     activeLog,
     setActiveTab,
     openQuickLog,
@@ -82,18 +106,25 @@ export function CommandPalette({
 
   const [query, setQuery] = useState('');
   const [activeIndex, setActiveIndex] = useState(0);
+  const [activeAi, setActiveAi] = useState(() => getActiveAiInfo());
   const inputRef = useRef<HTMLInputElement | null>(null);
   const listRef = useRef<HTMLDivElement | null>(null);
 
   const ws = state.settings.workspace;
+  const aiLabel = ws.navLabels.ai || 'AI';
   const dark = isDarkTheme(normalizeThemeId(state.settings.theme));
 
   useEffect(() => {
     if (!open) return;
     setQuery('');
     setActiveIndex(0);
+    setActiveAi(getActiveAiInfo());
+    const unsub = subscribeWebEdge(() => setActiveAi(getActiveAiInfo()));
     const t = window.setTimeout(() => inputRef.current?.focus(), 20);
-    return () => window.clearTimeout(t);
+    return () => {
+      unsub();
+      window.clearTimeout(t);
+    };
   }, [open]);
 
   const commands = useMemo<CommandItem[]>(() => {
@@ -105,14 +136,26 @@ export function CommandPalette({
       allBlocks.find((b) => !b.isRecovery && !getBlockLog(activeLog, b.id).completed) ||
       allBlocks.find((b) => !b.isRecovery) ||
       allBlocks[0];
+    const ctxPrompt = getContextPrompt(activeTab);
 
     const list: CommandItem[] = [
+      {
+        id: 'ai-context',
+        group: 'Ask AI',
+        label: `Ask ${aiLabel}: ${ctxPrompt}`,
+        subtitle: `Instant via ${activeAi.shortLabel} · tailored to this screen`,
+        keywords: `ask ai coach plan help assistant ${aiLabel}`,
+        shortcut: '⌘J',
+        icon: Sparkles,
+        onSelect: () => onOpenQuickAi(ctxPrompt),
+      },
       {
         id: 'act-quick-log',
         group: 'Quick Actions',
         label: 'Quick Log a Session',
         subtitle: 'Record study time, notes, or progress',
         keywords: 'add log session track time',
+        shortcut: 'Alt+L',
         icon: Plus,
         onSelect: () => openQuickLog('lecture'),
       },
@@ -135,9 +178,9 @@ export function CommandPalette({
       {
         id: 'act-ask-ai',
         group: 'Quick Actions',
-        label: 'Ask Quick AI',
-        subtitle: 'Plan, quiz, or review without leaving this view',
-        keywords: 'assistant chat ai help',
+        label: `Open Quick ${aiLabel}`,
+        subtitle: 'Chat, speak by voice, or run commands without leaving this view',
+        keywords: 'assistant chat ai help voice',
         shortcut: '⌘J',
         icon: Sparkles,
         onSelect: () => onOpenQuickAi(),
@@ -340,6 +383,9 @@ export function CommandPalette({
     return list;
   }, [
     open,
+    activeTab,
+    activeAi.shortLabel,
+    aiLabel,
     activeLog,
     state.settings,
     state.chapters,
@@ -357,18 +403,32 @@ export function CommandPalette({
   ]);
 
   const filtered = useMemo(() => {
-    const q = query.trim().toLowerCase();
+    const trimmed = query.trim();
+    const q = trimmed.toLowerCase();
     if (!q) {
       return commands.filter((c) => c.group !== 'Your Items').slice(0, 18);
     }
     const tokens = q.split(/\s+/).filter(Boolean);
-    return commands
+    const matches = commands
       .filter((c) => {
         const hay = `${c.label} ${c.subtitle || ''} ${c.group} ${c.keywords || ''}`.toLowerCase();
         return tokens.every((tk) => hay.includes(tk));
       })
-      .slice(0, 20);
-  }, [commands, query]);
+      .slice(0, 19);
+
+    const askLive: CommandItem = {
+      id: 'ai-ask-live',
+      group: 'Ask AI',
+      label: `Ask ${aiLabel}: “${trimmed}”`,
+      subtitle: `Run right now via ${activeAi.shortLabel} (or natural-language command)`,
+      keywords: trimmed,
+      shortcut: 'Enter',
+      icon: Sparkles,
+      onSelect: () => onOpenQuickAi(trimmed),
+    };
+
+    return matches.length === 0 ? [askLive] : [...matches, askLive];
+  }, [commands, query, aiLabel, activeAi.shortLabel, onOpenQuickAi]);
 
   useEffect(() => {
     setActiveIndex(0);
@@ -438,7 +498,7 @@ export function CommandPalette({
             type="text"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Jump to a view, theme, privacy setting, or chapter…"
+            placeholder={`Search anything, jump to a view, or ask ${aiLabel}…`}
             className="w-full bg-transparent text-sm text-ink placeholder:text-ink-muted focus:outline-none"
           />
           {query && (
@@ -524,8 +584,8 @@ export function CommandPalette({
 
         {/* Footer hint */}
         <div className="flex items-center justify-between border-t border-line/60 bg-surface-muted/30 px-4 py-2 text-[11px] text-ink-muted">
-          <span>↑↓ navigate · Enter open</span>
-          <span>Esc close</span>
+          <span>↑↓ navigate · Enter run or ask {aiLabel}</span>
+          <span>Engine: {activeAi.shortLabel}</span>
         </div>
       </div>
     </div>

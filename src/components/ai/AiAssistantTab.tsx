@@ -23,8 +23,15 @@ import {
   Sparkles,
   Square,
   Trash2,
+  Volume2,
+  VolumeX,
   X,
 } from 'lucide-react';
+import {
+  isSpeechSynthesisSupported,
+  speakLocalText,
+  stopLocalSpeech,
+} from '../../utils/localVoice';
 import { useStudy } from '../../context/StudyContext';
 import { AiProposedAction } from '../../types/study';
 import {
@@ -132,6 +139,8 @@ export function AiAssistantTab({
   const [chatBusy, setChatBusy] = useState(false);
   const [listening, setListening] = useState(false);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [speakingMsgId, setSpeakingMsgId] = useState<string | null>(null);
+  const ttsSupported = useMemo(() => isSpeechSynthesisSupported(), []);
   const [lastPrompt, setLastPrompt] = useState<string | null>(null);
 
   // Claude-style Artifact Inspector Side Panel
@@ -180,6 +189,7 @@ export function AiAssistantTab({
   useEffect(() => {
     return () => {
       abortRef.current?.abort();
+      stopLocalSpeech();
       try {
         recognitionRef.current?.stop();
       } catch {
@@ -1205,6 +1215,37 @@ export function AiAssistantTab({
                           >
                             <RotateCcw className="h-3 w-3" aria-hidden="true" />
                             <span>Regenerate</span>
+                          </button>
+                        )}
+                        {ttsSupported && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (speakingMsgId === msg.id) {
+                                stopLocalSpeech();
+                                setSpeakingMsgId(null);
+                              } else {
+                                setSpeakingMsgId(msg.id);
+                                const ok = speakLocalText(msg.content, {
+                                  onEnd: () => setSpeakingMsgId((cur) => (cur === msg.id ? null : cur)),
+                                });
+                                if (!ok) setSpeakingMsgId(null);
+                              }
+                            }}
+                            aria-label={speakingMsgId === msg.id ? 'Stop speaking' : 'Read aloud'}
+                            className="inline-flex items-center gap-1 hover:text-ink cursor-pointer"
+                          >
+                            {speakingMsgId === msg.id ? (
+                              <>
+                                <VolumeX className="h-3 w-3 text-primary" aria-hidden="true" />
+                                <span>Stop</span>
+                              </>
+                            ) : (
+                              <>
+                                <Volume2 className="h-3 w-3" aria-hidden="true" />
+                                <span>Read</span>
+                              </>
+                            )}
                           </button>
                         )}
                         <button
