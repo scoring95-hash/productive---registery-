@@ -3,10 +3,12 @@ import {
   AlertTriangle,
   ArrowDown,
   ArrowUp,
+  ArrowUpRight,
   Check,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
+  Loader2,
   Pause,
   Pencil,
   Play,
@@ -306,15 +308,15 @@ export function TodayView() {
   const doneDateTasksCount = dateTasks.filter((t) => t.done || t.isRest).length;
 
   return (
-    <div className="space-y-6 animate-soft-in">
+    <div className="space-y-7 animate-soft-in">
       {/* Status Header */}
       <section className="flex flex-col gap-3.5 md:flex-row md:items-end md:justify-between">
         <div>
           <div className="mt-0.5 flex flex-wrap items-center gap-3">
-            <h1 className="pr-heading text-[26px] font-bold tracking-[-0.03em] text-ink sm:text-[32px]">
+            <h1 className="pr-heading text-[28px] font-semibold tracking-[-0.025em] text-ink sm:text-[34px]">
               {selectedDate === todayKey ? 'Today’s Desk' : formatReadableDate(selectedDate)}
             </h1>
-            <div className="pr-pill inline-flex items-center border border-line/65 bg-surface-muted/65 p-0.5">
+            <div className="pr-pill pr-segmented inline-flex items-center p-0.5">
               <button
                 type="button"
                 onClick={() => setSelectedDate(shiftDateKey(selectedDate, -1))}
@@ -396,7 +398,11 @@ export function TodayView() {
             }}
             className="pr-pill inline-flex min-h-[36px] items-center gap-1.5 bg-primary px-4 py-1.5 text-xs font-semibold text-primary-ink shadow-xs hover:bg-primary-hover disabled:opacity-60 transition-colors cursor-pointer whitespace-nowrap"
           >
-            <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+            {aiBusy ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+            ) : (
+              <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+            )}
             <span>{aiBusy ? 'Thinking…' : 'AI Plan'}</span>
           </button>
 
@@ -493,7 +499,7 @@ export function TodayView() {
       {features.showPeosStrip && (
         <section
           aria-label="Progress Summary"
-          className="grid grid-cols-2 gap-3 sm:grid-cols-4 sm:gap-3.5"
+          className="grid grid-cols-2 gap-3.5 sm:grid-cols-4 sm:gap-4"
         >
           {[
             {
@@ -527,15 +533,21 @@ export function TodayView() {
               key={item.pillar}
               type="button"
               onClick={item.action}
-              className="pr-panel hud-peos-card relative overflow-hidden px-3.5 py-3.5 text-left cursor-pointer sm:px-5 sm:py-4"
+              className="group pr-panel hud-peos-card relative overflow-hidden px-4 py-4 text-left transition-all duration-200 hover:-translate-y-0.5 hover:border-line-strong cursor-pointer sm:px-5 sm:py-5"
             >
-              <span className="pr-kpi-label block text-xs font-medium text-ink-muted">
-                {item.pillar}
-              </span>
-              <span className="pr-kpi-value mt-1 block font-sans text-lg font-bold tracking-tight tabular-nums text-ink sm:mt-1.5 sm:text-2xl">
+              <div className="flex items-center justify-between gap-2">
+                <span className="pr-kpi-label block text-[11px] font-medium uppercase tracking-[0.07em] text-ink-muted">
+                  {item.pillar}
+                </span>
+                <ArrowUpRight
+                  className="h-3.5 w-3.5 shrink-0 text-ink-muted/70 opacity-0 -translate-x-0.5 translate-y-0.5 transition-all duration-200 group-hover:opacity-100 group-hover:translate-x-0 group-hover:translate-y-0"
+                  aria-hidden="true"
+                />
+              </div>
+              <span className="pr-kpi-value mt-2 block font-sans text-[22px] font-semibold leading-tight tracking-[-0.025em] tabular-nums text-ink sm:text-[26px]">
                 {item.metric}
               </span>
-              <p className="pr-kpi-detail mt-1 truncate text-[11px] font-medium text-ink-secondary sm:mt-1.5 sm:text-xs">
+              <p className="pr-kpi-detail mt-1.5 truncate text-[11px] font-normal text-ink-secondary sm:text-xs">
                 {item.detail}
               </p>
             </button>
@@ -633,7 +645,7 @@ export function TodayView() {
         }`}
       >
         {/* Left Panel: Weekly Reset + Daily Execution Blocks + 14-Day Heatmap */}
-        <section className="pr-panel p-5 space-y-4">
+        <section className="pr-panel p-5 space-y-4 sm:p-6">
           {showSundayMode && (
             <div className="rounded-2xl bg-boards-soft/75 p-4 space-y-3">
               <div className="flex flex-wrap items-baseline justify-between gap-2">
@@ -705,7 +717,7 @@ export function TodayView() {
           <div className="space-y-3 pb-1">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex flex-wrap items-baseline gap-2.5">
-                <h2 className="pr-heading-sm text-base font-bold text-ink">
+                <h2 className="pr-heading-sm text-base font-semibold tracking-[-0.015em] text-ink">
                   Today’s Plan
                 </h2>
                 <span className="text-xs text-ink-muted tabular-nums">
@@ -767,7 +779,7 @@ export function TodayView() {
 
             {/* Quiet All / Blocks / Tasks switcher */}
             <div
-              className="inline-flex items-center gap-0.5 rounded-full bg-surface-muted/85 p-0.5"
+              className="pr-segmented inline-flex items-center gap-0.5 rounded-full p-0.5"
               role="group"
               aria-label="Daily plan view"
             >
@@ -1366,10 +1378,10 @@ export function TodayView() {
           <div className="flex flex-col gap-5">
             {/* Session & Practice Desk */}
             {features.showSessionDesk && (
-              <section className="pr-panel p-5 space-y-3">
+              <section className="pr-panel p-5 space-y-3.5 sm:p-6">
                 <div className="flex flex-wrap items-center justify-between gap-2 pb-0.5">
                   <div className="flex flex-wrap items-baseline gap-2">
-                    <h2 className="pr-heading-sm text-[15px] font-bold text-ink">
+                    <h2 className="pr-heading-sm text-[15px] font-semibold tracking-[-0.015em] text-ink">
                       {ws.sessionSingular} & Practice
                     </h2>
                     <span
@@ -1599,10 +1611,10 @@ export function TodayView() {
 
             {/* Customizable Daily Limit Trackers */}
             {features.showTechBudget && (
-              <section className="pr-panel p-5 space-y-3">
+              <section className="pr-panel p-5 space-y-3.5 sm:p-6">
                 <div className="flex flex-wrap items-center justify-between gap-2 pb-0.5">
                   <div className="flex flex-wrap items-baseline gap-2">
-                    <h2 className="pr-heading-sm text-[15px] font-bold text-ink">
+                    <h2 className="pr-heading-sm text-[15px] font-semibold tracking-[-0.015em] text-ink">
                       {budgetTrackers.length === 1 ? budgetTrackers[0].label : 'Daily Limits'}
                     </h2>
                     {budgetTrackers.length > 1 && (
@@ -1927,10 +1939,10 @@ export function TodayView() {
 
             {/* This Week's Targets with Skillset-style progress ring */}
             {features.showWeeklyTargets && (
-              <section className="pr-panel flex-1 p-4 space-y-3.5 sm:p-5">
+              <section className="pr-panel flex-1 p-5 space-y-3.5 sm:p-6">
                 <div className="flex items-center justify-between gap-3">
                   <div className="min-w-0">
-                    <h2 className="pr-heading-sm text-[15px] font-bold text-ink">
+                    <h2 className="pr-heading-sm text-[15px] font-semibold tracking-[-0.015em] text-ink">
                       Weekly Targets
                     </h2>
                     <p className="mt-0.5 text-xs text-ink-muted tabular-nums">

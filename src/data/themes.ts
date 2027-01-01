@@ -18,12 +18,12 @@ export interface ThemeMeta {
   id: ThemeId;
   name: string;
   mode:
+    | 'main · alabaster slate'
+    | 'light · warm ivory'
     | 'dark · obsidian gold'
-    | 'light · gallery pearl'
-    | 'light · ivory atelier'
-    | 'light · espresso linen'
-    | 'dark · midnight slate'
-    | 'dark · forest velvet';
+    | 'light · porcelain sky'
+    | 'light · cashmere rose'
+    | 'light · eucalyptus stone';
   description: string;
   swatches: [string, string, string]; // canvas, primary, accent
   themeColor: string;
@@ -33,140 +33,140 @@ export interface ThemeMeta {
   isDefault?: boolean;
 }
 
-export const MAIN_THEME_IDS: ThemeId[] = ['night', 'calm'];
+export const MAIN_THEME_IDS: ThemeId[] = ['calm', 'night'];
 
 export const THEMES: ThemeMeta[] = [
   {
-    id: 'night',
-    name: 'Obsidian & Champagne',
-    mode: 'dark · obsidian gold',
-    description: 'Smoked architectural slate, satin champagne gold, and hairline depth for effortless focus.',
-    swatches: ['#0A0B0D', '#DFBE7A', '#262118'],
-    themeColor: '#0A0B0D',
-    isLuxury: true,
-    isDefault: true,
-    preview: {
-      canvas: '#0A0B0D',
-      surface: '#111317',
-      border: '#242830',
-      ink: '#F4F1EA',
-      muted: '#969187',
-      primary: '#DFBE7A',
-      accent: '#C9A156',
-      hero: '#241E15',
-      heroEnd: '#100F0C',
-      heroInk: '#FAF5E8',
-      ambient: 'rgba(223, 190, 122, 0.16)',
-    },
-  },
-  {
     id: 'calm',
-    name: 'Gallery Pearl',
-    mode: 'light · gallery pearl',
-    description: 'Warm gallery alabaster, porcelain surfaces, smoked obsidian ink, and brushed bronze.',
-    swatches: ['#F4F3EF', '#17181C', '#9C722F'],
-    themeColor: '#F4F3EF',
+    name: 'Minimal Studio',
+    mode: 'main · alabaster slate',
+    description: 'Sunlit alabaster, deep midnight slate, crisp porcelain surfaces, and brushed champagne gold.',
+    swatches: ['#F6F4F0', '#1B2A41', '#9B732B'],
+    themeColor: '#F6F4F0',
     isLuxury: true,
     preview: {
-      canvas: '#F4F3EF',
+      canvas: '#F6F4F0',
       surface: '#FFFFFF',
-      border: '#E2DFD7',
-      ink: '#151518',
-      muted: '#62605A',
-      primary: '#17181C',
-      accent: '#9C722F',
-      hero: '#23211D',
-      heroEnd: '#101012',
-      heroInk: '#FAF8F4',
-      ambient: 'rgba(156, 114, 47, 0.1)',
+      border: '#E6E1D8',
+      ink: '#131A26',
+      muted: '#666B73',
+      primary: '#1B2A41',
+      accent: '#9B732B',
+      hero: '#273852',
+      heroEnd: '#0E1725',
+      heroInk: '#FAF8F3',
+      ambient: 'rgba(155, 115, 43, 0.09)',
     },
+    isDefault: true,
   },
   {
     id: 'paper',
-    name: 'Ivory Atelier',
-    mode: 'light · ivory atelier',
-    description: 'Cotton-rag vellum paired with deep Oxford sapphire and warm antique gold.',
-    swatches: ['#F7F2EA', '#1C3D86', '#A87214'],
-    themeColor: '#F7F2EA',
+    name: 'Warm Ivory',
+    mode: 'light · warm ivory',
+    description: 'Cotton-rag alabaster paired with deep Oxford sapphire and antique champagne gold.',
+    swatches: ['#F8F3EC', '#1B3B82', '#A87214'],
+    themeColor: '#F8F3EC',
     isLuxury: true,
     preview: {
-      canvas: '#F7F2EA',
+      canvas: '#F8F3EC',
       surface: '#FFFEFA',
-      border: '#E4DACB',
+      border: '#E7DDD0',
       ink: '#151C2B',
-      muted: '#635C52',
-      primary: '#1C3D86',
+      muted: '#666056',
+      primary: '#1B3B82',
       accent: '#A87214',
       hero: '#22479B',
-      heroEnd: '#112554',
+      heroEnd: '#12295E',
       heroInk: '#FFFEFA',
-      ambient: 'rgba(168, 114, 20, 0.12)',
+      ambient: 'rgba(168, 114, 20, 0.11)',
     },
   },
   {
     id: 'cyan',
-    name: 'Espresso Travertine',
-    mode: 'light · espresso linen',
-    description: 'Sandstone travertine, chalk linen panels, walnut espresso, and burnished cognac.',
-    swatches: ['#F2EDE6', '#3B2618', '#9A5D28'],
-    themeColor: '#F2EDE6',
+    name: 'Porcelain Sky',
+    mode: 'light · porcelain sky',
+    description: 'Airy porcelain pearl, deep Atlantic navy, and whisper-soft champagne bronze.',
+    swatches: ['#F4F7FA', '#16426E', '#9E7432'],
+    themeColor: '#F4F7FA',
     isLuxury: true,
     preview: {
-      canvas: '#F2EDE6',
-      surface: '#FCFBF8',
-      border: '#DBD1C4',
-      ink: '#1D1712',
-      muted: '#695C50',
-      primary: '#3B2618',
-      accent: '#9A5D28',
-      hero: '#4B3222',
-      heroEnd: '#22150D',
-      heroInk: '#FAF6F0',
-      ambient: 'rgba(154, 93, 40, 0.12)',
+      canvas: '#F4F7FA',
+      surface: '#FFFFFF',
+      border: '#DCE4EC',
+      ink: '#101926',
+      muted: '#5C6B7D',
+      primary: '#16426E',
+      accent: '#9E7432',
+      hero: '#1B4D7E',
+      heroEnd: '#0F2D4D',
+      heroInk: '#F7FAFD',
+      ambient: 'rgba(22, 66, 110, 0.06)',
+    },
+  },
+  {
+    id: 'night',
+    name: 'Obsidian Gold',
+    mode: 'dark · obsidian gold',
+    description: 'Velvet charcoal graphite lit by satin champagne gold for quiet late-night focus.',
+    swatches: ['#0B0B0E', '#E2BD75', '#24201A'],
+    themeColor: '#0B0B0E',
+    isLuxury: true,
+    preview: {
+      canvas: '#0B0B0E',
+      surface: '#141418',
+      border: '#26252B',
+      ink: '#F5F2EB',
+      muted: '#9A968E',
+      primary: '#E2BD75',
+      accent: '#C9A156',
+      hero: '#282218',
+      heroEnd: '#13110D',
+      heroInk: '#FAF5E8',
+      ambient: 'rgba(226, 189, 117, 0.13)',
     },
   },
   {
     id: 'magenta',
-    name: 'Midnight Slate',
-    mode: 'dark · midnight slate',
-    description: 'Executive deep navy slate with polished platinum ice and soft champagne highlights.',
-    swatches: ['#0A0F17', '#CBD9F0', '#D8B67A'],
-    themeColor: '#0A0F17',
+    name: 'Cashmere Rose',
+    mode: 'light · cashmere rose',
+    description: 'Warm alabaster silk paired with velvet Bordeaux and brushed antique gold.',
+    swatches: ['#F7F4F4', '#6E2C42', '#9B7432'],
+    themeColor: '#F7F4F4',
     isLuxury: true,
     preview: {
-      canvas: '#0A0F17',
-      surface: '#111926',
-      border: '#243046',
-      ink: '#EFF3F9',
-      muted: '#8E9DB5',
-      primary: '#CBD9F0',
-      accent: '#D8B67A',
-      hero: '#1D2E4C',
-      heroEnd: '#0D1524',
-      heroInk: '#F4F7FC',
-      ambient: 'rgba(203, 217, 240, 0.11)',
+      canvas: '#F7F4F4',
+      surface: '#FFFFFF',
+      border: '#E6DCDF',
+      ink: '#1E171B',
+      muted: '#6E6167',
+      primary: '#6E2C42',
+      accent: '#9B7432',
+      hero: '#7A3249',
+      heroEnd: '#4A1B2B',
+      heroInk: '#FCF7F8',
+      ambient: 'rgba(110, 44, 66, 0.06)',
     },
   },
   {
     id: 'lime',
-    name: 'Forest Velvet',
-    mode: 'dark · forest velvet',
-    description: 'Heritage racing green layered with warm parchment ivory and satin antique brass.',
-    swatches: ['#09110D', '#DFBE7A', '#183024'],
-    themeColor: '#09110D',
+    name: 'Eucalyptus Stone',
+    mode: 'light · eucalyptus stone',
+    description: 'Serene limestone neutral balanced with deep cypress and warm brushed brass.',
+    swatches: ['#F2F4F2', '#1E4638', '#9A7228'],
+    themeColor: '#F2F4F2',
     isLuxury: true,
     preview: {
-      canvas: '#09110D',
-      surface: '#101B16',
-      border: '#23362C',
-      ink: '#F2F0E8',
-      muted: '#8E9D90',
-      primary: '#DFBE7A',
-      accent: '#7BB89B',
-      hero: '#1B3629',
-      heroEnd: '#0B1812',
-      heroInk: '#F4F2E8',
-      ambient: 'rgba(223, 190, 122, 0.11)',
+      canvas: '#F2F4F2',
+      surface: '#FFFFFF',
+      border: '#D9E0DC',
+      ink: '#141E1A',
+      muted: '#5A6862',
+      primary: '#1E4638',
+      accent: '#9A7228',
+      hero: '#245443',
+      heroEnd: '#122D24',
+      heroInk: '#F6F9F7',
+      ambient: 'rgba(30, 70, 56, 0.06)',
     },
   },
 ];
@@ -187,11 +187,11 @@ export function normalizeThemeId(value: unknown): ThemeId {
   ) {
     return value;
   }
-  return 'night';
+  return 'calm';
 }
 
 export function isDarkTheme(id: ThemeId): boolean {
-  return id === 'night' || id === 'magenta' || id === 'lime';
+  return id === 'night';
 }
 
 export function getThemeMeta(id: ThemeId): ThemeMeta {
@@ -207,9 +207,9 @@ export const SURFACE_FINISHES: Array<{
   label: string;
   hint: string;
 }> = [
-  { id: 'porcelain', label: 'Sculpted', hint: 'Balanced depth & sheen' },
-  { id: 'hairline', label: 'Architectural', hint: 'Crisp flat hairlines' },
-  { id: 'frosted', label: 'Smoked Glass', hint: 'Translucent layered blur' },
+  { id: 'porcelain', label: 'Porcelain', hint: 'Soft layered depth' },
+  { id: 'hairline', label: 'Hairline', hint: 'Ultra-flat crisp lines' },
+  { id: 'frosted', label: 'Frosted', hint: 'Translucent glass feel' },
 ];
 
 export function loadSurfaceFinish(): SurfaceFinish {

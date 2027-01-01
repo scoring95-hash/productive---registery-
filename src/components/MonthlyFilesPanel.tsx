@@ -271,7 +271,7 @@ export function MonthlyFilesPanel() {
       {/* Month Picker + Quick Active Month Jumps */}
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div className="flex flex-wrap items-center gap-2">
-          <div className="inline-flex items-center gap-1 rounded-full bg-surface-muted/85 p-1">
+          <div className="pr-segmented inline-flex items-center gap-1 rounded-full p-1">
             <button
               type="button"
               onClick={() => setSelectedMonth((m) => shiftMonthKey(m, -1))}

@@ -27,9 +27,8 @@ export function createDefaultState(): StudyOSState {
     version: STATE_VERSION,
     settings: {
       studentName: 'Independent Learner',
-      theme: 'night',
-      lastLightTheme: 'calm',
-      designPreset: 'obsidian-atelier-v8',
+      theme: 'calm',
+      designPreset: 'simple-mono-v7',
       sleepHours: 8,
       gymWindow: 'evening',
       gymTimeLabel: '4:30–6:00 PM',

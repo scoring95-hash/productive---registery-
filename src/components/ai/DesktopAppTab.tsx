@@ -236,7 +236,7 @@ export function DesktopAppTab({
         </div>
 
         {/* Preset segmented switcher */}
-        <div className="pr-scroll-x inline-flex max-w-full items-center gap-0.5 rounded-full bg-surface-muted/80 p-1">
+        <div className="pr-scroll-x pr-segmented inline-flex max-w-full items-center gap-0.5 rounded-full p-1">
           {SERVER_PRESETS.map((preset) => {
             const active = baseUrl === preset.url;
             return (

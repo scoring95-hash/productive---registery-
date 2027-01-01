@@ -1,11 +1,11 @@
 {
   "name": "Productive Registry — Focus & Study OS",
   "short_name": "Registry",
-  "description": "A distraction-free, local-first personal operating system built around a flexible 3-block daily routine, active-recall Grill Me drills, and adaptive themes.",
+  "description": "A distraction-free, local-first personal operating system built around flexible daily focus blocks, active recall drills, and curated luxury themes.",
   "start_url": "/",
   "display": "standalone",
-  "background_color": "#030813",
-  "theme_color": "#030813",
+  "background_color": "#F6F4F0",
+  "theme_color": "#F6F4F0",
   "icons": [
     {
       "src": "/favicon.svg",

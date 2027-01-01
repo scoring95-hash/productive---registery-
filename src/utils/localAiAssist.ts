@@ -1,4 +1,5 @@
 import { CustomGrillCard, StudyOSState } from '../types/study';
+import { GEMINI_HELIUM_LABEL, sendGeminiHeliumChat } from './geminiHelium';
 import { loadLocalCustomNotes } from './notebookEngine';
 import { loadOpenJarvisConfig, sendOpenJarvisChat } from './openJarvis';
 import { getBlockLog, getExecutionBlocks } from './storage';
@@ -60,6 +61,30 @@ async function runActiveLocalModel(
   userPrompt: string
 ): Promise<LocalAiTextResult | null> {
   const cfg = loadOpenJarvisConfig();
+
+  if (cfg.provider === 'gemini') {
+    try {
+      const res = await sendGeminiHeliumChat({
+        message: [
+          'Follow these formatting rules strictly and do NOT call any workspace tools:',
+          systemPrompt,
+          '',
+          'Input data:',
+          userPrompt,
+        ].join('\n'),
+        history: [],
+        workspaceContext: { mode: 'structured_assist' },
+        assistantMode: 'general',
+        dryRun: true,
+      });
+      return {
+        text: res.reply,
+        engineLabel: `${GEMINI_HELIUM_LABEL} · System AI`,
+      };
+    } catch {
+      return null;
+    }
+  }
 
   if (cfg.provider === 'browser-edge') {
     const snap = getWebEdgeSnapshot();

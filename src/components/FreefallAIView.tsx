@@ -61,11 +61,11 @@ export function FreefallAIView() {
   ];
 
   return (
-    <div className="space-y-6 animate-soft-in">
+    <div className="space-y-7 animate-soft-in">
       <div className="space-y-4">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
           <div className="min-w-0">
-            <h1 className="pr-heading text-[26px] font-bold tracking-[-0.03em] text-ink sm:text-[32px]">
+            <h1 className="pr-heading text-[28px] font-semibold tracking-[-0.025em] text-ink sm:text-[34px]">
               {aiLabel}
             </h1>
             <p className="mt-1 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-sm text-ink-secondary">
@@ -102,7 +102,7 @@ export function FreefallAIView() {
 
         <nav
           aria-label="AI workspace tabs"
-          className="pr-scroll-x inline-flex max-w-full items-center gap-1 rounded-full border border-line/65 bg-surface-muted/65 p-1"
+          className="pr-scroll-x pr-segmented inline-flex max-w-full items-center gap-1 rounded-full p-1"
         >
           {tabs.map(({ id, label, icon: Icon, count }) => {
             const active = mode === id;
@@ -112,9 +112,9 @@ export function FreefallAIView() {
                 type="button"
                 onClick={() => setMode(id)}
                 aria-current={active ? 'page' : undefined}
-                className={`pr-pill shrink-0 inline-flex min-h-[34px] items-center gap-1.5 px-4 py-1.5 text-xs whitespace-nowrap cursor-pointer ${
+                className={`pr-pill shrink-0 inline-flex min-h-[34px] items-center gap-1.5 px-4 py-1.5 text-xs transition-all whitespace-nowrap cursor-pointer ${
                   active
-                    ? 'bg-surface text-ink font-semibold shadow-xs ring-1 ring-primary/40'
+                    ? 'bg-surface text-ink font-semibold shadow-sm'
                     : 'text-ink-secondary font-medium hover:text-ink'
                 }`}
               >

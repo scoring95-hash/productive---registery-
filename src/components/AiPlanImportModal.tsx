@@ -20,6 +20,8 @@ import {
 import { useStudy } from '../context/StudyContext';
 import { getTodayKey } from '../utils/storage';
 import { getActiveAiInfo, parsePlanLocally } from '../utils/localCatchUp';
+import { GEMINI_HELIUM_LABEL, importPlanWithGeminiHelium } from '../utils/geminiHelium';
+import { loadOpenJarvisConfig } from '../utils/openJarvis';
 
 interface ParsedChapter {
   title: string;
@@ -137,6 +139,7 @@ export function AiPlanImportModal() {
   const [busy, setBusy] = useState(false);
   const [dragging, setDragging] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [engineNote, setEngineNote] = useState<string | null>(null);
   const [preview, setPreview] = useState<ImportPreview | null>(null);
 
   const [includeMeta, setIncludeMeta] = useState(true);
@@ -205,6 +208,7 @@ export function AiPlanImportModal() {
   const resetAll = () => {
     setPreview(null);
     setError(null);
+    setEngineNote(null);
     setIncludeMeta(true);
     setIncludeBudget(true);
     setIncludeRecharge(true);
@@ -259,9 +263,29 @@ export function AiPlanImportModal() {
 
     setBusy(true);
     setError(null);
+    setEngineNote(null);
     const todayDate = getTodayKey();
     try {
-      const data = parsePlanLocally(trimmed, ws.subjects, todayDate) as unknown as Record<string, unknown>;
+      const cfg = loadOpenJarvisConfig();
+      let data: Record<string, unknown>;
+      if (cfg.provider === 'gemini') {
+        try {
+          data = await importPlanWithGeminiHelium({
+            text: trimmed,
+            defaultSubjects: ws.subjects,
+            todayDate,
+          });
+          setEngineNote(`Parsed with ${GEMINI_HELIUM_LABEL}`);
+        } catch (aiErr) {
+          data = parsePlanLocally(trimmed, ws.subjects, todayDate) as unknown as Record<string, unknown>;
+          setEngineNote(
+            `Parsed locally (fallback: ${aiErr instanceof Error ? aiErr.message.slice(0, 80) : 'offline'})`
+          );
+        }
+      } else {
+        data = parsePlanLocally(trimmed, ws.subjects, todayDate) as unknown as Record<string, unknown>;
+        setEngineNote(`Parsed with ${getActiveAiInfo().shortLabel}`);
+      }
 
       const nextPreview: ImportPreview = {
         summary: typeof data.summary === 'string' ? data.summary : 'Plan parsed.',
@@ -475,7 +499,12 @@ export function AiPlanImportModal() {
           ) : (
             <div className="space-y-5">
               <div className="border-b border-line/70 pb-3 text-xs">
-                <p className="font-semibold text-ink">{preview.summary}</p>
+                <div className="flex flex-wrap items-baseline justify-between gap-2">
+                  <p className="font-semibold text-ink">{preview.summary}</p>
+                  {engineNote && (
+                    <span className="text-[11px] font-medium text-ink-muted">{engineNote}</span>
+                  )}
+                </div>
                 <p className="mt-0.5 text-ink-muted">
                   Review and toggle any individual item before inserting.
                 </p>

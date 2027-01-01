@@ -32,6 +32,11 @@ import { loadLastNotebookExport, markNotebookExportedNow } from '../../utils/aiC
 import { loadOpenJarvisConfig, sendOpenJarvisChat } from '../../utils/openJarvis';
 import { getWebEdgeSnapshot, streamWebEdgeChat } from '../../utils/webEdgeAI';
 import {
+  GEMINI_HELIUM_LABEL,
+  parseNotebookWithGeminiHelium,
+  sendGeminiHeliumChat,
+} from '../../utils/geminiHelium';
+import {
   isSpeechSynthesisSupported,
   speakLocalText,
   stopLocalSpeech,
@@ -473,7 +478,31 @@ export function NotebookLMTab({
         .join('\n\n')
         .slice(0, 4800);
 
-      if (cfg.provider === 'browser-edge' && getWebEdgeSnapshot().status === 'ready' && activeSources.length > 0) {
+      if (cfg.provider === 'gemini' && activeSources.length > 0) {
+        try {
+          const res = await sendGeminiHeliumChat({
+            message: [
+              'Answer strictly using the numbered sources below. Cite sources inline as [1], [2]. Keep answers clear and concise. Do NOT call any workspace tools.',
+              '',
+              'Sources:',
+              sourceContext,
+              '',
+              `Question: ${q}`,
+            ].join('\n'),
+            history: studioMessages.slice(-4).map((m) => ({ role: m.role, content: m.text })),
+            workspaceContext: {
+              mode: 'notebook_grounded_qa',
+              sourceTitles: activeSources.map((s) => s.title),
+            },
+            assistantMode: 'general',
+            dryRun: true,
+          });
+          finalText = res.reply;
+          engineLabel = `${GEMINI_HELIUM_LABEL} · Grounded`;
+        } catch {
+          // Graceful fallback to grounded extractor
+        }
+      } else if (cfg.provider === 'browser-edge' && getWebEdgeSnapshot().status === 'ready' && activeSources.length > 0) {
         try {
           const res = await streamWebEdgeChat({
             systemPrompt: `Answer strictly using the numbered sources below. Cite sources inline as [1], [2]. Keep answers concise.\n\n${sourceContext}`,
@@ -716,7 +745,7 @@ export function NotebookLMTab({
     }
   };
 
-  const handleParse = () => {
+  const handleParse = async () => {
     const text = nbPasteText.trim();
     if (text.length < 20) return;
     setNbError(null);
@@ -724,6 +753,37 @@ export function NotebookLMTab({
     setNbTasksImported(false);
     setNbParsing(true);
     try {
+      const cfg = loadOpenJarvisConfig();
+      if (cfg.provider === 'gemini') {
+        try {
+          const res = await parseNotebookWithGeminiHelium({
+            text,
+            defaultSubject: nbSubject,
+            defaultChapter: nbChapter.trim() || 'Imported Notes',
+          });
+          setNbResult({
+            takeaways: res.takeaways,
+            flashcards: res.flashcards.map((c) => ({
+              subject: c.subject || nbSubject,
+              chapter: c.chapter || nbChapter.trim() || 'Imported Notes',
+              level: c.level || ws.grillLevels[0] || 'Core',
+              question: c.question,
+              answer: c.answer,
+              formulaCue: c.formulaCue,
+            })),
+            tasks: res.tasks.map((t) => ({
+              title: t.title,
+              subject: t.subject || nbSubject,
+              status: t.status || 'Needs Practice',
+            })),
+          });
+          showToast(`Extracted with ${GEMINI_HELIUM_LABEL}.`, 'success');
+          return;
+        } catch {
+          // Graceful fallback to local parser below
+        }
+      }
+
       const src: NotebookSourceItem = {
         id: 'paste-local',
         title: nbChapter.trim() || 'Pasted Notes',
@@ -1844,12 +1904,21 @@ export function NotebookLMTab({
             <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
-                onClick={handleParse}
+                onClick={() => void handleParse()}
                 disabled={nbParsing || nbPasteText.trim().length < 20}
                 className="pr-pill inline-flex items-center gap-1.5 bg-primary px-4 py-2 text-xs font-semibold text-primary-ink disabled:opacity-50 cursor-pointer"
               >
-                <Sparkles className="h-3.5 w-3.5" />
-                <span>Extract Cards &amp; Tasks</span>
+                {nbParsing ? (
+                  <>
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    <span>Extracting…</span>
+                  </>
+                ) : (
+                  <>
+                    <Sparkles className="h-3.5 w-3.5" />
+                    <span>Extract Cards &amp; Tasks</span>
+                  </>
+                )}
               </button>
               <button
                 type="button"

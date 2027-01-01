@@ -255,7 +255,7 @@ export function CustomizeView() {
   const dark = isDarkTheme(activeTheme);
   const returnLightThemeId = normalizeThemeId(state.settings.lastLightTheme || 'calm');
   const returnLightName =
-    THEMES.find((item) => item.id === returnLightThemeId)?.name || 'Gallery Pearl';
+    THEMES.find((item) => item.id === returnLightThemeId)?.name || 'Minimal Studio';
   const activeThemeName =
     THEMES.find((t) => t.id === activeTheme)?.name || activeTheme;
 
@@ -460,12 +460,12 @@ export function CustomizeView() {
   };
 
   return (
-    <div className="space-y-6 animate-soft-in">
+    <div className="space-y-7 animate-soft-in">
       {/* Header + Quick Section Filter */}
       <section className="space-y-4">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
           <div>
-            <h1 className="pr-heading text-[26px] font-bold tracking-[-0.03em] text-ink sm:text-[32px]">
+            <h1 className="pr-heading text-[28px] font-semibold tracking-[-0.025em] text-ink sm:text-[34px]">
               {ws.navLabels.customize}
             </h1>
             <p className="mt-1 text-xs text-ink-muted">
@@ -481,7 +481,7 @@ export function CustomizeView() {
             title={
               dark
                 ? `Shift back to ${returnLightName}`
-                : 'Shift directly to Obsidian & Champagne'
+                : 'Shift directly to Obsidian Gold dark mode'
             }
             className="pr-pill inline-flex min-h-[38px] w-fit items-center gap-2 border border-line bg-surface px-4 py-1.5 text-xs font-medium text-ink shadow-xs transition-colors hover:border-line-strong hover:bg-surface-muted cursor-pointer"
           >
@@ -503,7 +503,7 @@ export function CustomizeView() {
         <div
           role="tablist"
           aria-label="Customization sections"
-          className="pr-scroll-x inline-flex max-w-full items-center gap-0.5 rounded-full border border-line/65 bg-surface-muted/65 p-1"
+          className="pr-scroll-x pr-segmented inline-flex max-w-full items-center gap-0.5 rounded-full p-1"
         >
           {SECTION_TABS.map((tab) => {
             const active = section === tab.id;
@@ -514,10 +514,10 @@ export function CustomizeView() {
                 role="tab"
                 aria-selected={active}
                 onClick={() => setSection(tab.id)}
-                className={`pr-pill min-h-[34px] shrink-0 px-3.5 py-1.5 text-xs whitespace-nowrap cursor-pointer ${
+                className={`pr-pill min-h-[34px] shrink-0 px-3.5 py-1.5 text-xs whitespace-nowrap transition-all duration-150 cursor-pointer ${
                   active
-                    ? 'bg-surface font-semibold text-ink shadow-xs ring-1 ring-primary/40'
-                    : 'font-medium text-ink-secondary hover:text-ink'
+                    ? 'bg-surface font-semibold text-ink shadow-xs'
+                    : 'font-medium text-ink-muted hover:text-ink'
                 }`}
               >
                 {tab.label}
@@ -532,9 +532,9 @@ export function CustomizeView() {
         <section className="pr-panel p-4 space-y-5 sm:p-6">
           <div className="flex flex-wrap items-baseline justify-between gap-2">
             <div>
-              <h2 className="pr-heading-sm text-base font-bold text-ink">Editions &amp; Themes</h2>
+              <h2 className="pr-heading-sm text-base font-bold text-ink">Themes</h2>
               <p className="mt-0.5 text-xs text-ink-secondary">
-                Obsidian &amp; Champagne leads six harmonized editions — three dark and three light — all sharing the same architectural geometry. Click the active edition again to toggle light &amp; dark.
+                Five calm light palettes and one dark mode tuned for clarity — click the active theme again to shift between light and dark.
               </p>
             </div>
             <span className="text-xs font-medium text-ink-muted tabular-nums">
@@ -568,10 +568,10 @@ export function CustomizeView() {
                     selected
                       ? tileIsDark
                         ? `Shift back to ${returnLightName}`
-                        : 'Shift directly to Obsidian & Champagne'
+                        : 'Shift directly to Obsidian Gold dark mode'
                       : `Switch to ${t.name}`
                   }
-                  className={`group flex flex-col overflow-hidden rounded-2xl p-0 text-left transition-all duration-200 hover:-translate-y-0.5 cursor-pointer ${
+                  className={`group flex flex-col overflow-hidden rounded-2xl p-0 text-left transition-all duration-200 hover:-translate-y-0.5 active:scale-[0.99] cursor-pointer ${
                     selected
                       ? 'bg-surface ring-2 ring-primary shadow-md'
                       : 'bg-surface ring-1 ring-line/75 hover:ring-line-strong hover:shadow-md'
@@ -738,7 +738,7 @@ export function CustomizeView() {
             <div className="space-y-1.5">
               <p className="text-xs font-semibold text-ink">Surface finish</p>
               <div
-                className="inline-flex flex-wrap items-center gap-0.5 rounded-full bg-surface-muted/85 p-1"
+                className="pr-segmented inline-flex flex-wrap items-center gap-0.5 rounded-full p-1"
                 role="group"
                 aria-label="Surface finish"
               >
@@ -809,7 +809,7 @@ export function CustomizeView() {
                 Pick a clean template to match your track — JEE, NEET, pure Class 11–12 studies, university, work, or personal goals. All profiles start blank with your theme kept intact.
               </p>
             </div>
-            <div className="pr-scroll-x inline-flex w-fit max-w-full items-center gap-0.5 rounded-full bg-surface-muted/85 p-1 sm:shrink-0">
+            <div className="pr-scroll-x pr-segmented inline-flex w-fit max-w-full items-center gap-0.5 rounded-full p-1 sm:shrink-0">
               {BLUEPRINT_CATEGORIES.map((cat) => (
                 <button
                   key={cat}

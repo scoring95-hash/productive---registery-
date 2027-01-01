@@ -235,7 +235,7 @@ function StudyShell() {
         <main
           id="main-content"
           tabIndex={-1}
-          className="mx-auto w-full max-w-[1340px] flex-1 px-4 pb-28 pt-5 sm:px-8 sm:pt-7 lg:px-10 lg:pb-16"
+          className="mx-auto w-full max-w-[1360px] flex-1 px-4 pb-28 pt-5 sm:px-8 sm:pt-8 lg:px-11 lg:pb-20"
         >
           {activeTab === 'overview' && <OverviewView />}
           {activeTab === 'today' && <TodayView />}
@@ -246,9 +246,10 @@ function StudyShell() {
           {activeTab === 'customize' && <CustomizeView />}
         </main>
 
-        <footer className="hidden lg:block px-10 pb-8 pt-2">
-          <div className="mx-auto max-w-[1340px] border-t border-line/50 pt-4 text-[11px] text-ink-muted">
-            {appName} · Local &amp; private · ⌘K search &amp; AI · ⌘J quick AI · Alt+L quick log · Alt+1–7 views · Alt+P discreet
+        <footer className="hidden lg:block px-11 pb-8 pt-2">
+          <div className="mx-auto flex max-w-[1360px] items-center justify-between gap-4 border-t border-line/55 pt-4 text-[11px] tracking-[0.01em] text-ink-muted">
+            <span>{appName} · Private &amp; local-first</span>
+            <span className="tabular-nums">⌘K search · ⌘J quick AI · Alt+L log · Alt+1–7 views · Alt+P discreet</span>
           </div>
         </footer>
       </div>

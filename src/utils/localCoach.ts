@@ -1,4 +1,5 @@
 import { AiProposedAction, NavTab, StudyOSState } from '../types/study';
+import { ThemeId } from '../data/themes';
 import { AssistantMode } from './aiChatStorage';
 import {
   answerQuestionFromSources,
@@ -20,7 +21,7 @@ export interface LocalUiAction {
   kind: 'startTimer' | 'setTheme' | 'toggleDiscreet' | 'lockApp' | 'navigate';
   label: string;
   tab?: NavTab;
-  theme?: 'calm' | 'paper' | 'night';
+  theme?: ThemeId;
   slotId?: string;
 }
 
@@ -125,13 +126,49 @@ export function runLocalCoach(params: {
   const firstPendingSub = (text: string) =>
     subjects.find((s) => text.toLowerCase().includes(s.toLowerCase())) || subjects[0];
 
-  // 0. Instant UI controls (theme, discreet mode, lock, timer, navigation)
-  if (/\b(dark mode|night mode|soft charcoal)\b/.test(ql)) {
+  // 0. Instant UI controls (all 6 luxury themes, discreet mode, lock, timer, navigation)
+  if (/\b(porcelain sky|sky theme|atlantic navy|blue theme)\b/.test(ql)) {
     return {
-      reply: 'Ready to switch to **Soft Charcoal** dark mode.',
+      reply: 'Ready to switch to **Porcelain Sky** light mode.',
       actions: [],
       uiActions: [
-        { id: makeActionId('ui'), kind: 'setTheme', theme: 'night', label: 'Switch to Dark Mode' },
+        { id: makeActionId('ui'), kind: 'setTheme', theme: 'cyan', label: 'Switch to Porcelain Sky' },
+      ],
+    };
+  }
+  if (/\b(warm ivory|ivory theme|oxford navy)\b/.test(ql)) {
+    return {
+      reply: 'Ready to switch to **Warm Ivory** light mode.',
+      actions: [],
+      uiActions: [
+        { id: makeActionId('ui'), kind: 'setTheme', theme: 'paper', label: 'Switch to Warm Ivory' },
+      ],
+    };
+  }
+  if (/\b(cashmere rose|bordeaux|rose theme|burgundy)\b/.test(ql)) {
+    return {
+      reply: 'Ready to switch to **Cashmere Rose** light mode.',
+      actions: [],
+      uiActions: [
+        { id: makeActionId('ui'), kind: 'setTheme', theme: 'magenta', label: 'Switch to Cashmere Rose' },
+      ],
+    };
+  }
+  if (/\b(eucalyptus stone|eucalyptus|cypress|stone theme)\b/.test(ql)) {
+    return {
+      reply: 'Ready to switch to **Eucalyptus Stone** light mode.',
+      actions: [],
+      uiActions: [
+        { id: makeActionId('ui'), kind: 'setTheme', theme: 'lime', label: 'Switch to Eucalyptus Stone' },
+      ],
+    };
+  }
+  if (/\b(dark mode|night mode|obsidian gold|obsidian|soft charcoal)\b/.test(ql)) {
+    return {
+      reply: 'Ready to switch to **Obsidian Gold** dark mode.',
+      actions: [],
+      uiActions: [
+        { id: makeActionId('ui'), kind: 'setTheme', theme: 'night', label: 'Switch to Obsidian Gold' },
       ],
     };
   }
@@ -140,7 +177,7 @@ export function runLocalCoach(params: {
       reply: 'Ready to switch back to **Gallery Pearl** light mode.',
       actions: [],
       uiActions: [
-        { id: makeActionId('ui'), kind: 'setTheme', theme: 'calm', label: 'Switch to Light Mode' },
+        { id: makeActionId('ui'), kind: 'setTheme', theme: 'calm', label: 'Switch to Minimal Studio' },
       ],
     };
   }

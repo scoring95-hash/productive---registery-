@@ -347,10 +347,10 @@ export function SyllabusRoadmapView() {
   const targetSecondaryPct = 100 - targetMainPct;
 
   return (
-    <div className="space-y-6 animate-soft-in">
+    <div className="space-y-7 animate-soft-in">
       <section className="flex flex-col gap-3.5 lg:flex-row lg:items-end lg:justify-between">
         <div>
-          <h1 className="pr-heading text-[26px] font-bold tracking-[-0.03em] text-ink sm:text-[32px]">
+          <h1 className="pr-heading text-[28px] font-semibold tracking-[-0.025em] text-ink sm:text-[34px]">
             {ws.navLabels.syllabus}
           </h1>
           <p className="mt-1 text-xs text-ink-muted">
@@ -358,7 +358,7 @@ export function SyllabusRoadmapView() {
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <div className="inline-flex items-center gap-0.5 rounded-full bg-surface-muted/85 p-1 text-xs">
+          <div className="pr-segmented inline-flex items-center gap-0.5 rounded-full p-1 text-xs">
             {([1, 2, 3] as const).map((phase) => (
               <button
                 key={phase}

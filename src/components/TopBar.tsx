@@ -105,7 +105,7 @@ export function SidebarNav() {
   return (
     <aside
       aria-label="Workspace navigation"
-      className="hidden lg:flex lg:w-[248px] lg:shrink-0 lg:flex-col lg:justify-between sticky top-0 h-screen border-r border-line/70 bg-surface/90 px-5 py-7 backdrop-blur-xl"
+      className="hidden lg:flex lg:w-[248px] lg:shrink-0 lg:flex-col lg:justify-between sticky top-0 h-screen border-r border-line/75 bg-surface/95 px-5 py-7 backdrop-blur-xl"
     >
       <div className="space-y-8">
         {/* Bespoke Monogram & Minimal Wordmark */}
@@ -136,15 +136,15 @@ export function SidebarNav() {
                 type="button"
                 aria-current={active ? 'page' : undefined}
                 onClick={() => setActiveTab(id)}
-                className={`flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-[13.5px] transition-all duration-150 whitespace-nowrap cursor-pointer ${
+                className={`flex w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-[13.5px] transition-all duration-150 whitespace-nowrap cursor-pointer ${
                   active
-                    ? 'bg-surface font-semibold text-ink shadow-xs ring-1 ring-line/70'
-                    : 'font-medium text-ink-muted hover:bg-surface-muted/65 hover:text-ink'
+                    ? 'bg-surface-muted/85 font-semibold text-ink'
+                    : 'font-medium text-ink-muted hover:bg-surface-muted/45 hover:text-ink'
                 }`}
               >
                 <Icon
                   className={`h-[17px] w-[17px] shrink-0 transition-colors ${
-                    active ? 'text-primary' : 'text-ink-muted/85'
+                    active ? 'text-primary' : 'text-ink-muted/80'
                   }`}
                   aria-hidden="true"
                 />
@@ -194,7 +194,7 @@ export function SidebarNav() {
             </div>
           </div>
         ) : (
-          <div className="rounded-2xl bg-surface-muted/65 px-3.5 py-3 space-y-2">
+          <div className="rounded-2xl border border-line/60 bg-surface-muted/45 px-4 py-3.5 space-y-2.5">
             <div className="min-w-0">
               <p className="text-[11px] font-medium text-ink-muted">Up next</p>
               <p className="truncate text-[13px] font-semibold text-ink" title={nextBlock?.title}>
@@ -207,7 +207,7 @@ export function SidebarNav() {
               onClick={() => {
                 if (nextBlock) startTimer(nextBlock.id);
               }}
-              className="pr-pill inline-flex w-full items-center justify-center gap-1.5 bg-surface px-3 py-2 text-xs font-semibold text-ink shadow-xs transition-all hover:bg-primary hover:text-primary-ink cursor-pointer disabled:opacity-50"
+              className="pr-pill inline-flex w-full items-center justify-center gap-1.5 border border-line/75 bg-surface px-3 py-2 text-xs font-semibold text-ink transition-all hover:border-line-strong hover:bg-primary hover:text-primary-ink cursor-pointer disabled:opacity-50"
             >
               <Play className="h-3 w-3" aria-hidden="true" />
               <span>Start focus</span>
@@ -234,21 +234,17 @@ export function SidebarNav() {
                       backgroundColor:
                         t.id === 'night'
                           ? '#18140F'
-                          : t.id === 'magenta'
-                            ? '#101826'
-                            : t.id === 'lime'
-                              ? '#101E17'
-                              : t.id === 'calm'
-                                ? '#9E7432'
-                                : t.swatches[1],
+                          : t.id === 'calm'
+                            ? '#1B2A41'
+                            : t.swatches[1],
+                      backgroundImage:
+                        t.id === 'calm'
+                          ? 'linear-gradient(135deg, #1B2A41 52%, #C9A052 52%)'
+                          : undefined,
                       boxShadow:
                         t.id === 'night'
                           ? 'inset 0 0 0 2px #E2BD75'
-                          : t.id === 'magenta'
-                            ? 'inset 0 0 0 2px #C9D8F0'
-                            : t.id === 'lime'
-                              ? 'inset 0 0 0 2px #D8BA74'
-                              : undefined,
+                          : undefined,
                     }}
                     className={`h-4 w-4 rounded-full transition-all duration-150 cursor-pointer hover:scale-115 ${
                       isActive
@@ -300,9 +296,9 @@ export function SidebarNav() {
                     THEMES.find(
                       (t) =>
                         t.id === normalizeThemeId(state.settings.lastLightTheme || 'calm')
-                    )?.name || 'Gallery Pearl'
+                    )?.name || 'Minimal Studio'
                   }`
-                : 'Shift directly to Obsidian & Champagne'
+                : 'Shift directly to Obsidian Gold dark mode'
             }
             className="flex w-full items-center gap-3 rounded-xl px-2.5 py-2 text-[13px] font-medium text-ink-muted transition-colors hover:bg-surface-muted/60 hover:text-ink cursor-pointer"
           >
@@ -390,13 +386,19 @@ export function TopBar({ onOpenQuickAi }: { onOpenQuickAi?: () => void }) {
 
   return (
     <>
-      <header className="hud-header pr-safe-top sticky top-0 z-30 border-b border-line/70 lg:static lg:border-b-0">
-        {/* Desktop: clean minimal top bar */}
-        <div className="hidden lg:flex h-16 max-w-[1340px] mx-auto items-center justify-between gap-4 px-10">
-          <span className="text-[13px] font-medium text-ink-muted truncate">
-            {activeLabel}
-            {ws.profileTag ? ` · ${ws.profileTag}` : ''}
-          </span>
+      <header className="hud-header pr-safe-top sticky top-0 z-30 border-b border-line/65 lg:static lg:border-b lg:border-line/55">
+        {/* Desktop: calm architectural top bar */}
+        <div className="hidden lg:flex h-[68px] max-w-[1360px] mx-auto items-center justify-between gap-6 px-11">
+          <div className="flex min-w-0 items-baseline gap-2.5">
+            <span className="pr-heading truncate text-[17px] font-semibold text-ink">
+              {activeLabel}
+            </span>
+            {ws.profileTag && (
+              <span className="truncate text-xs text-ink-muted">
+                · {ws.profileTag}
+              </span>
+            )}
+          </div>
 
           <div className="flex items-center gap-2.5 shrink-0">
             {timer && (
@@ -480,16 +482,13 @@ export function TopBar({ onOpenQuickAi }: { onOpenQuickAi?: () => void }) {
               >
                 <Sparkles className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
                 <span>Ask {ws.navLabels.ai || 'AI'}</span>
-                {activeAi.provider !== 'local-coach' && activeAi.ready && (
-                  <span className="h-1.5 w-1.5 rounded-full bg-recovery" aria-hidden="true" />
-                )}
               </button>
             )}
 
             <button
               type="button"
               onClick={() => openQuickLog('lecture')}
-              className="pr-pill inline-flex h-9 items-center gap-1.5 bg-primary px-4 text-xs font-semibold text-primary-ink shadow-xs transition-all hover:bg-primary-hover active:scale-[0.985] whitespace-nowrap cursor-pointer"
+              className="pr-pill inline-flex h-9 items-center gap-1.5 bg-primary px-4.5 text-xs font-semibold text-primary-ink transition-all hover:bg-primary-hover active:scale-[0.985] whitespace-nowrap cursor-pointer"
             >
               <Plus className="h-3.5 w-3.5" strokeWidth={2.5} aria-hidden="true" />
               <span>Quick Log</span>

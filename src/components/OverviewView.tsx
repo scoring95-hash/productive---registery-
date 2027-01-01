@@ -936,11 +936,11 @@ export function OverviewView() {
   };
 
   return (
-    <div className="space-y-6 animate-soft-in">
+    <div className="space-y-7 animate-soft-in">
       {/* Top Heading + Segmented View Switcher + Primary Actions */}
       <section className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
         <div>
-          <h1 className="pr-heading text-[26px] font-bold tracking-[-0.03em] text-ink sm:text-[32px]">
+          <h1 className="pr-heading text-[28px] font-semibold tracking-[-0.025em] text-ink sm:text-[34px]">
             {ws.navLabels.overview || 'Overview'}
           </h1>
           <p className="mt-0.5 flex flex-wrap items-center gap-x-1.5 text-xs text-ink-muted">
@@ -990,7 +990,7 @@ export function OverviewView() {
 
         <div className="flex w-full flex-col gap-2.5 sm:w-auto sm:flex-row sm:flex-wrap sm:items-center">
           <div
-            className="grid grid-cols-3 gap-0.5 rounded-full border border-line/65 bg-surface-muted/65 p-1 sm:flex sm:items-center"
+            className="pr-segmented grid grid-cols-3 gap-0.5 rounded-full p-1 sm:flex sm:items-center"
             role="group"
             aria-label="Progress view"
           >
@@ -1011,10 +1011,10 @@ export function OverviewView() {
                     setTimeframe(opt.id);
                     setHoveredKey(null);
                   }}
-                  className={`pr-pill min-h-[34px] px-3 py-1 text-center text-xs whitespace-nowrap cursor-pointer sm:min-h-[30px] sm:px-3.5 ${
+                  className={`pr-pill min-h-[34px] px-3 py-1 text-center text-xs transition-all duration-150 whitespace-nowrap cursor-pointer sm:min-h-[30px] sm:px-3.5 ${
                     active
-                      ? 'bg-surface font-semibold text-ink shadow-xs ring-1 ring-primary/40'
-                      : 'font-medium text-ink-secondary hover:text-ink'
+                      ? 'bg-surface font-semibold text-ink shadow-xs'
+                      : 'font-medium text-ink-muted hover:text-ink'
                   }`}
                 >
                   {opt.label}
@@ -1193,15 +1193,15 @@ export function OverviewView() {
         <button
           type="button"
           onClick={activeSummary.chartAction}
-          className="pr-panel hud-peos-card flex flex-col justify-between px-6 py-5 text-left cursor-pointer"
+          className="pr-panel hud-peos-card flex flex-col justify-between px-6 py-6 text-left cursor-pointer"
         >
-          <span className="pr-kpi-label block text-xs font-medium">
+          <span className="pr-kpi-label block text-xs font-medium tracking-[0.01em]">
             Completed{activePhaseCard ? ` · ${activePhaseCard.eyebrow || `Stage ${activePhaseCard.phase}`}` : ''}
           </span>
-          <span className="pr-kpi-value mt-2 block text-[32px] font-bold leading-none tracking-[-0.035em] tabular-nums sm:text-[36px]">
+          <span className="pr-kpi-value mt-2.5 block text-[34px] font-semibold leading-none tracking-[-0.03em] tabular-nums sm:text-[38px]">
             {activeSummary.doneLabel}
           </span>
-          <p className="pr-kpi-detail mt-2.5 truncate text-xs font-medium">
+          <p className="pr-kpi-detail mt-3 truncate text-xs font-medium">
             ↗ {activeSummary.doneSub}
           </p>
         </button>
@@ -1215,10 +1215,10 @@ export function OverviewView() {
             <span className="block text-xs font-medium text-ink-muted">
               Remaining
             </span>
-            <span className="mt-2 block text-2xl font-bold leading-none tracking-[-0.03em] tabular-nums text-ink sm:text-[32px]">
+            <span className="mt-2.5 block text-2xl font-semibold leading-none tracking-[-0.025em] tabular-nums text-ink sm:text-[32px]">
               {activeSummary.remLabel}
             </span>
-            <p className="mt-2.5 truncate text-[11px] font-medium text-ink-secondary sm:text-xs">
+            <p className="mt-3 truncate text-[11px] font-medium text-ink-secondary sm:text-xs">
               {activeSummary.remSub}
             </p>
           </button>
@@ -1229,15 +1229,15 @@ export function OverviewView() {
               setSelectedDate(todayKey);
               setActiveTab('today');
             }}
-            className="flex flex-col justify-between px-5 py-4 text-left transition-colors hover:bg-surface-muted/40 cursor-pointer sm:px-6 sm:py-5"
+            className="flex flex-col justify-between px-5 py-5 text-left transition-colors hover:bg-surface-muted/35 cursor-pointer sm:px-6 sm:py-6"
           >
             <span className="block text-xs font-medium text-ink-muted">
               Focus Streak
             </span>
-            <span className="mt-2 block text-2xl font-bold leading-none tracking-[-0.03em] tabular-nums text-ink sm:text-[32px]">
+            <span className="mt-2.5 block text-2xl font-semibold leading-none tracking-[-0.025em] tabular-nums text-ink sm:text-[32px]">
               {streak} <span className="text-base font-medium text-ink-muted">{streak === 1 ? 'day' : 'days'}</span>
             </span>
-            <p className="mt-2.5 truncate text-[11px] font-medium text-ink-secondary sm:text-xs">
+            <p className="mt-3 truncate text-[11px] font-medium text-ink-secondary sm:text-xs">
               {last14Hit}/14 days hit recently
             </p>
           </button>
@@ -1245,15 +1245,15 @@ export function OverviewView() {
           <button
             type="button"
             onClick={() => setActiveTab('tests')}
-            className="flex flex-col justify-between px-5 py-4 text-left transition-colors hover:bg-surface-muted/40 last:rounded-b-[var(--radius-panel)] sm:last:rounded-r-[var(--radius-panel)] sm:last:rounded-bl-none cursor-pointer sm:px-6 sm:py-5"
+            className="flex flex-col justify-between px-5 py-5 text-left transition-colors hover:bg-surface-muted/35 last:rounded-b-[var(--radius-panel)] sm:last:rounded-r-[var(--radius-panel)] sm:last:rounded-bl-none cursor-pointer sm:px-6 sm:py-6"
           >
             <span className="block text-xs font-medium text-ink-muted">
               Open Reviews
             </span>
-            <span className="mt-2 block text-2xl font-bold leading-none tracking-[-0.03em] tabular-nums text-ink sm:text-[32px]">
+            <span className="mt-2.5 block text-2xl font-semibold leading-none tracking-[-0.025em] tabular-nums text-ink sm:text-[32px]">
               {openErrorsCount}
             </span>
-            <p className="mt-2.5 truncate text-[11px] font-medium text-ink-secondary sm:text-xs">
+            <p className="mt-3 truncate text-[11px] font-medium text-ink-secondary sm:text-xs">
               {nextTest
                 ? `Next ${ws.milestoneLabel}: ${nextTest.days === 0 ? 'Today' : `${nextTest.days}d`}`
                 : `${ws.errorLogTitle}`}
