@@ -2,10 +2,11 @@ import React, { useEffect, useState } from 'react';
 import { Lock } from 'lucide-react';
 import {
   getLockCooldownState,
+  isVaultEncryptionEnabled,
   MAX_FAILED_ATTEMPTS,
   recordFailedUnlockAttempt,
   resetLockAttempts,
-  verifyAppPasscode,
+  unlockAppVault,
   wipeAllLocalData,
 } from '../utils/privacyCrypto';
 import { ConfirmDialog } from './ConfirmDialog';
@@ -20,6 +21,7 @@ export function AppLockGate({ appName, onUnlock, onWipeReset }: AppLockGateProps
   const [pin, setPin] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [checking, setChecking] = useState(false);
+  const [vaultEncrypted] = useState(() => isVaultEncryptionEnabled());
   const [cooldownSec, setCooldownSec] = useState<number>(() => {
     const { lockedUntil } = getLockCooldownState();
     return Math.max(0, Math.ceil((lockedUntil - Date.now()) / 1000));
@@ -50,9 +52,9 @@ export function AppLockGate({ appName, onUnlock, onWipeReset }: AppLockGateProps
     if (!pin.trim() || checking || cooldownSec > 0) return;
     setChecking(true);
     setError(null);
-    const ok = await verifyAppPasscode(pin);
+    const res = await unlockAppVault(pin);
     setChecking(false);
-    if (ok) {
+    if (res.ok) {
       resetLockAttempts();
       setPin('');
       onUnlock();
@@ -64,7 +66,9 @@ export function AppLockGate({ appName, onUnlock, onWipeReset }: AppLockGateProps
         setError(`Too many tries. Wait ${left}s before trying again.`);
       } else {
         const remaining = Math.max(1, MAX_FAILED_ATTEMPTS - next.attempts);
-        setError(`Incorrect passcode. ${remaining} attempt${remaining === 1 ? '' : 's'} before cooldown.`);
+        setError(
+          `${res.error || 'Incorrect passcode.'} ${remaining} attempt${remaining === 1 ? '' : 's'} before cooldown.`
+        );
       }
       setPin('');
     }
@@ -95,7 +99,7 @@ export function AppLockGate({ appName, onUnlock, onWipeReset }: AppLockGateProps
             </h1>
             <p className="mt-1 flex items-center justify-center gap-1.5 text-xs text-ink-muted">
               <Lock className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>Locked on this device</span>
+              <span>{vaultEncrypted ? 'Encrypted & locked on this device' : 'Locked on this device'}</span>
             </p>
           </div>
         </div>

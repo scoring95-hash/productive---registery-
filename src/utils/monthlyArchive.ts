@@ -18,7 +18,10 @@ import {
   isValidDateKey,
 } from './storage';
 import {
+  decryptMonthTextIfNeeded,
   MAX_IMPORT_BYTES,
+  maybeEncryptMonthText,
+  registerMonthlyVaultReencryptor,
   sanitizeCsvCell,
   stripDangerousKeys,
 } from './privacyCrypto';
@@ -511,13 +514,14 @@ export async function getVaultStorageInfo(): Promise<VaultStorageInfo> {
 export async function saveMonthToVault(archive: MonthlyArchiveFile): Promise<VaultEntryMeta> {
   const fileName = archiveFileNameForMonth(archive.monthKey);
   const serialized = JSON.stringify(archive, null, 2);
-  const sizeBytes = new Blob([serialized]).size;
+  const storedPayload = await maybeEncryptMonthText(serialized);
+  const sizeBytes = new Blob([storedPayload]).size;
 
   const dir = await getOpfsDir();
   if (dir) {
     const handle = await dir.getFileHandle(fileName, { create: true });
     const writable = await handle.createWritable();
-    await writable.write(serialized);
+    await writable.write(storedPayload);
     await writable.close();
     return {
       fileName,
@@ -535,7 +539,7 @@ export async function saveMonthToVault(archive: MonthlyArchiveFile): Promise<Vau
     const tx = db.transaction(IDB_STORE, 'readwrite');
     tx.objectStore(IDB_STORE).put({
       fileName,
-      content: serialized,
+      content: storedPayload,
       savedAt: archive.savedAt,
       sizeBytes,
     } satisfies IdbVaultRecord);
@@ -568,8 +572,10 @@ export async function listVaultMonths(): Promise<VaultEntryMeta[]> {
         if (handle.kind !== 'file' || !handle.name.endsWith('.json')) continue;
         try {
           const file = await (handle as FileSystemFileHandle).getFile();
-          const text = await file.text();
-          const parsed = JSON.parse(text);
+          const rawText = await file.text();
+          const dec = await decryptMonthTextIfNeeded(rawText);
+          if (!dec.ok) continue;
+          const parsed = stripDangerousKeys(JSON.parse(dec.text));
           if (!isValidMonthlyArchive(parsed)) continue;
           entries.push({
             fileName: handle.name,
@@ -602,7 +608,9 @@ export async function listVaultMonths(): Promise<VaultEntryMeta[]> {
 
     for (const row of rows) {
       try {
-        const parsed = JSON.parse(row.content);
+        const dec = await decryptMonthTextIfNeeded(row.content);
+        if (!dec.ok) continue;
+        const parsed = stripDangerousKeys(JSON.parse(dec.text));
         if (!isValidMonthlyArchive(parsed)) continue;
         entries.push({
           fileName: row.fileName,
@@ -630,7 +638,10 @@ export async function readVaultMonth(fileName: string): Promise<MonthlyArchiveFi
     try {
       const handle = await dir.getFileHandle(fileName);
       const file = await handle.getFile();
-      const parsed = JSON.parse(await file.text());
+      const rawText = await file.text();
+      const dec = await decryptMonthTextIfNeeded(rawText);
+      if (!dec.ok) return null;
+      const parsed = stripDangerousKeys(JSON.parse(dec.text));
       return isValidMonthlyArchive(parsed) ? parsed : null;
     } catch {
       // Try IndexedDB fallback
@@ -647,12 +658,81 @@ export async function readVaultMonth(fileName: string): Promise<MonthlyArchiveFi
     });
     db.close();
     if (!row) return null;
-    const parsed = JSON.parse(row.content);
+    const dec = await decryptMonthTextIfNeeded(row.content);
+    if (!dec.ok) return null;
+    const parsed = stripDangerousKeys(JSON.parse(dec.text));
     return isValidMonthlyArchive(parsed) ? parsed : null;
   } catch {
     return null;
   }
 }
+
+async function reencryptMonthlyVaultFiles(
+  newKey: CryptoKey | null,
+  oldKey: CryptoKey | null
+): Promise<void> {
+  const dir = await getOpfsDir();
+  if (dir) {
+    try {
+      const iterableDir = dir as unknown as {
+        values: () => AsyncIterable<FileSystemHandle>;
+      };
+      for await (const handle of iterableDir.values()) {
+        if (handle.kind !== 'file' || !handle.name.endsWith('.json')) continue;
+        try {
+          const fh = handle as FileSystemFileHandle;
+          const file = await fh.getFile();
+          const raw = await file.text();
+          const dec = await decryptMonthTextIfNeeded(raw, oldKey);
+          if (!dec.ok) continue;
+          const nextText = await maybeEncryptMonthText(dec.text, newKey);
+          const writable = await fh.createWritable();
+          await writable.write(nextText);
+          await writable.close();
+        } catch {
+          // Skip unreadable file safely
+        }
+      }
+    } catch {
+      // Ignore OPFS errors
+    }
+  }
+
+  try {
+    const db = await openVaultDb();
+    const rows = await new Promise<IdbVaultRecord[]>((resolve, reject) => {
+      const tx = db.transaction(IDB_STORE, 'readonly');
+      const req = tx.objectStore(IDB_STORE).getAll();
+      req.onsuccess = () => resolve((req.result as IdbVaultRecord[]) || []);
+      req.onerror = () => reject(req.error);
+    });
+    for (const row of rows) {
+      try {
+        const dec = await decryptMonthTextIfNeeded(row.content, oldKey);
+        if (!dec.ok) continue;
+        const nextText = await maybeEncryptMonthText(dec.text, newKey);
+        const sizeBytes = new Blob([nextText]).size;
+        await new Promise<void>((resolve, reject) => {
+          const tx = db.transaction(IDB_STORE, 'readwrite');
+          tx.objectStore(IDB_STORE).put({
+            ...row,
+            content: nextText,
+            sizeBytes,
+          } satisfies IdbVaultRecord);
+          tx.oncomplete = () => resolve();
+          tx.onerror = () => reject(tx.error);
+        });
+      } catch {
+        // Leave unreadable row untouched
+      }
+    }
+    db.close();
+  } catch {
+    // Ignore IDB errors
+  }
+}
+
+registerMonthlyVaultReencryptor(reencryptMonthlyVaultFiles);
 
 export async function deleteVaultMonth(fileName: string): Promise<void> {
   const dir = await getOpfsDir();

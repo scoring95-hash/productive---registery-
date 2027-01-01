@@ -1,5 +1,6 @@
 import { AiCitation, AiProposedAction } from '../types/study';
 import { LocalArtifact } from './localCoach';
+import { vaultGetItem, vaultRemoveItem, vaultSetItem } from './privacyCrypto';
 
 export const AI_CHAT_STORAGE_KEY = 'productive_registry_ai_chat_v1';
 export const AI_THREADS_STORAGE_KEY = 'productive_registry_ai_threads_v2';
@@ -46,7 +47,7 @@ export function createNewThread(title = 'New conversation'): AiChatThread {
 
 export function loadAiThreads(): AiChatThread[] {
   try {
-    const raw = localStorage.getItem(AI_THREADS_STORAGE_KEY);
+    const raw = vaultGetItem(AI_THREADS_STORAGE_KEY);
     if (raw) {
       const parsed = JSON.parse(raw);
       if (Array.isArray(parsed) && parsed.length > 0) {
@@ -90,9 +91,9 @@ export function saveAiThreads(threads: AiChatThread[]): void {
       ...t,
       messages: t.messages.slice(-40),
     }));
-    localStorage.setItem(AI_THREADS_STORAGE_KEY, JSON.stringify(trimmed));
+    vaultSetItem(AI_THREADS_STORAGE_KEY, JSON.stringify(trimmed));
     if (trimmed[0]) {
-      localStorage.setItem(AI_CHAT_STORAGE_KEY, JSON.stringify(trimmed[0].messages));
+      vaultSetItem(AI_CHAT_STORAGE_KEY, JSON.stringify(trimmed[0].messages));
     }
   } catch {
     // Non-fatal quota error
@@ -101,7 +102,7 @@ export function saveAiThreads(threads: AiChatThread[]): void {
 
 export function loadAiChat(): AiChatMessage[] {
   try {
-    const raw = localStorage.getItem(AI_CHAT_STORAGE_KEY);
+    const raw = vaultGetItem(AI_CHAT_STORAGE_KEY);
     if (!raw) return [WELCOME_MESSAGE];
     const parsed = JSON.parse(raw);
     if (!Array.isArray(parsed) || parsed.length === 0) return [WELCOME_MESSAGE];
@@ -126,7 +127,7 @@ export function loadAiChat(): AiChatMessage[] {
 
 export function saveAiChat(messages: AiChatMessage[]): void {
   try {
-    localStorage.setItem(AI_CHAT_STORAGE_KEY, JSON.stringify(messages.slice(-40)));
+    vaultSetItem(AI_CHAT_STORAGE_KEY, JSON.stringify(messages.slice(-40)));
   } catch {
     // Non-fatal quota error
   }
@@ -134,7 +135,7 @@ export function saveAiChat(messages: AiChatMessage[]): void {
 
 export function clearAiChat(): AiChatMessage[] {
   try {
-    localStorage.removeItem(AI_CHAT_STORAGE_KEY);
+    vaultRemoveItem(AI_CHAT_STORAGE_KEY);
   } catch {
     // Non-fatal
   }
@@ -143,7 +144,7 @@ export function clearAiChat(): AiChatMessage[] {
 
 export function loadLastNotebookExport(): string | null {
   try {
-    return localStorage.getItem(NB_EXPORT_META_KEY);
+    return vaultGetItem(NB_EXPORT_META_KEY);
   } catch {
     return null;
   }
@@ -152,7 +153,7 @@ export function loadLastNotebookExport(): string | null {
 export function markNotebookExportedNow(): string {
   const iso = new Date().toISOString();
   try {
-    localStorage.setItem(NB_EXPORT_META_KEY, iso);
+    vaultSetItem(NB_EXPORT_META_KEY, iso);
   } catch {
     // Non-fatal
   }

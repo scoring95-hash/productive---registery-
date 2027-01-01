@@ -26,6 +26,8 @@ import {
   getAutoLockMinutes,
   getPrivacyPrefs,
   hasAppPasscode,
+  lockAppVault,
+  subscribeCrossTabLock,
   updatePrivacyPrefs,
 } from './utils/privacyCrypto';
 
@@ -53,21 +55,30 @@ function StudyShell() {
     };
   }, []);
 
-  // Listen for manual lock events triggered from Privacy panel or TopBar
+  // Listen for manual lock events, cross-tab lock signals, and lock policy changes
   useEffect(() => {
-    const onLockNow = () => {
-      if (hasAppPasscode()) setIsLocked(true);
+    const enterLockedState = (broadcast: boolean) => {
+      if (!hasAppPasscode()) return;
+      lockAppVault({ broadcast });
+      setQuickAiOpen(false);
+      setCommandOpen(false);
+      setIsLocked(true);
     };
+    const onLockNow = () => enterLockedState(true);
     const onPolicyChanged = () => {
       if (!hasAppPasscode()) setIsLocked(false);
     };
     const onOpenCmd = () => {
       if (!hasAppPasscode() || !isLocked) setCommandOpen(true);
     };
+    const unsubCrossTab = subscribeCrossTabLock(() => {
+      enterLockedState(false);
+    });
     window.addEventListener('pr-lock-now', onLockNow);
     window.addEventListener('pr-privacy-lock-updated', onPolicyChanged);
     window.addEventListener('pr-open-command-palette', onOpenCmd);
     return () => {
+      unsubCrossTab();
       window.removeEventListener('pr-lock-now', onLockNow);
       window.removeEventListener('pr-privacy-lock-updated', onPolicyChanged);
       window.removeEventListener('pr-open-command-palette', onOpenCmd);
@@ -78,6 +89,9 @@ function StudyShell() {
   useEffect(() => {
     const onVisibility = () => {
       if (document.hidden && hasAppPasscode() && getPrivacyPrefs().lockOnHide) {
+        lockAppVault({ broadcast: true });
+        setQuickAiOpen(false);
+        setCommandOpen(false);
         setIsLocked(true);
       }
     };
@@ -91,15 +105,19 @@ function StudyShell() {
     const minutes = getAutoLockMinutes();
     if (minutes <= 0) return;
 
-    let timerId = window.setTimeout(() => {
-      if (hasAppPasscode()) setIsLocked(true);
-    }, minutes * 60_000);
+    const triggerIdleLock = () => {
+      if (!hasAppPasscode()) return;
+      lockAppVault({ broadcast: true });
+      setQuickAiOpen(false);
+      setCommandOpen(false);
+      setIsLocked(true);
+    };
+
+    let timerId = window.setTimeout(triggerIdleLock, minutes * 60_000);
 
     const resetTimer = () => {
       window.clearTimeout(timerId);
-      timerId = window.setTimeout(() => {
-        if (hasAppPasscode()) setIsLocked(true);
-      }, minutes * 60_000);
+      timerId = window.setTimeout(triggerIdleLock, minutes * 60_000);
     };
 
     const events: Array<keyof WindowEventMap> = ['pointerdown', 'keydown', 'scroll'];

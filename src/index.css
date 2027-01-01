@@ -911,9 +911,13 @@ button.bg-primary:not(:disabled):active {
   }
 }
 
-/* Whole-app Discreet Mode (Alt+P): softly blurs cards/sections on shared screens; hover or focus reveals */
+/* Whole-app Discreet Mode (Alt+P): softly blurs cards, sections, dialogs, palette, and sidebar content on shared screens; hover or focus reveals */
 :root[data-privacy-blur="true"] main section,
-:root[data-privacy-blur="true"] main article {
+:root[data-privacy-blur="true"] main article,
+:root[data-privacy-blur="true"] aside nav,
+:root[data-privacy-blur="true"] [role="dialog"]:not([aria-label="Workspace locked"]) > div,
+:root[data-privacy-blur="true"] [role="status"],
+:root[data-privacy-blur="true"] header .font-mono {
   filter: blur(7px);
   transition: filter 180ms cubic-bezier(0.22, 1, 0.36, 1);
 }
@@ -921,6 +925,12 @@ button.bg-primary:not(:disabled):active {
 :root[data-privacy-blur="true"] main section:hover,
 :root[data-privacy-blur="true"] main section:focus-within,
 :root[data-privacy-blur="true"] main article:hover,
-:root[data-privacy-blur="true"] main article:focus-within {
+:root[data-privacy-blur="true"] main article:focus-within,
+:root[data-privacy-blur="true"] aside nav:hover,
+:root[data-privacy-blur="true"] aside nav:focus-within,
+:root[data-privacy-blur="true"] [role="dialog"]:not([aria-label="Workspace locked"]) > div:hover,
+:root[data-privacy-blur="true"] [role="dialog"]:not([aria-label="Workspace locked"]) > div:focus-within,
+:root[data-privacy-blur="true"] [role="status"]:hover,
+:root[data-privacy-blur="true"] header .font-mono:hover {
   filter: blur(0px);
 }

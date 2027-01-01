@@ -1,3 +1,5 @@
+import { vaultGetItem, vaultSetItem } from './privacyCrypto';
+
 export interface NotebookCitation {
   index: number;
   sourceId: string;
@@ -25,7 +27,7 @@ export const LOCAL_NOTES_KEY = 'productive_registry_local_notes_v1';
 
 export function loadLocalCustomNotes(): LocalCustomNote[] {
   try {
-    const raw = localStorage.getItem(LOCAL_NOTES_KEY);
+    const raw = vaultGetItem(LOCAL_NOTES_KEY);
     if (!raw) return [];
     const parsed = JSON.parse(raw);
     if (!Array.isArray(parsed)) return [];
@@ -43,7 +45,7 @@ export function loadLocalCustomNotes(): LocalCustomNote[] {
 
 export function saveLocalCustomNotes(notes: LocalCustomNote[]): void {
   try {
-    localStorage.setItem(LOCAL_NOTES_KEY, JSON.stringify(notes.slice(0, 50)));
+    vaultSetItem(LOCAL_NOTES_KEY, JSON.stringify(notes.slice(0, 50)));
   } catch {
     // Non-fatal quota limit
   }
