@@ -1,27 +1,41 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   BookOpen,
+  Check,
   CheckCircle2,
   Copy,
-  Cpu,
   Download,
+  Edit3,
   ExternalLink,
+  Eye,
   FileText,
   Headphones,
   Loader2,
+  Mic,
+  MicOff,
   Pause,
+  Pin,
   Play,
   Plus,
+  Search,
   Send,
   Sparkles,
   Square,
   Trash2,
   Upload,
   Volume2,
+  VolumeX,
   Youtube,
 } from 'lucide-react';
 import { useStudy } from '../../context/StudyContext';
 import { loadLastNotebookExport, markNotebookExportedNow } from '../../utils/aiChatStorage';
+import { loadOpenJarvisConfig, sendOpenJarvisChat } from '../../utils/openJarvis';
+import { getWebEdgeSnapshot, streamWebEdgeChat } from '../../utils/webEdgeAI';
+import {
+  isSpeechSynthesisSupported,
+  speakLocalText,
+  stopLocalSpeech,
+} from '../../utils/localVoice';
 import {
   answerQuestionFromSources,
   AudioDialogueTurn,
@@ -40,15 +54,22 @@ import {
   saveLocalCustomNotes,
 } from '../../utils/notebookEngine';
 import { SimpleMarkdown } from '../SimpleMarkdown';
-import { buildUnifiedContextMarkdown, downloadTextFile } from './shared';
+import {
+  buildUnifiedContextMarkdown,
+  downloadTextFile,
+  getSpeechRecognitionCtor,
+  SpeechRecognitionInstance,
+} from './shared';
 
 type NotebookViewMode = 'studio' | 'sync';
+type CenterMode = 'ask' | 'editor';
 type StudioDockTab = 'guide' | 'glossary' | 'cards' | 'audio';
 
 interface ChatTurn {
   id: string;
   role: 'user' | 'assistant';
   text: string;
+  engineLabel?: string;
   citations?: NotebookCitation[];
 }
 
@@ -72,7 +93,7 @@ interface ParsedNotebookResult {
 const NOTEBOOKLM_PROMPTS = [
   {
     title: 'Audio Overview (Podcast)',
-    text: 'Create a calm, two-host podcast discussion summarizing the key ideas from my sources. Spend extra time on my Error Log mistakes and Priority Pending topics, using everyday analogies.',
+    text: 'Create a calm, two-host podcast discussion summarizing the key ideas from my sources. Spend extra time on my open mistakes and Priority Pending topics, using everyday analogies.',
   },
   {
     title: 'Active Recall Study Guide',
@@ -80,14 +101,14 @@ const NOTEBOOKLM_PROMPTS = [
   },
   {
     title: 'Weak-Spot Action Plan',
-    text: 'Look across my YouTube lecture notes and pending roadmap items. Recommend the 3 highest-impact topics to finish first this week and explain what each session should produce.',
+    text: 'Look across my video notes and pending roadmap items. Recommend the 3 highest-impact topics to finish first this week and explain what each session should produce.',
   },
 ];
 
-function formatExportDate(iso: string | null): string | null {
-  if (!iso) return null;
+function formatShortTimestamp(iso?: string): string {
+  if (!iso) return '';
   const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return null;
+  if (Number.isNaN(d.getTime())) return '';
   return d.toLocaleString(undefined, {
     month: 'short',
     day: 'numeric',
@@ -103,14 +124,16 @@ export function NotebookLMTab({
 }) {
   const { state, selectedDate, activeLog, showToast, addGrillCard, addChapter } = useStudy();
   const ws = state.settings.workspace;
+  const aiName = ws.navLabels.ai || 'AI';
   const subjects = ws.subjects.length > 0 ? ws.subjects : ['General'];
   const youtubeSources = state.youtubeSources ?? [];
 
   const [viewMode, setViewMode] = useState<NotebookViewMode>('studio');
+  const [centerMode, setCenterMode] = useState<CenterMode>('ask');
   const [dockTab, setDockTab] = useState<StudioDockTab>('guide');
   const [mobilePane, setMobilePane] = useState<'sources' | 'chat' | 'dock'>('chat');
 
-  // Durable custom notebook sources (zero backend required)
+  // Durable custom notebook sources
   const [customNotes, setCustomNotes] = useState<LocalCustomNote[]>(() => loadLocalCustomNotes());
 
   useEffect(() => {
@@ -122,18 +145,33 @@ export function NotebookLMTab({
       window.removeEventListener('storage', syncNotes);
     };
   }, []);
-  const [addingNote, setAddingNote] = useState(false);
-  const [newNoteTitle, setNewNoteTitle] = useState('');
-  const [newNoteSubject, setNewNoteSubject] = useState(subjects[0]);
-  const [newNoteBody, setNewNoteBody] = useState('');
+
+  useEffect(() => {
+    saveLocalCustomNotes(customNotes);
+  }, [customNotes]);
+
+  // Source filters & active note/source reader-editor
+  const [sourceSearch, setSourceSearch] = useState('');
+  const [sourceSubjectFilter, setSourceSubjectFilter] = useState<string>('all');
+  const [selectedSourceId, setSelectedSourceId] = useState<string | null>(null);
+  const [editorPreview, setEditorPreview] = useState(false);
+  const [confirmDeleteNoteId, setConfirmDeleteNoteId] = useState<string | null>(null);
   const customFileRef = useRef<HTMLInputElement | null>(null);
 
   // Checked sources inside Local Studio
   const [uncheckedIds, setUncheckedIds] = useState<Record<string, boolean>>({});
   const [studioQuery, setStudioQuery] = useState('');
+  const [studioBusy, setStudioBusy] = useState(false);
   const [studioMessages, setStudioMessages] = useState<ChatTurn[]>([]);
   const [highlightedCitation, setHighlightedCitation] = useState<NotebookCitation | null>(null);
   const [studioCardsSent, setStudioCardsSent] = useState(false);
+  const [revealedCards, setRevealedCards] = useState<Record<number, boolean>>({});
+
+  // Voice input + TTS read-aloud
+  const [listening, setListening] = useState(false);
+  const [speakingId, setSpeakingId] = useState<string | null>(null);
+  const recRef = useRef<SpeechRecognitionInstance | null>(null);
+  const ttsSupported = useMemo(() => isSpeechSynthesisSupported(), []);
 
   // Audio Overview (Web Speech API 2-host dialogue)
   const [speechRate, setSpeechRate] = useState<number>(1.05);
@@ -141,13 +179,14 @@ export function NotebookLMTab({
   const [activeTurnIdx, setActiveTurnIdx] = useState<number>(-1);
   const stopFlagRef = useRef(false);
 
-  // Google NotebookLM Sync state
+  // Export & Import view state
   const nbFileInputRef = useRef<HTMLInputElement | null>(null);
   const [nbSubjectFilter, setNbSubjectFilter] = useState<string>('all');
   const [includeSyllabus, setIncludeSyllabus] = useState(true);
   const [includeErrors, setIncludeErrors] = useState(true);
   const [includeYouTube, setIncludeYouTube] = useState(true);
   const [includeSessions, setIncludeSessions] = useState(true);
+  const [includeLocalNotes, setIncludeLocalNotes] = useState(true);
   const [lastExportIso, setLastExportIso] = useState<string | null>(() => loadLastNotebookExport());
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
@@ -161,21 +200,35 @@ export function NotebookLMTab({
   const [nbTasksImported, setNbTasksImported] = useState(false);
 
   useEffect(() => {
-    saveLocalCustomNotes(customNotes);
-  }, [customNotes]);
-
-  useEffect(() => {
     return () => {
       stopFlagRef.current = true;
-      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-        window.speechSynthesis.cancel();
+      stopLocalSpeech();
+      try {
+        recRef.current?.stop();
+      } catch {
+        // Ignore teardown
       }
     };
   }, []);
 
-  // Build unified source catalog for In-App Local Studio
+  // Build unified source catalog (pinned custom notes float to the top)
   const allSources = useMemo<NotebookSourceItem[]>(() => {
     const items: NotebookSourceItem[] = [];
+    const sortedNotes = [...customNotes].sort((a, b) => {
+      if (Boolean(b.pinned) !== Boolean(a.pinned)) return Number(Boolean(b.pinned)) - Number(Boolean(a.pinned));
+      return (b.updatedAt || b.createdAt).localeCompare(a.updatedAt || a.createdAt);
+    });
+
+    for (const note of sortedNotes) {
+      items.push({
+        id: `note:${note.id}`,
+        title: note.title || 'Untitled Note',
+        kind: 'note',
+        content: note.content,
+        meta: `${note.subject} · Note${note.pinned ? ' · Pinned' : ''}`,
+        subject: note.subject,
+      });
+    }
 
     for (const vid of youtubeSources) {
       const content = [
@@ -190,18 +243,9 @@ export function NotebookLMTab({
         id: `yt:${vid.id}`,
         title: vid.title,
         kind: 'youtube',
-        content: content || `YouTube video by ${vid.author} on ${vid.subject} (${vid.chapter}).`,
+        content: content || `YouTube video on ${vid.subject} (${vid.chapter}).`,
         meta: `${vid.subject} · YouTube`,
-      });
-    }
-
-    for (const note of customNotes) {
-      items.push({
-        id: `note:${note.id}`,
-        title: note.title,
-        kind: 'note',
-        content: note.content,
-        meta: `${note.subject} · Custom Note`,
+        subject: vid.subject,
       });
     }
 
@@ -263,6 +307,38 @@ export function NotebookLMTab({
     [allSources, uncheckedIds]
   );
 
+  // Accurate citation index map matching activeSources ordering (fixes numbering bug!)
+  const citationIndexById = useMemo(() => {
+    const map = new Map<string, number>();
+    activeSources.forEach((s, idx) => map.set(s.id, idx + 1));
+    return map;
+  }, [activeSources]);
+
+  const filteredSources = useMemo(() => {
+    const q = sourceSearch.trim().toLowerCase();
+    return allSources.filter((src) => {
+      if (sourceSubjectFilter !== 'all') {
+        if (!src.subject || src.subject.toLowerCase() !== sourceSubjectFilter.toLowerCase()) {
+          return false;
+        }
+      }
+      if (!q) return true;
+      return (
+        src.title.toLowerCase().includes(q) ||
+        src.content.toLowerCase().includes(q) ||
+        (src.meta || '').toLowerCase().includes(q)
+      );
+    });
+  }, [allSources, sourceSearch, sourceSubjectFilter]);
+
+  const selectedSource = selectedSourceId
+    ? allSources.find((s) => s.id === selectedSourceId) || null
+    : null;
+  const selectedCustomNote =
+    selectedSourceId && selectedSourceId.startsWith('note:')
+      ? customNotes.find((n) => `note:${n.id}` === selectedSourceId) || null
+      : null;
+
   const totalWords = useMemo(
     () => activeSources.reduce((acc, s) => acc + countWords(s.content), 0),
     [activeSources]
@@ -273,40 +349,78 @@ export function NotebookLMTab({
     [activeSources]
   );
   const studyGuide = useMemo(
-    () => buildStudyGuide(`${ws.appName} Notebook`, activeSources),
+    () => buildStudyGuide(`${ws.appName} Notes`, activeSources),
     [ws.appName, activeSources]
   );
   const glossary = useMemo(() => buildGlossary(activeSources), [activeSources]);
   const faqs = useMemo(() => buildFaq(activeSources), [activeSources]);
   const flashcards = useMemo(() => buildFlashcards(activeSources), [activeSources]);
   const audioScript = useMemo<AudioDialogueTurn[]>(
-    () => buildAudioOverviewScript(`${ws.appName} Study Brief`, activeSources),
+    () => buildAudioOverviewScript(`${ws.appName} Brief`, activeSources),
     [ws.appName, activeSources]
   );
 
   useEffect(() => {
     setStudioCardsSent(false);
+    setRevealedCards({});
   }, [activeSources.length]);
 
   const toggleSource = (id: string) => {
     setUncheckedIds((prev) => ({ ...prev, [id]: !prev[id] }));
   };
 
-  const handleAddCustomNote = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!newNoteTitle.trim() || !newNoteBody.trim()) return;
+  const setAllFilteredChecked = (checked: boolean) => {
+    setUncheckedIds((prev) => {
+      const next = { ...prev };
+      filteredSources.forEach((s) => {
+        if (checked) delete next[s.id];
+        else next[s.id] = true;
+      });
+      return next;
+    });
+  };
+
+  const handleCreateNewNote = () => {
+    const now = new Date().toISOString();
     const item: LocalCustomNote = {
       id: `n-${Date.now().toString(36)}`,
-      title: newNoteTitle.trim(),
-      subject: newNoteSubject,
-      content: newNoteBody.trim().slice(0, 24000),
-      createdAt: new Date().toISOString(),
+      title: 'Untitled Note',
+      subject: sourceSubjectFilter !== 'all' ? sourceSubjectFilter : subjects[0],
+      content: '',
+      createdAt: now,
+      updatedAt: now,
+      pinned: false,
     };
     setCustomNotes((prev) => [item, ...prev]);
-    setNewNoteTitle('');
-    setNewNoteBody('');
-    setAddingNote(false);
-    showToast(`Added source "${item.title}".`, 'success');
+    setSelectedSourceId(`note:${item.id}`);
+    setEditorPreview(false);
+    setCenterMode('editor');
+    setMobilePane('chat');
+    showToast('Created new note — start typing to auto-save.', 'info');
+  };
+
+  const updateNoteField = (id: string, patch: Partial<LocalCustomNote>) => {
+    const now = new Date().toISOString();
+    setCustomNotes((prev) =>
+      prev.map((n) => (n.id === id ? { ...n, ...patch, updatedAt: now } : n))
+    );
+  };
+
+  const deleteCustomNote = (id: string) => {
+    setCustomNotes((prev) => prev.filter((n) => n.id !== id));
+    if (selectedSourceId === `note:${id}`) {
+      setSelectedSourceId(null);
+      setCenterMode('ask');
+    }
+    setConfirmDeleteNoteId(null);
+    showToast('Note deleted.', 'info');
+  };
+
+  const handleOpenSource = (srcId: string) => {
+    setSelectedSourceId(srcId);
+    setEditorPreview(!srcId.startsWith('note:'));
+    setCenterMode('editor');
+    setMobilePane('chat');
   };
 
   const handleUploadCustomSource = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -314,15 +428,21 @@ export function NotebookLMTab({
     if (!file) return;
     try {
       const content = (await file.text()).slice(0, 24000);
+      const now = new Date().toISOString();
       const item: LocalCustomNote = {
         id: `n-${Date.now().toString(36)}`,
         title: file.name.replace(/\.(md|txt)$/i, ''),
-        subject: subjects[0],
+        subject: sourceSubjectFilter !== 'all' ? sourceSubjectFilter : subjects[0],
         content,
-        createdAt: new Date().toISOString(),
+        createdAt: now,
+        updatedAt: now,
       };
       setCustomNotes((prev) => [item, ...prev]);
-      showToast(`Imported "${file.name}" into Local Studio.`, 'success');
+      setSelectedSourceId(`note:${item.id}`);
+      setEditorPreview(false);
+      setCenterMode('editor');
+      setMobilePane('chat');
+      showToast(`Imported "${file.name}".`, 'success');
     } catch {
       showToast('Could not read file. Use a .txt or .md file.', 'warning');
     } finally {
@@ -330,37 +450,122 @@ export function NotebookLMTab({
     }
   };
 
-  const handleStudioAsk = (overrideQ?: string) => {
+  const handleStudioAsk = async (overrideQ?: string) => {
     const q = (overrideQ ?? studioQuery).trim();
-    if (!q) return;
-    const ans: GroundedAnswer = answerQuestionFromSources(q, activeSources);
-    setStudioMessages((prev) => [
-      ...prev,
-      { id: `sq-${Date.now()}`, role: 'user', text: q },
-      {
-        id: `sa-${Date.now() + 1}`,
-        role: 'assistant',
-        text: ans.text,
-        citations: ans.citations,
-      },
-    ]);
-    if (ans.citations[0]) setHighlightedCitation(ans.citations[0]);
+    if (!q || studioBusy) return;
     if (!overrideQ) setStudioQuery('');
+    setCenterMode('ask');
+    setMobilePane('chat');
+
+    const userMsg: ChatTurn = { id: `sq-${Date.now()}`, role: 'user', text: q };
+    setStudioMessages((prev) => [...prev, userMsg]);
+    setStudioBusy(true);
+
+    try {
+      const grounded: GroundedAnswer = answerQuestionFromSources(q, activeSources);
+      let finalText = grounded.text;
+      let engineLabel = 'Local Grounded';
+
+      // Upgrade answer with active WebGPU / Local Server LLM when ready & online
+      const cfg = loadOpenJarvisConfig();
+      const sourceContext = activeSources
+        .map((s, i) => `[${i + 1}] ${s.title}: ${s.content.slice(0, 900)}`)
+        .join('\n\n')
+        .slice(0, 4800);
+
+      if (cfg.provider === 'browser-edge' && getWebEdgeSnapshot().status === 'ready' && activeSources.length > 0) {
+        try {
+          const res = await streamWebEdgeChat({
+            systemPrompt: `Answer strictly using the numbered sources below. Cite sources inline as [1], [2]. Keep answers concise.\n\n${sourceContext}`,
+            history: studioMessages.slice(-4).map((m) => ({ role: m.role, content: m.text })),
+            prompt: q,
+          });
+          finalText = res.reply;
+          engineLabel = `${res.modelUsed} · On-Device`;
+        } catch {
+          // Graceful fallback to grounded extractor
+        }
+      } else if (cfg.provider === 'openjarvis' && activeSources.length > 0) {
+        try {
+          const res = await sendOpenJarvisChat({
+            baseUrl: cfg.baseUrl,
+            model: cfg.model,
+            systemPrompt: `Answer strictly using the numbered sources below. Cite sources inline as [1], [2]. Keep answers concise.\n\n${sourceContext}`,
+            messages: [
+              ...studioMessages.slice(-4).map((m) => ({ role: m.role, content: m.text })),
+              { role: 'user', content: q },
+            ],
+          });
+          finalText = res.reply;
+          engineLabel = `${res.modelUsed} · Local Server`;
+        } catch {
+          // Graceful fallback to grounded extractor
+        }
+      }
+
+      setStudioMessages((prev) => [
+        ...prev,
+        {
+          id: `sa-${Date.now() + 1}`,
+          role: 'assistant',
+          text: finalText,
+          engineLabel,
+          citations: grounded.citations,
+        },
+      ]);
+      if (grounded.citations[0]) setHighlightedCitation(grounded.citations[0]);
+    } finally {
+      setStudioBusy(false);
+    }
+  };
+
+  const handleVoiceAsk = () => {
+    if (listening) {
+      try {
+        recRef.current?.stop();
+      } catch {
+        // Ignore
+      }
+      setListening(false);
+      return;
+    }
+    const SpeechRec = getSpeechRecognitionCtor();
+    if (!SpeechRec) {
+      showToast('Voice input is not supported in this browser.', 'warning');
+      return;
+    }
+    stopLocalSpeech();
+    setSpeakingId(null);
+    const rec = new SpeechRec();
+    rec.lang = 'en-US';
+    rec.interimResults = false;
+    rec.maxAlternatives = 1;
+    rec.onresult = (ev) => {
+      const text = ev.results?.[0]?.[0]?.transcript?.trim();
+      if (text) void handleStudioAsk(text);
+    };
+    rec.onerror = () => setListening(false);
+    rec.onend = () => setListening(false);
+    recRef.current = rec;
+    try {
+      rec.start();
+      setListening(true);
+    } catch {
+      setListening(false);
+    }
   };
 
   // Web Speech API 2-host podcast player
   const stopAudio = () => {
     stopFlagRef.current = true;
-    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-      window.speechSynthesis.cancel();
-    }
+    stopLocalSpeech();
     setAudioStatus('idle');
     setActiveTurnIdx(-1);
   };
 
   const playAudioFrom = (startIndex: number) => {
-    if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
-      showToast('Browser speech synthesis is not available here. You can still read or download the script.', 'warning');
+    if (!ttsSupported) {
+      showToast('Speech synthesis is unavailable here — you can still read or download the script.', 'warning');
       return;
     }
     if (audioScript.length === 0) return;
@@ -401,7 +606,7 @@ export function NotebookLMTab({
   };
 
   const handleTogglePause = () => {
-    if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+    if (!ttsSupported) return;
     if (audioStatus === 'playing') {
       window.speechSynthesis.pause();
       setAudioStatus('paused');
@@ -411,7 +616,7 @@ export function NotebookLMTab({
     }
   };
 
-  // Google NotebookLM Sync logic
+  // Export & Import logic
   const matchesSubject = (sub: string) =>
     nbSubjectFilter === 'all' || sub.toLowerCase() === nbSubjectFilter.toLowerCase();
 
@@ -446,14 +651,15 @@ export function NotebookLMTab({
         includeErrors,
         includeYouTube,
         includeSessions,
-        includeLocalNotes: true,
-        heading: 'Study Source Pack for NotebookLM & OpenJarvis',
+        includeLocalNotes,
+        heading: `${ws.appName} — Unified Study Source Pack`,
       }),
     [
       activeLog.pwLectures,
       customNotes,
       filteredYouTube,
       includeErrors,
+      includeLocalNotes,
       includeSessions,
       includeSyllabus,
       includeYouTube,
@@ -470,7 +676,7 @@ export function NotebookLMTab({
     [packMarkdown]
   );
   const packReadMin = Math.max(1, Math.round(packWordCount / 220));
-  const lastExportLabel = formatExportDate(lastExportIso);
+  const lastExportLabel = formatShortTimestamp(lastExportIso || undefined);
 
   const copyText = async (key: string, text: string, label: string) => {
     try {
@@ -487,10 +693,10 @@ export function NotebookLMTab({
     const slug = nbSubjectFilter === 'all' ? 'all' : nbSubjectFilter.toLowerCase().replace(/\s+/g, '-');
     if (kind === 'copy') void copyText('nb-pack', packMarkdown, 'Source Pack copied.');
     else if (kind === 'md') {
-      downloadTextFile(`notebooklm-${slug}-${selectedDate}.md`, packMarkdown, 'text/markdown');
+      downloadTextFile(`notes-pack-${slug}-${selectedDate}.md`, packMarkdown, 'text/markdown');
       showToast('Downloaded Markdown source pack.', 'success');
     } else {
-      downloadTextFile(`notebooklm-${slug}-${selectedDate}.txt`, packMarkdown, 'text/plain');
+      downloadTextFile(`notes-pack-${slug}-${selectedDate}.txt`, packMarkdown, 'text/plain');
       showToast('Downloaded text source pack.', 'success');
     }
     setLastExportIso(markNotebookExportedNow());
@@ -510,54 +716,68 @@ export function NotebookLMTab({
     }
   };
 
-  const handleLocalExtract = () => {
+  const handleParse = () => {
     const text = nbPasteText.trim();
     if (text.length < 20) return;
     setNbError(null);
     setNbCardsImported(false);
     setNbTasksImported(false);
-    const src: NotebookSourceItem = {
-      id: 'paste-local',
-      title: nbChapter.trim() || 'Pasted Notes',
-      kind: 'note',
-      content: text,
-      meta: nbSubject,
-    };
-    const guide = buildStudyGuide(src.title, [src]);
-    const localCards = buildFlashcards([src]);
-    setNbResult({
-      takeaways: guide.takeaways.slice(0, 4).map((t) => t.text),
-      flashcards: localCards.map((c) => ({
-        subject: nbSubject,
-        chapter: nbChapter.trim() || 'NotebookLM Import',
-        level: ws.grillLevels[0] || 'Core',
-        question: c.question,
-        answer: c.answer,
-      })),
-      tasks: guide.keyTerms.slice(0, 3).map((k) => ({
-        title: `Revise "${k.term}" notes & problems`,
-        subject: nbSubject,
-        status: 'Needs Practice',
-      })),
-    });
-    showToast('Extracted locally — zero API key used!', 'success');
-  };
-
-  const handleParse = () => {
-    setNbError(null);
-    setNbCardsImported(false);
-    setNbTasksImported(false);
     setNbParsing(true);
     try {
-      handleLocalExtract();
+      const src: NotebookSourceItem = {
+        id: 'paste-local',
+        title: nbChapter.trim() || 'Pasted Notes',
+        kind: 'note',
+        content: text,
+        meta: nbSubject,
+        subject: nbSubject,
+      };
+      const guide = buildStudyGuide(src.title, [src]);
+      const localCards = buildFlashcards([src]);
+      setNbResult({
+        takeaways: guide.takeaways.slice(0, 4).map((t) => t.text),
+        flashcards: localCards.map((c) => ({
+          subject: nbSubject,
+          chapter: nbChapter.trim() || 'Imported Notes',
+          level: ws.grillLevels[0] || 'Core',
+          question: c.question,
+          answer: c.answer,
+        })),
+        tasks: guide.keyTerms.slice(0, 3).map((k) => ({
+          title: `Revise "${k.term}" notes & problems`,
+          subject: nbSubject,
+          status: 'Needs Practice',
+        })),
+      });
+      showToast('Extracted locally — 100% private.', 'success');
     } finally {
       setNbParsing(false);
     }
   };
 
+  const handleSaveImportAsNote = () => {
+    const text = nbPasteText.trim();
+    if (!text) return;
+    const now = new Date().toISOString();
+    const item: LocalCustomNote = {
+      id: `n-${Date.now().toString(36)}`,
+      title: nbChapter.trim() || 'Imported Note',
+      subject: nbSubject,
+      content: text.slice(0, 24000),
+      createdAt: now,
+      updatedAt: now,
+    };
+    setCustomNotes((prev) => [item, ...prev]);
+    setSelectedSourceId(`note:${item.id}`);
+    setViewMode('studio');
+    setCenterMode('editor');
+    setEditorPreview(false);
+    showToast(`Saved "${item.title}" to Notes Studio.`, 'success');
+  };
+
   return (
     <section className="space-y-4">
-      {/* Studio Mode Switcher */}
+      {/* Mode Switcher */}
       <div className="pr-panel p-3.5 flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-1.5">
           <button
@@ -588,29 +808,27 @@ export function NotebookLMTab({
 
         <div className="flex flex-wrap items-center gap-2.5 text-xs text-ink-muted">
           <span className="tabular-nums">
-            <strong className="font-medium text-ink">{activeSources.length}</strong>/{allSources.length} sources ·{' '}
+            <strong className="font-medium text-ink">{activeSources.length}</strong>/{allSources.length} checked ·{' '}
             <strong className="font-medium text-ink">{totalWords}</strong> words
           </span>
-          {onOpenOpenJarvis && (
-            <button
-              type="button"
-              onClick={onOpenOpenJarvis}
-              className="pr-pill inline-flex min-h-[32px] items-center gap-1 border border-line bg-surface px-2.5 py-1 text-[11px] font-medium text-ink hover:border-line-strong cursor-pointer"
-            >
-              <Cpu className="h-3 w-3 text-ink-secondary" aria-hidden="true" /> Local AI
-            </button>
-          )}
+          <button
+            type="button"
+            onClick={handleCreateNewNote}
+            className="pr-pill inline-flex min-h-[32px] items-center gap-1 border border-primary bg-primary-soft px-3 py-1 text-[11px] font-semibold text-primary hover:bg-primary hover:text-primary-ink cursor-pointer"
+          >
+            <Plus className="h-3 w-3" /> New Note
+          </button>
         </div>
       </div>
 
       {viewMode === 'studio' ? (
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
-          {/* Mobile pane switcher so users reach Q&A immediately without scrolling past sources */}
+          {/* Mobile pane switcher */}
           <div className="grid grid-cols-3 gap-1 rounded-xl border border-line bg-surface p-1 lg:hidden">
             {(
               [
                 { id: 'sources', label: `Sources (${allSources.length})` },
-                { id: 'chat', label: 'Ask' },
+                { id: 'chat', label: centerMode === 'editor' ? 'Note' : 'Ask' },
                 { id: 'dock', label: 'Tools' },
               ] as const
             ).map((pane) => (
@@ -646,80 +864,86 @@ export function NotebookLMTab({
                 <button
                   type="button"
                   onClick={() => customFileRef.current?.click()}
-                  title="Upload .txt or .md source"
+                  title="Upload .txt or .md note"
+                  aria-label="Upload text or markdown note"
                   className="pr-btn-radius inline-flex h-7 w-7 items-center justify-center border border-line bg-surface text-ink-secondary hover:text-ink cursor-pointer"
                 >
                   <Upload className="h-3.5 w-3.5" />
                 </button>
                 <button
                   type="button"
-                  onClick={() => setAddingNote((v) => !v)}
-                  title="Add custom note source"
-                  className="pr-btn-radius inline-flex h-7 items-center gap-1 border border-primary bg-primary-soft px-2 text-[11px] font-semibold text-primary cursor-pointer"
+                  onClick={handleCreateNewNote}
+                  title="Create a new note"
+                  aria-label="Create a new note"
+                  className="pr-btn-radius inline-flex h-7 w-7 items-center justify-center border border-primary bg-primary-soft text-primary hover:bg-primary hover:text-primary-ink cursor-pointer"
                 >
-                  <Plus className="h-3 w-3" /> Add
+                  <Plus className="h-3.5 w-3.5" />
                 </button>
               </div>
             </div>
 
-            {addingNote && (
-              <form onSubmit={handleAddCustomNote} className="pr-card bg-canvas p-3 space-y-2">
-                <input
-                  value={newNoteTitle}
-                  onChange={(e) => setNewNoteTitle(e.target.value)}
-                  placeholder="Source title (e.g. Chapter 4 Summary)"
-                  className="pr-control w-full px-2.5 py-1.5 text-xs"
-                />
-                <select
-                  value={newNoteSubject}
-                  onChange={(e) => setNewNoteSubject(e.target.value)}
-                  className="pr-control w-full px-2.5 py-1.5 text-xs"
-                >
-                  {subjects.map((s) => (
-                    <option key={s} value={s}>
-                      {s}
-                    </option>
-                  ))}
-                </select>
-                <textarea
-                  rows={4}
-                  value={newNoteBody}
-                  onChange={(e) => setNewNoteBody(e.target.value)}
-                  placeholder="Paste notes, book excerpt, formulas, or PDF text…"
-                  className="pr-control w-full px-2.5 py-1.5 text-xs"
-                />
-                <div className="flex items-center justify-end gap-1.5">
+            {allSources.length > 0 && (
+              <div className="space-y-2">
+                <div className="relative">
+                  <Search className="pointer-events-none absolute left-2.5 top-2 h-3.5 w-3.5 text-ink-muted" aria-hidden="true" />
+                  <input
+                    value={sourceSearch}
+                    onChange={(e) => setSourceSearch(e.target.value)}
+                    placeholder="Search notes & sources…"
+                    className="pr-control w-full pl-8 pr-2.5 py-1.5 text-xs"
+                  />
+                </div>
+                <div className="flex items-center justify-between gap-1.5 text-[11px]">
+                  <select
+                    value={sourceSubjectFilter}
+                    onChange={(e) => setSourceSubjectFilter(e.target.value)}
+                    aria-label="Filter sources by subject"
+                    className="pr-control min-w-0 flex-1 px-2 py-1 text-[11px]"
+                  >
+                    <option value="all">All Subjects</option>
+                    {subjects.map((s) => (
+                      <option key={s} value={s}>
+                        {s}
+                      </option>
+                    ))}
+                  </select>
                   <button
                     type="button"
-                    onClick={() => setAddingNote(false)}
-                    className="pr-btn-radius border border-line px-2.5 py-1 text-[11px] text-ink-secondary cursor-pointer"
+                    onClick={() => {
+                      const allChecked = filteredSources.every((s) => !uncheckedIds[s.id]);
+                      setAllFilteredChecked(!allChecked);
+                    }}
+                    className="px-1.5 py-1 text-[11px] font-medium text-primary hover:underline cursor-pointer whitespace-nowrap"
                   >
-                    Cancel
-                  </button>
-                  <button
-                    type="submit"
-                    className="pr-btn-radius border border-primary bg-primary px-2.5 py-1 text-[11px] font-semibold text-primary-ink cursor-pointer"
-                  >
-                    Save Source
+                    {filteredSources.every((s) => !uncheckedIds[s.id]) ? 'None' : 'All'}
                   </button>
                 </div>
-              </form>
+              </div>
             )}
 
             {allSources.length === 0 ? (
               <p className="pr-card bg-canvas p-3 text-xs leading-relaxed text-ink-secondary">
-                No sources yet. Add a custom note above, upload a <code className="font-mono">.md/.txt</code> file, or save videos in the <strong className="text-ink">YouTube</strong> tab.
+                Tap <strong className="text-ink">+ New Note</strong> to start writing, upload a <code className="font-mono">.md/.txt</code> file, or save videos in the <strong className="text-ink">YouTube</strong> tab.
               </p>
+            ) : filteredSources.length === 0 ? (
+              <p className="py-4 text-center text-xs text-ink-muted">No matching sources.</p>
             ) : (
-              <div className="space-y-1.5 max-h-[500px] overflow-y-auto pr-0.5 pr-scroll-subtle">
-                {allSources.map((src, idx) => {
+              <div className="space-y-1.5 max-h-[470px] overflow-y-auto pr-0.5 pr-scroll-subtle">
+                {filteredSources.map((src) => {
                   const checked = !uncheckedIds[src.id];
+                  const citeNum = citationIndexById.get(src.id);
                   const isCustom = src.id.startsWith('note:');
+                  const isSelected = selectedSourceId === src.id && centerMode === 'editor';
+                  const customObj = isCustom ? customNotes.find((n) => `note:${n.id}` === src.id) : undefined;
                   return (
                     <div
                       key={src.id}
-                      className={`pr-card p-2.5 transition-colors ${
-                        checked ? 'border-primary/45 bg-primary-soft/30' : 'bg-canvas opacity-70'
+                      className={`pr-card p-2 transition-colors ${
+                        isSelected
+                          ? 'border-primary bg-primary-soft/50'
+                          : checked
+                            ? 'border-line bg-surface'
+                            : 'bg-canvas opacity-65'
                       }`}
                     >
                       <div className="flex items-start gap-2">
@@ -728,28 +952,34 @@ export function NotebookLMTab({
                           checked={checked}
                           onChange={() => toggleSource(src.id)}
                           aria-label={`Include source ${src.title}`}
-                          className="mt-0.5 accent-[var(--accent-primary)]"
+                          className="mt-1 accent-[var(--accent-primary)]"
                         />
-                        <div className="min-w-0 flex-1">
-                          <p className="truncate text-xs font-semibold text-ink">
-                            <span className="mr-1 font-mono text-[10px] text-primary">[{idx + 1}]</span>
+                        <button
+                          type="button"
+                          onClick={() => handleOpenSource(src.id)}
+                          className="min-w-0 flex-1 text-left cursor-pointer"
+                        >
+                          <p className="truncate text-xs font-semibold text-ink hover:text-primary">
+                            <span className="mr-1 font-mono text-[10px] text-primary">
+                              {citeNum ? `[${citeNum}]` : '—'}
+                            </span>
                             {src.title}
                           </p>
-                          <p className="mt-0.5 text-[10px] text-ink-muted">
+                          <p className="mt-0.5 text-[10px] text-ink-muted truncate">
                             {src.meta} · {countWords(src.content)}w
                           </p>
-                        </div>
-                        {isCustom && (
+                        </button>
+                        {customObj && (
                           <button
                             type="button"
-                            onClick={() => {
-                              const noteId = src.id.slice(5);
-                              setCustomNotes((prev) => prev.filter((n) => n.id !== noteId));
-                            }}
-                            aria-label={`Delete ${src.title}`}
-                            className="text-ink-muted hover:text-alert cursor-pointer"
+                            onClick={() => updateNoteField(customObj.id, { pinned: !customObj.pinned })}
+                            aria-label={customObj.pinned ? 'Unpin note' : 'Pin note'}
+                            title={customObj.pinned ? 'Unpin note' : 'Pin to top'}
+                            className={`p-0.5 cursor-pointer ${
+                              customObj.pinned ? 'text-primary' : 'text-ink-muted hover:text-ink'
+                            }`}
                           >
-                            <Trash2 className="h-3.5 w-3.5" />
+                            <Pin className="h-3 w-3" />
                           </button>
                         )}
                       </div>
@@ -759,22 +989,41 @@ export function NotebookLMTab({
               </div>
             )}
             <p className="text-[10px] leading-relaxed text-ink-muted">
-              Local Grounded Engine · 100% offline &amp; free. Citations map directly to checked source numbers.
+              Click any source name to read or edit it. Checked numbers `[1]`, `[2]` match Q&amp;A citations exactly.
             </p>
           </aside>
 
-          {/* Pane 2: Grounded Q&A Chat */}
-          <div className={`${mobilePane === 'chat' ? 'flex' : 'hidden'} lg:flex pr-panel min-h-[480px] lg:min-h-[540px] flex-col p-4 lg:col-span-5`}>
-            <div className="flex items-start justify-between gap-2 border-b border-line pb-2.5">
-              <div>
-                <h2 className="pr-heading-sm text-sm font-bold text-ink">
-                  Ask Your Sources
-                </h2>
-                <p className="mt-0.5 text-[11px] text-ink-secondary">
-                  Answers strictly from your {activeSources.length} checked source{activeSources.length === 1 ? '' : 's'} with clickable citations.
-                </p>
+          {/* Pane 2: Ask Sources OR Read/Edit Note */}
+          <div className={`${mobilePane === 'chat' ? 'flex' : 'hidden'} lg:flex pr-panel min-h-[500px] lg:min-h-[560px] flex-col p-4 lg:col-span-5`}>
+            {/* Center Mode Toggle */}
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line pb-2.5">
+              <div className="inline-flex items-center gap-1 rounded-full bg-surface-muted/85 p-0.5">
+                <button
+                  type="button"
+                  onClick={() => setCenterMode('ask')}
+                  className={`pr-pill px-3 py-1 text-xs font-medium cursor-pointer transition-colors ${
+                    centerMode === 'ask' ? 'bg-surface font-semibold text-ink shadow-xs' : 'text-ink-muted hover:text-ink'
+                  }`}
+                >
+                  Ask Sources
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (!selectedSourceId && allSources[0]) {
+                      handleOpenSource(allSources[0].id);
+                    } else {
+                      setCenterMode('editor');
+                    }
+                  }}
+                  className={`pr-pill px-3 py-1 text-xs font-medium cursor-pointer transition-colors ${
+                    centerMode === 'editor' ? 'bg-surface font-semibold text-ink shadow-xs' : 'text-ink-muted hover:text-ink'
+                  }`}
+                >
+                  {selectedCustomNote ? 'Edit Note' : 'Read Source'}
+                </button>
               </div>
-              {studioMessages.length > 0 && (
+              {centerMode === 'ask' && studioMessages.length > 0 && (
                 <button
                   type="button"
                   onClick={() => {
@@ -783,101 +1032,327 @@ export function NotebookLMTab({
                   }}
                   className="text-[11px] text-ink-muted hover:text-ink cursor-pointer"
                 >
-                  Clear
+                  Clear chat
                 </button>
+              )}
+              {centerMode === 'editor' && selectedSource && (
+                <div className="flex items-center gap-1.5 text-[11px]">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      window.dispatchEvent(
+                        new CustomEvent('pr-open-quick-ai', {
+                          detail: `Summarize and quiz me on "${selectedSource.title}": ${selectedSource.content.slice(0, 320)}`,
+                        })
+                      );
+                    }}
+                    className="pr-pill inline-flex items-center gap-1 border border-line bg-surface px-2.5 py-0.5 text-[11px] font-medium text-ink-secondary hover:text-ink cursor-pointer"
+                  >
+                    <Sparkles className="h-3 w-3 text-primary" /> Ask {aiName}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      downloadTextFile(
+                        `${selectedSource.title.toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 40) || 'note'}.md`,
+                        `# ${selectedSource.title}\n\n${selectedSource.content}`,
+                        'text/markdown'
+                      )
+                    }
+                    className="pr-pill inline-flex items-center gap-1 border border-line bg-surface px-2 py-0.5 text-[11px] text-ink-secondary hover:text-ink cursor-pointer"
+                  >
+                    <Download className="h-3 w-3" /> .md
+                  </button>
+                </div>
               )}
             </div>
 
-            <div className="flex-1 space-y-3 overflow-y-auto py-3 pr-1 max-h-[390px] pr-scroll-subtle">
-              {studioMessages.length === 0 ? (
-                <div className="space-y-3 pt-2">
-                  <p className="text-xs text-ink-muted">Try asking one of these from your checked sources:</p>
-                  <div className="space-y-1.5">
-                    {suggestedQuestions.map((sq) => (
-                      <button
-                        key={sq}
-                        type="button"
-                        onClick={() => handleStudioAsk(sq)}
-                        className="pr-card block w-full bg-canvas px-3 py-2 text-left text-xs text-ink hover:border-primary cursor-pointer"
-                      >
-                        {sq}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              ) : (
-                studioMessages.map((m) => (
-                  <div
-                    key={m.id}
-                    className={`flex ${m.role === 'user' ? 'justify-end' : 'justify-start'}`}
-                  >
-                    <div
-                      className={`pr-card max-w-[94%] px-3.5 py-2.5 text-xs leading-relaxed ${
-                        m.role === 'user'
-                          ? 'border-primary/40 bg-primary-soft text-ink'
-                          : 'bg-canvas text-ink'
-                      }`}
+            {centerMode === 'editor' ? (
+              selectedCustomNote ? (
+                <div className="flex flex-1 flex-col gap-3 pt-3">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <input
+                      value={selectedCustomNote.title}
+                      onChange={(e) => updateNoteField(selectedCustomNote.id, { title: e.target.value })}
+                      placeholder="Note title"
+                      aria-label="Note title"
+                      className="pr-control min-w-0 flex-1 px-3 py-1.5 text-sm font-semibold text-ink"
+                    />
+                    <select
+                      value={selectedCustomNote.subject}
+                      onChange={(e) => updateNoteField(selectedCustomNote.id, { subject: e.target.value })}
+                      aria-label="Note subject"
+                      className="pr-control px-2.5 py-1.5 text-xs text-ink"
                     >
-                      <p className="whitespace-pre-wrap">{m.text}</p>
-                      {m.citations && m.citations.length > 0 && (
-                        <div className="mt-2 flex flex-wrap gap-1 border-t border-line pt-2">
-                          {m.citations.map((c, ci) => (
-                            <button
-                              key={`${c.sourceId}-${ci}`}
-                              type="button"
-                              onClick={() => setHighlightedCitation(c)}
-                              className="pr-pill border border-primary/40 bg-primary-soft/50 px-2 py-0.5 text-[10px] font-semibold text-primary hover:bg-primary hover:text-primary-ink cursor-pointer"
-                            >
-                              [{c.index}] {c.sourceTitle.slice(0, 18)}
-                            </button>
-                          ))}
-                        </div>
+                      {subjects.map((s) => (
+                        <option key={s} value={s}>
+                          {s}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-ink-muted">
+                    <div className="inline-flex items-center gap-1 rounded-full bg-surface-muted/70 p-0.5">
+                      <button
+                        type="button"
+                        onClick={() => setEditorPreview(false)}
+                        className={`pr-pill inline-flex items-center gap-1 px-2.5 py-0.5 text-[11px] cursor-pointer ${
+                          !editorPreview ? 'bg-surface font-semibold text-ink' : 'text-ink-muted'
+                        }`}
+                      >
+                        <Edit3 className="h-3 w-3" /> Write
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setEditorPreview(true)}
+                        className={`pr-pill inline-flex items-center gap-1 px-2.5 py-0.5 text-[11px] cursor-pointer ${
+                          editorPreview ? 'bg-surface font-semibold text-ink' : 'text-ink-muted'
+                        }`}
+                      >
+                        <Eye className="h-3 w-3" /> Preview
+                      </button>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <span>
+                        {countWords(selectedCustomNote.content)}w
+                        {selectedCustomNote.updatedAt
+                          ? ` · Saved ${formatShortTimestamp(selectedCustomNote.updatedAt)}`
+                          : ''}
+                      </span>
+                      {confirmDeleteNoteId === selectedCustomNote.id ? (
+                        <button
+                          type="button"
+                          onClick={() => deleteCustomNote(selectedCustomNote.id)}
+                          className="font-semibold text-alert hover:underline cursor-pointer"
+                        >
+                          Confirm delete
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDeleteNoteId(selectedCustomNote.id)}
+                          aria-label="Delete note"
+                          className="text-ink-muted hover:text-alert cursor-pointer"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
                       )}
                     </div>
                   </div>
-                ))
-              )}
-            </div>
 
-            {highlightedCitation && (
-              <div className="mb-2 pr-card border-primary/40 bg-primary-soft/25 p-2.5 text-[11px] space-y-1">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="font-semibold text-primary">
-                    Citation [{highlightedCitation.index}] · {highlightedCitation.sourceTitle}
-                  </span>
+                  {editorPreview ? (
+                    <div className="flex-1 overflow-y-auto rounded-2xl border border-line bg-canvas p-4 pr-scroll-subtle max-h-[400px]">
+                      {selectedCustomNote.content.trim() ? (
+                        <SimpleMarkdown content={selectedCustomNote.content} className="text-xs text-ink" />
+                      ) : (
+                        <p className="text-xs text-ink-muted">Nothing written yet. Switch to Write to add content.</p>
+                      )}
+                    </div>
+                  ) : (
+                    <textarea
+                      value={selectedCustomNote.content}
+                      onChange={(e) => updateNoteField(selectedCustomNote.id, { content: e.target.value })}
+                      placeholder="Write notes, key formulas, book excerpts, or paste Markdown here — auto-saved privately on this device…"
+                      className="pr-control flex-1 min-h-[340px] w-full resize-none px-3.5 py-3 text-xs leading-relaxed text-ink"
+                    />
+                  )}
+                </div>
+              ) : selectedSource ? (
+                <div className="flex flex-1 flex-col gap-3 pt-3">
+                  <div>
+                    <h3 className="pr-heading-sm text-sm font-bold text-ink">{selectedSource.title}</h3>
+                    <p className="text-[11px] text-ink-muted">{selectedSource.meta} · Read-only synced source</p>
+                  </div>
+                  <div className="flex-1 overflow-y-auto rounded-2xl border border-line bg-canvas p-4 pr-scroll-subtle max-h-[420px]">
+                    <SimpleMarkdown content={selectedSource.content} className="text-xs text-ink-secondary" />
+                  </div>
                   <button
                     type="button"
-                    onClick={() => setHighlightedCitation(null)}
-                    className="text-ink-muted hover:text-ink cursor-pointer"
+                    onClick={() => {
+                      const now = new Date().toISOString();
+                      const copy: LocalCustomNote = {
+                        id: `n-${Date.now().toString(36)}`,
+                        title: `${selectedSource.title} (Copy)`,
+                        subject: selectedSource.subject || subjects[0],
+                        content: selectedSource.content.slice(0, 24000),
+                        createdAt: now,
+                        updatedAt: now,
+                      };
+                      setCustomNotes((prev) => [copy, ...prev]);
+                      setSelectedSourceId(`note:${copy.id}`);
+                      setEditorPreview(false);
+                      showToast('Copied into an editable note.', 'success');
+                    }}
+                    className="pr-pill self-start inline-flex items-center gap-1.5 border border-line bg-surface px-3 py-1.5 text-xs font-medium text-ink hover:border-line-strong cursor-pointer"
                   >
-                    Hide
+                    <Copy className="h-3.5 w-3.5" /> Duplicate as Editable Note
                   </button>
                 </div>
-                <p className="text-ink-secondary">{highlightedCitation.excerpt}</p>
-              </div>
-            )}
+              ) : (
+                <div className="flex flex-1 flex-col items-center justify-center gap-3 text-center">
+                  <p className="text-xs text-ink-muted">Select any source from the left rail or start a new note.</p>
+                  <button
+                    type="button"
+                    onClick={handleCreateNewNote}
+                    className="pr-pill inline-flex items-center gap-1.5 bg-primary px-4 py-2 text-xs font-semibold text-primary-ink cursor-pointer"
+                  >
+                    <Plus className="h-3.5 w-3.5" /> New Note
+                  </button>
+                </div>
+              )
+            ) : (
+              <>
+                <div className="flex-1 space-y-3 overflow-y-auto py-3 pr-1 max-h-[400px] pr-scroll-subtle">
+                  {studioMessages.length === 0 ? (
+                    <div className="space-y-3 pt-2">
+                      <p className="text-xs text-ink-muted">
+                        Ask anything across your {activeSources.length} checked source{activeSources.length === 1 ? '' : 's'} — uses your active AI when ready, otherwise fast offline citation search:
+                      </p>
+                      <div className="space-y-1.5">
+                        {suggestedQuestions.map((sq) => (
+                          <button
+                            key={sq}
+                            type="button"
+                            onClick={() => void handleStudioAsk(sq)}
+                            className="pr-card block w-full bg-canvas px-3 py-2 text-left text-xs text-ink hover:border-primary cursor-pointer"
+                          >
+                            {sq}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  ) : (
+                    studioMessages.map((m) => (
+                      <div
+                        key={m.id}
+                        className={`flex ${m.role === 'user' ? 'justify-end' : 'justify-start'}`}
+                      >
+                        <div
+                          className={`pr-card max-w-[94%] px-3.5 py-2.5 text-xs leading-relaxed ${
+                            m.role === 'user'
+                              ? 'border-primary/40 bg-primary-soft text-ink'
+                              : 'bg-canvas text-ink'
+                          }`}
+                        >
+                          {m.role === 'assistant' && m.engineLabel && (
+                            <div className="mb-1 flex items-center justify-between gap-2 text-[10px] text-ink-muted">
+                              <span>{m.engineLabel}</span>
+                              {ttsSupported && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    if (speakingId === m.id) {
+                                      stopLocalSpeech();
+                                      setSpeakingId(null);
+                                    } else {
+                                      setSpeakingId(m.id);
+                                      speakLocalText(m.text, {
+                                        onEnd: () => setSpeakingId((cur) => (cur === m.id ? null : cur)),
+                                      });
+                                    }
+                                  }}
+                                  aria-label={speakingId === m.id ? 'Stop reading' : 'Read answer aloud'}
+                                  className="inline-flex items-center gap-1 hover:text-ink cursor-pointer"
+                                >
+                                  {speakingId === m.id ? (
+                                    <VolumeX className="h-3 w-3 text-primary" />
+                                  ) : (
+                                    <Volume2 className="h-3 w-3" />
+                                  )}
+                                </button>
+                              )}
+                            </div>
+                          )}
+                          <SimpleMarkdown content={m.text} className="text-xs text-ink" />
+                          {m.citations && m.citations.length > 0 && (
+                            <div className="mt-2 flex flex-wrap gap-1 border-t border-line pt-2">
+                              {m.citations.map((c, ci) => (
+                                <button
+                                  key={`${c.sourceId}-${ci}`}
+                                  type="button"
+                                  onClick={() => setHighlightedCitation(c)}
+                                  className="pr-pill border border-primary/40 bg-primary-soft/50 px-2 py-0.5 text-[10px] font-semibold text-primary hover:bg-primary hover:text-primary-ink cursor-pointer"
+                                >
+                                  [{c.index}] {c.sourceTitle.slice(0, 18)}
+                                </button>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    ))
+                  )}
+                  {studioBusy && (
+                    <div className="flex items-center gap-2 text-xs text-ink-muted px-2">
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      <span>Searching &amp; synthesizing…</span>
+                    </div>
+                  )}
+                </div>
 
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                handleStudioAsk();
-              }}
-              className="mt-auto flex items-center gap-2 border-t border-line pt-3"
-            >
-              <input
-                value={studioQuery}
-                onChange={(e) => setStudioQuery(e.target.value)}
-                placeholder="Ask a question across your checked sources…"
-                className="pr-control flex-1 px-3 py-2 text-xs"
-              />
-              <button
-                type="submit"
-                disabled={!studioQuery.trim()}
-                className="pr-btn-radius inline-flex items-center gap-1 border border-primary bg-primary px-3 py-2 text-xs font-semibold text-primary-ink disabled:opacity-50 cursor-pointer"
-              >
-                <Send className="h-3.5 w-3.5" />
-              </button>
-            </form>
+                {highlightedCitation && (
+                  <div className="mb-2 pr-card border-primary/40 bg-primary-soft/25 p-2.5 text-[11px] space-y-1">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-semibold text-primary">
+                        [{highlightedCitation.index}] {highlightedCitation.sourceTitle}
+                      </span>
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => handleOpenSource(highlightedCitation.sourceId)}
+                          className="font-medium text-ink hover:text-primary cursor-pointer"
+                        >
+                          Open source
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setHighlightedCitation(null)}
+                          className="text-ink-muted hover:text-ink cursor-pointer"
+                        >
+                          Hide
+                        </button>
+                      </div>
+                    </div>
+                    <p className="text-ink-secondary">{highlightedCitation.excerpt}</p>
+                  </div>
+                )}
+
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    void handleStudioAsk();
+                  }}
+                  className="mt-auto flex items-center gap-2 border-t border-line pt-3"
+                >
+                  <button
+                    type="button"
+                    onClick={handleVoiceAsk}
+                    aria-label={listening ? 'Stop voice input' : 'Ask by voice'}
+                    className={`pr-btn-radius inline-flex h-9 w-9 shrink-0 items-center justify-center border cursor-pointer ${
+                      listening
+                        ? 'border-alert bg-alert text-alert-ink'
+                        : 'border-line bg-surface-muted/60 text-ink-secondary hover:text-ink'
+                    }`}
+                  >
+                    {listening ? <MicOff className="h-4 w-4" /> : <Mic className="h-4 w-4" />}
+                  </button>
+                  <input
+                    value={studioQuery}
+                    onChange={(e) => setStudioQuery(e.target.value)}
+                    placeholder={listening ? 'Listening…' : 'Ask a question across your checked sources…'}
+                    className="pr-control h-9 flex-1 px-3 text-xs"
+                  />
+                  <button
+                    type="submit"
+                    disabled={studioBusy || !studioQuery.trim()}
+                    className="pr-btn-radius inline-flex h-9 items-center gap-1 border border-primary bg-primary px-3 text-xs font-semibold text-primary-ink disabled:opacity-50 cursor-pointer"
+                  >
+                    <Send className="h-3.5 w-3.5" />
+                  </button>
+                </form>
+              </>
+            )}
           </div>
 
           {/* Pane 3: Studio Output Dock */}
@@ -911,8 +1386,8 @@ export function NotebookLMTab({
               {dockTab === 'guide' && (
                 <>
                   <div className="flex items-center justify-between gap-2">
-                    <span className="text-[11px] text-ink-muted">Auto-generated offline</span>
-                    <div className="flex gap-1.5">
+                    <span className="text-[11px] text-ink-muted">Auto-generated from checked sources</span>
+                    <div className="flex gap-2">
                       <button
                         type="button"
                         onClick={() =>
@@ -920,7 +1395,7 @@ export function NotebookLMTab({
                         }
                         className="text-[11px] font-medium text-primary cursor-pointer"
                       >
-                        Copy
+                        {copiedKey === 'guide-md' ? 'Copied' : 'Copy'}
                       </button>
                       <button
                         type="button"
@@ -961,44 +1436,75 @@ export function NotebookLMTab({
               {dockTab === 'cards' && (
                 <div className="space-y-2.5">
                   {flashcards.length > 0 && (
-                    <button
-                      type="button"
-                      disabled={studioCardsSent}
-                      onClick={() => {
-                        flashcards.forEach((fc) =>
-                          addGrillCard({
-                            subject: subjects[0],
-                            chapter: fc.sourceTitle.slice(0, 40),
-                            level: ws.grillLevels[0] || 'Core',
-                            question: fc.question,
-                            answer: fc.answer,
-                          })
-                        );
-                        setStudioCardsSent(true);
-                        showToast(`Sent ${flashcards.length} cards to ${ws.navLabels.grill}.`, 'success');
-                      }}
-                      className="pr-btn-radius w-full inline-flex items-center justify-center gap-1.5 border border-primary bg-primary px-3 py-2 text-xs font-semibold text-primary-ink disabled:opacity-60 cursor-pointer"
-                    >
-                      {studioCardsSent ? (
-                        <>
-                          <CheckCircle2 className="h-3.5 w-3.5" /> Sent to {ws.navLabels.grill}
-                        </>
-                      ) : (
-                        <>
-                          <Plus className="h-3.5 w-3.5" /> Send All ({flashcards.length}) to {ws.navLabels.grill}
-                        </>
-                      )}
-                    </button>
-                  )}
-                  {faqs.map((faq, i) => (
-                    <div key={i} className="pr-card bg-canvas p-2.5 text-xs space-y-1">
-                      <p className="font-semibold text-ink">Q: {faq.question}</p>
-                      <p className="text-ink-secondary">A: {faq.answer}</p>
-                      <p className="text-[10px] text-ink-muted">
-                        [{faq.citationIndex}] {faq.sourceTitle}
-                      </p>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={studioCardsSent}
+                        onClick={() => {
+                          flashcards.forEach((fc) =>
+                            addGrillCard({
+                              subject: fc.sourceSubject || subjects[0],
+                              chapter: fc.sourceTitle.slice(0, 40),
+                              level: ws.grillLevels[0] || 'Core',
+                              question: fc.question,
+                              answer: fc.answer,
+                            })
+                          );
+                          setStudioCardsSent(true);
+                          showToast(`Sent ${flashcards.length} cards to ${ws.navLabels.grill}.`, 'success');
+                        }}
+                        className="pr-pill flex-1 inline-flex items-center justify-center gap-1.5 border border-primary bg-primary px-3 py-2 text-xs font-semibold text-primary-ink disabled:opacity-60 cursor-pointer"
+                      >
+                        {studioCardsSent ? (
+                          <>
+                            <CheckCircle2 className="h-3.5 w-3.5" /> Sent to {ws.navLabels.grill}
+                          </>
+                        ) : (
+                          <>
+                            <Plus className="h-3.5 w-3.5" /> Send All ({flashcards.length})
+                          </>
+                        )}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const allOpen = faqs.every((_, i) => revealedCards[i]);
+                          const next: Record<number, boolean> = {};
+                          if (!allOpen) faqs.forEach((_, i) => { next[i] = true; });
+                          setRevealedCards(next);
+                        }}
+                        className="pr-pill border border-line bg-surface px-2.5 py-2 text-[11px] font-medium text-ink-secondary hover:text-ink cursor-pointer whitespace-nowrap"
+                      >
+                        {faqs.every((_, i) => revealedCards[i]) ? 'Hide all' : 'Reveal all'}
+                      </button>
                     </div>
-                  ))}
+                  )}
+                  {faqs.map((faq, i) => {
+                    const shown = Boolean(revealedCards[i]);
+                    return (
+                      <button
+                        key={i}
+                        type="button"
+                        onClick={() =>
+                          setRevealedCards((prev) => ({ ...prev, [i]: !prev[i] }))
+                        }
+                        className="pr-card block w-full bg-canvas p-3 text-left text-xs space-y-1.5 hover:border-line-strong cursor-pointer"
+                      >
+                        <p className="font-semibold text-ink">Q: {faq.question}</p>
+                        {shown ? (
+                          <p className="border-t border-line pt-1.5 text-ink-secondary leading-relaxed">
+                            A: {faq.answer}
+                          </p>
+                        ) : (
+                          <p className="text-[11px] font-medium text-primary">Tap to reveal answer</p>
+                        )}
+                        <p className="text-[10px] text-ink-muted">
+                          [{faq.citationIndex}] {faq.sourceTitle}
+                          {faq.sourceSubject ? ` · ${faq.sourceSubject}` : ''}
+                        </p>
+                      </button>
+                    );
+                  })}
                 </div>
               )}
 
@@ -1024,7 +1530,7 @@ export function NotebookLMTab({
                       </select>
                     </div>
                     <p className="text-[11px] text-ink-secondary">
-                      Alex &amp; Sam read a grounded recap aloud using your browser&apos;s built-in Speech Synthesis — 100% free &amp; private.
+                      Alex &amp; Sam read a grounded recap aloud using your browser&apos;s built-in voice — 100% offline &amp; private.
                     </p>
                     <div className="flex flex-wrap items-center gap-1.5">
                       {audioStatus === 'idle' ? (
@@ -1032,7 +1538,7 @@ export function NotebookLMTab({
                           type="button"
                           disabled={audioScript.length === 0}
                           onClick={() => playAudioFrom(0)}
-                          className="pr-btn-radius inline-flex items-center gap-1.5 border border-primary bg-primary px-3 py-1.5 text-xs font-semibold text-primary-ink disabled:opacity-50 cursor-pointer"
+                          className="pr-pill inline-flex items-center gap-1.5 bg-primary px-3.5 py-1.5 text-xs font-semibold text-primary-ink disabled:opacity-50 cursor-pointer"
                         >
                           <Play className="h-3.5 w-3.5 fill-current" /> Play Recap
                         </button>
@@ -1041,7 +1547,7 @@ export function NotebookLMTab({
                           <button
                             type="button"
                             onClick={handleTogglePause}
-                            className="pr-btn-radius inline-flex items-center gap-1.5 border border-primary bg-primary px-3 py-1.5 text-xs font-semibold text-primary-ink cursor-pointer"
+                            className="pr-pill inline-flex items-center gap-1.5 bg-primary px-3.5 py-1.5 text-xs font-semibold text-primary-ink cursor-pointer"
                           >
                             {audioStatus === 'playing' ? (
                               <>
@@ -1056,7 +1562,7 @@ export function NotebookLMTab({
                           <button
                             type="button"
                             onClick={stopAudio}
-                            className="pr-btn-radius inline-flex items-center gap-1 border border-line bg-surface px-2.5 py-1.5 text-xs text-ink cursor-pointer"
+                            className="pr-pill inline-flex items-center gap-1 border border-line bg-surface px-2.5 py-1.5 text-xs text-ink cursor-pointer"
                           >
                             <Square className="h-3 w-3 fill-current" /> Stop
                           </button>
@@ -1070,7 +1576,7 @@ export function NotebookLMTab({
                             .join('\n\n');
                           downloadTextFile(`audio-overview-${selectedDate}.md`, md);
                         }}
-                        className="pr-btn-radius ml-auto inline-flex items-center gap-1 border border-line bg-surface px-2.5 py-1.5 text-[11px] text-ink-secondary cursor-pointer"
+                        className="pr-pill ml-auto inline-flex items-center gap-1 border border-line bg-surface px-2.5 py-1.5 text-[11px] text-ink-secondary cursor-pointer"
                       >
                         <Download className="h-3 w-3" /> Script
                       </button>
@@ -1106,7 +1612,7 @@ export function NotebookLMTab({
           </aside>
         </div>
       ) : (
-        /* Google NotebookLM & OpenJarvis Sync View */
+        /* Export & Import View */
         <div className="space-y-4">
           <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
             <div className="pr-panel p-4 space-y-4 lg:col-span-7 sm:p-5">
@@ -1120,15 +1626,26 @@ export function NotebookLMTab({
                     {lastExportLabel && <span>· Exported {lastExportLabel}</span>}
                   </p>
                 </div>
-                <a
-                  href="https://notebooklm.google.com/"
-                  target="_blank"
-                  rel="noreferrer"
-                  className="pr-btn-radius inline-flex items-center gap-1.5 border border-primary bg-primary px-3 py-1.5 text-xs font-semibold text-primary-ink"
-                >
-                  <span>Open NotebookLM</span>
-                  <ExternalLink className="h-3.5 w-3.5" />
-                </a>
+                <div className="flex items-center gap-2">
+                  {onOpenOpenJarvis && (
+                    <button
+                      type="button"
+                      onClick={onOpenOpenJarvis}
+                      className="pr-pill inline-flex items-center gap-1 border border-line bg-surface px-3 py-1.5 text-xs font-medium text-ink-secondary hover:text-ink cursor-pointer"
+                    >
+                      Local AI
+                    </button>
+                  )}
+                  <a
+                    href="https://notebooklm.google.com/"
+                    target="_blank"
+                    rel="noreferrer"
+                    className="pr-pill inline-flex items-center gap-1.5 bg-primary px-3 py-1.5 text-xs font-semibold text-primary-ink"
+                  >
+                    <span>Open NotebookLM</span>
+                    <ExternalLink className="h-3.5 w-3.5" />
+                  </a>
+                </div>
               </div>
 
               <div className="flex flex-wrap items-center gap-1.5">
@@ -1148,11 +1665,12 @@ export function NotebookLMTab({
                 ))}
               </div>
 
-              <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 text-xs">
+              <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 text-xs">
                 {[
+                  { label: `Notes (${customNotes.length})`, val: includeLocalNotes, set: setIncludeLocalNotes },
+                  { label: `YouTube (${filteredYouTube.length})`, val: includeYouTube, set: setIncludeYouTube },
                   { label: 'Roadmap & Tasks', val: includeSyllabus, set: setIncludeSyllabus },
                   { label: ws.errorLogTitle, val: includeErrors, set: setIncludeErrors },
-                  { label: `YouTube (${filteredYouTube.length})`, val: includeYouTube, set: setIncludeYouTube },
                   { label: 'Today Sessions', val: includeSessions, set: setIncludeSessions },
                 ].map((opt) => (
                   <label
@@ -1180,22 +1698,22 @@ export function NotebookLMTab({
                 <button
                   type="button"
                   onClick={() => handleExportPack('copy')}
-                  className="pr-btn-radius inline-flex items-center gap-1.5 border border-primary bg-primary-soft px-3.5 py-2 text-xs font-semibold text-primary hover:bg-primary hover:text-primary-ink cursor-pointer"
+                  className="pr-pill inline-flex items-center gap-1.5 border border-primary bg-primary-soft px-3.5 py-2 text-xs font-semibold text-primary hover:bg-primary hover:text-primary-ink cursor-pointer"
                 >
-                  <Copy className="h-3.5 w-3.5" />
+                  {copiedKey === 'nb-pack' ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
                   <span>{copiedKey === 'nb-pack' ? 'Copied' : 'Copy Pack'}</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => handleExportPack('md')}
-                  className="pr-btn-radius inline-flex items-center gap-1.5 border border-line bg-surface px-3.5 py-2 text-xs font-medium text-ink hover:border-line-strong cursor-pointer"
+                  className="pr-pill inline-flex items-center gap-1.5 border border-line bg-surface px-3.5 py-2 text-xs font-medium text-ink hover:border-line-strong cursor-pointer"
                 >
                   <Download className="h-3.5 w-3.5" /> Download .md
                 </button>
                 <button
                   type="button"
                   onClick={() => handleExportPack('txt')}
-                  className="pr-btn-radius inline-flex items-center gap-1.5 border border-line bg-surface px-3.5 py-2 text-xs font-medium text-ink hover:border-line-strong cursor-pointer"
+                  className="pr-pill inline-flex items-center gap-1.5 border border-line bg-surface px-3.5 py-2 text-xs font-medium text-ink hover:border-line-strong cursor-pointer"
                 >
                   <Download className="h-3.5 w-3.5" /> Download .txt
                 </button>
@@ -1209,7 +1727,7 @@ export function NotebookLMTab({
                         `Copied ${filteredYouTube.length} YouTube URL${filteredYouTube.length === 1 ? '' : 's'}.`
                       )
                     }
-                    className="pr-btn-radius inline-flex items-center gap-1.5 border border-line bg-surface px-3.5 py-2 text-xs font-medium text-ink hover:border-line-strong cursor-pointer"
+                    className="pr-pill inline-flex items-center gap-1.5 border border-line bg-surface px-3.5 py-2 text-xs font-medium text-ink hover:border-line-strong cursor-pointer"
                   >
                     <Youtube className="h-3.5 w-3.5" />
                     <span>
@@ -1225,7 +1743,7 @@ export function NotebookLMTab({
             <div className="pr-panel p-4 space-y-3 lg:col-span-5 sm:p-5">
               <h2 className="pr-heading-sm text-sm font-bold text-ink">Prompts for Google NotebookLM</h2>
               <p className="text-xs text-ink-secondary">
-                Google NotebookLM has no public sync API yet, so paste any prompt below right after uploading your pack:
+                Paste any prompt below right after uploading your exported source pack:
               </p>
               <div className="space-y-2.5">
                 {NOTEBOOKLM_PROMPTS.map((tpl, i) => (
@@ -1252,10 +1770,10 @@ export function NotebookLMTab({
             <div className="flex flex-wrap items-start justify-between gap-2">
               <div>
                 <h2 className="pr-heading-sm text-sm font-bold text-ink">
-                  2. Import Back from NotebookLM
+                  2. Import Back Into Workspace
                 </h2>
                 <p className="text-xs text-ink-secondary">
-                  Paste notes or load a <code className="font-mono">.md</code> / <code className="font-mono">.txt</code> file. Everything is extracted privately on your device.
+                  Paste notes or load a <code className="font-mono">.md</code> / <code className="font-mono">.txt</code> file. Save it as an editable note or extract flashcards &amp; tasks locally.
                 </p>
               </div>
               <div>
@@ -1269,7 +1787,7 @@ export function NotebookLMTab({
                 <button
                   type="button"
                   onClick={() => nbFileInputRef.current?.click()}
-                  className="pr-btn-radius inline-flex items-center gap-1.5 border border-line bg-surface px-3 py-1.5 text-xs font-medium text-ink hover:border-line-strong cursor-pointer"
+                  className="pr-pill inline-flex items-center gap-1.5 border border-line bg-surface px-3 py-1.5 text-xs font-medium text-ink hover:border-line-strong cursor-pointer"
                 >
                   <Upload className="h-3.5 w-3.5" /> Load .md / .txt
                 </button>
@@ -1278,7 +1796,7 @@ export function NotebookLMTab({
 
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <label className="space-y-1 text-xs text-ink-secondary">
-                <span>Default Subject</span>
+                <span>Subject</span>
                 <select
                   value={nbSubject}
                   onChange={(e) => setNbSubject(e.target.value)}
@@ -1292,7 +1810,7 @@ export function NotebookLMTab({
                 </select>
               </label>
               <label className="space-y-1 text-xs text-ink-secondary">
-                <span>Default Chapter / Tag</span>
+                <span>Note Title / Tag</span>
                 <input
                   value={nbChapter}
                   onChange={(e) => setNbChapter(e.target.value)}
@@ -1305,7 +1823,7 @@ export function NotebookLMTab({
               rows={5}
               value={nbPasteText}
               onChange={(e) => setNbPasteText(e.target.value)}
-              placeholder="Paste your NotebookLM study guide, quiz questions, or briefing doc here…"
+              placeholder="Paste your NotebookLM study guide, quiz questions, or notes here…"
               className="pr-control w-full px-3 py-2 text-sm"
             />
 
@@ -1320,10 +1838,18 @@ export function NotebookLMTab({
                 type="button"
                 onClick={handleParse}
                 disabled={nbParsing || nbPasteText.trim().length < 20}
-                className="pr-btn-radius inline-flex items-center gap-1.5 border border-primary bg-primary px-4 py-2 text-xs font-semibold text-primary-ink disabled:opacity-50 cursor-pointer"
+                className="pr-pill inline-flex items-center gap-1.5 bg-primary px-4 py-2 text-xs font-semibold text-primary-ink disabled:opacity-50 cursor-pointer"
               >
                 <Sparkles className="h-3.5 w-3.5" />
-                <span>Extract Locally</span>
+                <span>Extract Cards &amp; Tasks</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleSaveImportAsNote}
+                disabled={!nbPasteText.trim()}
+                className="pr-pill inline-flex items-center gap-1.5 border border-line bg-surface px-4 py-2 text-xs font-medium text-ink hover:border-line-strong disabled:opacity-50 cursor-pointer"
+              >
+                <Plus className="h-3.5 w-3.5" /> Save as Editable Note
               </button>
             </div>
 
@@ -1352,7 +1878,7 @@ export function NotebookLMTab({
                           nbResult.flashcards.forEach((fc) =>
                             addGrillCard({
                               subject: fc.subject || nbSubject,
-                              chapter: fc.chapter || nbChapter || 'NotebookLM Import',
+                              chapter: fc.chapter || nbChapter || 'Imported Notes',
                               level: fc.level || ws.grillLevels[0] || 'Core',
                               question: fc.question,
                               answer: fc.answer,
@@ -1362,7 +1888,7 @@ export function NotebookLMTab({
                           setNbCardsImported(true);
                           showToast(`Imported ${nbResult.flashcards.length} cards to ${ws.navLabels.grill}.`, 'success');
                         }}
-                        className="pr-btn-radius inline-flex items-center gap-1 border border-primary bg-primary-soft px-2.5 py-1 text-[11px] font-medium text-primary hover:bg-primary hover:text-primary-ink disabled:opacity-60 cursor-pointer"
+                        className="pr-pill inline-flex items-center gap-1 border border-primary bg-primary-soft px-3 py-1 text-[11px] font-medium text-primary hover:bg-primary hover:text-primary-ink disabled:opacity-60 cursor-pointer"
                       >
                         {nbCardsImported ? (
                           <>
@@ -1408,7 +1934,7 @@ export function NotebookLMTab({
                           setNbTasksImported(true);
                           showToast(`Added ${nbResult.tasks.length} tasks to roadmap.`, 'success');
                         }}
-                        className="pr-btn-radius inline-flex items-center gap-1 border border-primary bg-primary-soft px-2.5 py-1 text-[11px] font-medium text-primary hover:bg-primary hover:text-primary-ink disabled:opacity-60 cursor-pointer"
+                        className="pr-pill inline-flex items-center gap-1 border border-primary bg-primary-soft px-3 py-1 text-[11px] font-medium text-primary hover:bg-primary hover:text-primary-ink disabled:opacity-60 cursor-pointer"
                       >
                         {nbTasksImported ? (
                           <>

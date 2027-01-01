@@ -1,22 +1,23 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   BookOpen,
   Check,
   CheckCircle2,
   Clock,
   Copy,
-  Cpu,
+  Download,
   ExternalLink,
-  Loader2,
   Maximize2,
   Minimize2,
+  Pause,
   Play,
   PlayCircle,
   Plus,
-  Search,
+  RotateCcw,
   Sparkles,
   Timer,
   Trash2,
+  X,
 } from 'lucide-react';
 import { useStudy } from '../../context/StudyContext';
 import { AiCitation, YouTubeFlashcard, YouTubeSource } from '../../types/study';
@@ -27,25 +28,34 @@ import {
   extractTimestampsFromNotes,
   formatSecondsToTimestamp,
   getYouTubeThumbnail,
+  parseTitleAndYouTubeInput,
   parseTimestampToSeconds,
   parseYouTubeUrl,
+  removeTimestampLine,
 } from '../../utils/youtube';
 import { SimpleMarkdown } from '../SimpleMarkdown';
 import { isStrictOfflineEnabled, safeExternalUrl } from '../../utils/privacyCrypto';
+import { downloadTextFile } from './shared';
 
 type WatchFilter = 'all' | 'unwatched' | 'watched';
 
-interface YouTubeSearchResult {
+interface YouTubeDraft {
   videoId: string;
+  playlistId?: string;
   url: string;
   title: string;
   author: string;
   thumbnailUrl: string;
+  summary: string;
+  keyConcepts: string[];
+  actionPlan: string[];
+  notebookNotes: string;
+  flashcards: YouTubeFlashcard[];
+  citations: AiCitation[];
 }
 
 export function YouTubeStudioTab({
   onOpenNotebookLM,
-  onOpenOpenJarvis,
 }: {
   onOpenNotebookLM: () => void;
   onOpenOpenJarvis?: () => void;
@@ -77,25 +87,26 @@ export function YouTubeStudioTab({
   }, []);
 
   const ws = state.settings.workspace;
+  const aiName = ws.navLabels.ai || 'AI';
   const subjects = ws.subjects.length > 0 ? ws.subjects : ['General'];
   const youtubeSources = state.youtubeSources ?? [];
 
-  const [ytSearchQuery, setYtSearchQuery] = useState('');
-  const [ytSearching, setYtSearching] = useState(false);
-  const [ytSearchResults, setYtSearchResults] = useState<YouTubeSearchResult[]>([]);
-  const [ytSearchNote, setYtSearchNote] = useState<string | null>(null);
   const [ytUrl, setYtUrl] = useState('');
   const [ytSubject, setYtSubject] = useState(subjects[0]);
   const [ytChapter, setYtChapter] = useState('');
+  const [ytTitleEdit, setYtTitleEdit] = useState('');
   const [ytTranscript, setYtTranscript] = useState('');
-  const [stampInput, setStampInput] = useState('02:30');
+  const [stampInput, setStampInput] = useState('00:00');
   const [stampText, setStampText] = useState('');
   const [playerStartSec, setPlayerStartSec] = useState(0);
   const [playerAutoplay, setPlayerAutoplay] = useState(false);
-  const [theaterMode, setTheaterMode] = useState(false);
+  const [splitMode, setSplitMode] = useState(false);
 
-  const [ytFetchingMeta, setYtFetchingMeta] = useState(false);
-  const [ytAnalyzing, setYtAnalyzing] = useState(false);
+  // Built-in lightweight watch stopwatch so "Now" stamps real elapsed time
+  const [watchSec, setWatchSec] = useState(0);
+  const [watchRunning, setWatchRunning] = useState(false);
+  const notesRef = useRef<HTMLTextAreaElement | null>(null);
+
   const [ytError, setYtError] = useState<string | null>(null);
   const [ytNotice, setYtNotice] = useState<string | null>(null);
   const [ytCardsSentFor, setYtCardsSentFor] = useState<string | null>(null);
@@ -104,20 +115,15 @@ export function YouTubeStudioTab({
   const [ytLibSearch, setYtLibSearch] = useState('');
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [activeLibraryId, setActiveLibraryId] = useState<string | null>(null);
-  const [ytDraft, setYtDraft] = useState<{
-    videoId: string;
-    playlistId?: string;
-    url: string;
-    title: string;
-    author: string;
-    thumbnailUrl: string;
-    summary: string;
-    keyConcepts: string[];
-    actionPlan: string[];
-    notebookNotes: string;
-    flashcards: YouTubeFlashcard[];
-    citations: AiCitation[];
-  } | null>(null);
+  const [ytDraft, setYtDraft] = useState<YouTubeDraft | null>(null);
+
+  useEffect(() => {
+    if (!watchRunning) return;
+    const id = window.setInterval(() => {
+      setWatchSec((s) => s + 1);
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [watchRunning]);
 
   const timestampCues = useMemo(
     () => extractTimestampsFromNotes(ytTranscript),
@@ -135,36 +141,10 @@ export function YouTubeStudioTab({
     }
   };
 
-  const handleSearch = () => {
-    const q = ytSearchQuery.trim();
-    if (q.length < 2) return;
-    setYtError(null);
-    setYtNotice('Paste any YouTube video or playlist link above to watch distraction-free and take local timestamped notes.');
-    setYtSearchNote(null);
-    setYtSearchResults([]);
-  };
-
-  const selectResult = (res: YouTubeSearchResult) => {
-    setYtUrl(res.url);
-    setYtCardsSentFor(null);
-    setYtError(null);
-    setYtNotice(null);
-    setPlayerStartSec(0);
-    setPlayerAutoplay(false);
-    setActiveLibraryId(null);
-    setYtDraft({
-      videoId: res.videoId,
-      url: res.url,
-      title: res.title,
-      author: res.author,
-      thumbnailUrl: res.thumbnailUrl,
-      summary: '',
-      keyConcepts: [],
-      actionPlan: [],
-      notebookNotes: '',
-      flashcards: [],
-      citations: [],
-    });
+  const resetStopwatch = (startAt = 0) => {
+    setWatchRunning(false);
+    setWatchSec(startAt);
+    setStampInput(formatSecondsToTimestamp(startAt));
   };
 
   const handleLoadUrl = () => {
@@ -173,30 +153,40 @@ export function YouTubeStudioTab({
     setYtError(null);
     setYtNotice(null);
     setYtCardsSentFor(null);
-    setYtFetchingMeta(true);
 
-    const parsedLocal = parseYouTubeUrl(raw);
-    if (!parsedLocal.isValid) {
-      setYtFetchingMeta(false);
+    const { title: inlineTitle, parsed } = parseTitleAndYouTubeInput(raw);
+    if (!parsed.isValid) {
       setYtError(
-        'Could not recognize that YouTube link. Paste a watch, youtu.be, Shorts, live, playlist URL, or 11-character video ID.'
+        'Could not recognize that link. Paste a watch, youtu.be, Shorts, live, playlist URL, 11-char ID, or "Title | URL".'
       );
       return;
     }
 
-    const vid = parsedLocal.videoId || `pl-${parsedLocal.playlistId}`;
-    const canonical = parsedLocal.videoId
-      ? `https://www.youtube.com/watch?v=${parsedLocal.videoId}${parsedLocal.playlistId ? `&list=${parsedLocal.playlistId}` : ''}`
-      : `https://www.youtube.com/playlist?list=${parsedLocal.playlistId}`;
+    const vid = parsed.videoId || `pl-${parsed.playlistId}`;
+    const existing = youtubeSources.find((v) => v.videoId === vid);
+    if (existing) {
+      handleSelectSaved(existing, parsed.startSeconds || existing.lastTimestampSec || 0);
+      showToast('Loaded your saved video and notes.', 'info');
+      return;
+    }
+
+    const canonical = parsed.videoId
+      ? `https://www.youtube.com/watch?v=${parsed.videoId}${parsed.playlistId ? `&list=${parsed.playlistId}` : ''}`
+      : `https://www.youtube.com/playlist?list=${parsed.playlistId}`;
+
+    const initialTitle =
+      inlineTitle ||
+      (parsed.videoId
+        ? `Video · ${parsed.videoId}`
+        : `Playlist · ${parsed.playlistId?.slice(0, 10)}…`);
+
     setYtDraft({
       videoId: vid,
-      playlistId: parsedLocal.playlistId,
+      playlistId: parsed.playlistId,
       url: canonical,
-      title: parsedLocal.videoId
-        ? `YouTube Video (${parsedLocal.videoId})`
-        : `YouTube Playlist (${parsedLocal.playlistId?.slice(0, 10)}…)`,
-      author: 'Local Direct Embed',
-      thumbnailUrl: getYouTubeThumbnail(parsedLocal.videoId),
+      title: initialTitle,
+      author: 'YouTube Focus Mode',
+      thumbnailUrl: getYouTubeThumbnail(parsed.videoId),
       summary: '',
       keyConcepts: [],
       actionPlan: [],
@@ -204,30 +194,90 @@ export function YouTubeStudioTab({
       flashcards: [],
       citations: [],
     });
-    setPlayerStartSec(parsedLocal.startSeconds);
+    setYtTitleEdit(initialTitle);
+    setYtChapter(inlineTitle || '');
+    setYtTranscript('');
+    setPlayerStartSec(parsed.startSeconds);
     setPlayerAutoplay(false);
+    resetStopwatch(parsed.startSeconds);
     setActiveLibraryId(null);
     setYtNotice(
-      'Loaded directly in privacy-enhanced focus mode. Rename the topic/chapter below and take timestamped notes locally.'
+      'Ready! Rename the title below if you like, press Play on the stopwatch as you watch, and stamp clickable notes.'
     );
-    setYtFetchingMeta(false);
   };
 
-  const handleLocalSummarize = () => {
+  const handleSaveCurrent = () => {
+    if (!ytDraft) return;
+    const cleanTitle = ytTitleEdit.trim() || ytChapter.trim() || ytDraft.title;
+    const savedId = addYouTubeSource({
+      videoId: ytDraft.videoId,
+      url: ytDraft.url,
+      title: cleanTitle,
+      author: ytDraft.author,
+      thumbnailUrl: ytDraft.thumbnailUrl,
+      subject: ytSubject,
+      chapter: ytChapter.trim() || cleanTitle,
+      userNotes: ytTranscript.trim(),
+      summary: ytDraft.summary,
+      keyConcepts: ytDraft.keyConcepts,
+      actionPlan: ytDraft.actionPlan,
+      notebookNotes: ytDraft.notebookNotes,
+      flashcards: ytDraft.flashcards,
+      citations: ytDraft.citations,
+      watched: false,
+      lastTimestampSec: playerStartSec > 0 ? playerStartSec : watchSec > 0 ? watchSec : undefined,
+    });
+    setYtDraft((prev) => (prev ? { ...prev, title: cleanTitle } : null));
+    setActiveLibraryId(savedId);
+  };
+
+  const handleTitleChange = (val: string) => {
+    setYtTitleEdit(val);
+    if (activeLibraryId && val.trim()) {
+      updateYouTubeSource(activeLibraryId, { title: val.trim() });
+    }
+    setYtDraft((prev) => (prev ? { ...prev, title: val || prev.title } : null));
+  };
+
+  const handleSubjectChange = (val: string) => {
+    setYtSubject(val);
+    if (activeLibraryId) {
+      updateYouTubeSource(activeLibraryId, { subject: val });
+    }
+  };
+
+  const handleChapterChange = (val: string) => {
+    setYtChapter(val);
+    if (activeLibraryId) {
+      updateYouTubeSource(activeLibraryId, { chapter: val });
+    }
+  };
+
+  const handleTranscriptChange = (val: string) => {
+    setYtTranscript(val);
+    if (activeLibraryId) {
+      updateYouTubeSource(activeLibraryId, { userNotes: val });
+    }
+  };
+
+  const handleAnalyze = () => {
     if (!ytDraft) return;
     const text = ytTranscript.trim();
     if (text.length < 30) {
-      setYtError('Paste at least a short transcript or study notes above to generate free local flashcards & summary.');
+      setYtError('Add at least a short transcript or a few timestamped notes first so I can extract key points & flashcards.');
+      notesRef.current?.focus();
       return;
     }
     setYtError(null);
     setYtCardsSentFor(null);
+    const displayTitle = ytTitleEdit.trim() || ytChapter.trim() || ytDraft.title;
     const source: NotebookSourceItem = {
       id: ytDraft.videoId,
-      title: ytChapter.trim() || ytDraft.title,
+      title: displayTitle,
       kind: 'youtube',
       content: text,
       meta: ytSubject,
+      subject: ytSubject,
     };
     const guide = buildStudyGuide(source.title, [source]);
     const localCards = buildFlashcards([source]).map((c) => ({
@@ -235,8 +285,9 @@ export function YouTubeStudioTab({
       answer: c.answer,
       level: ws.grillLevels[0] || 'Core',
     }));
-    const updated = {
+    const updated: YouTubeDraft = {
       ...ytDraft,
+      title: displayTitle,
       summary:
         guide.takeaways
           .slice(0, 3)
@@ -246,7 +297,7 @@ export function YouTubeStudioTab({
       actionPlan: [
         `Re-watch key timestamp markers (${timestampCues.length} saved).`,
         `Send ${localCards.length} generated flashcards to ${ws.navLabels.grill}.`,
-        'Open NotebookLM → Audio Overview for a 2-host spoken recap.',
+        'Open Notes Studio for Q&A, Glossary, and 2-host audio recap.',
       ],
       notebookNotes: guide.markdown,
       flashcards: localCards,
@@ -254,8 +305,9 @@ export function YouTubeStudioTab({
     setYtDraft(updated);
     if (activeLibraryId) {
       updateYouTubeSource(activeLibraryId, {
+        title: displayTitle,
         subject: ytSubject,
-        chapter: ytChapter.trim() || ytDraft.title,
+        chapter: ytChapter.trim() || displayTitle,
         userNotes: text,
         summary: updated.summary,
         keyConcepts: updated.keyConcepts,
@@ -264,51 +316,51 @@ export function YouTubeStudioTab({
         flashcards: updated.flashcards,
       });
     }
-    showToast('Free local summary & flashcards generated!', 'success');
+    showToast(`Generated summary & ${localCards.length} cards locally.`, 'success');
   };
 
-  const handleAnalyze = () => {
-    if (!ytDraft) return;
-    setYtError(null);
-    setYtNotice(null);
-    setYtCardsSentFor(null);
-    setYtAnalyzing(true);
-    try {
-      handleLocalSummarize();
-    } finally {
-      setYtAnalyzing(false);
-    }
-  };
-
-  const handleAddTimestampLine = () => {
-    const secs = parseTimestampToSeconds(stampInput);
+  const handleAddTimestampLine = (overrideSecs?: number) => {
+    const secs = overrideSecs !== undefined ? overrideSecs : parseTimestampToSeconds(stampInput);
     const label = formatSecondsToTimestamp(secs);
-    const note = stampText.trim() || 'Key concept';
+    const note = stampText.trim() || 'Key point';
     const nextNotes = ytTranscript.trim()
       ? `${ytTranscript.trim()}\n[${label}] ${note}`
       : `[${label}] ${note}`;
-    setYtTranscript(nextNotes);
+    handleTranscriptChange(nextNotes);
     setStampText('');
+    setStampInput(label);
     if (activeLibraryId) {
-      updateYouTubeSource(activeLibraryId, { userNotes: nextNotes });
+      updateYouTubeSource(activeLibraryId, { lastTimestampSec: secs });
     }
-    showToast(`Added timestamp marker [${label}].`, 'success');
+    showToast(`Stamped [${label}] in notes.`, 'success');
   };
 
   const handleJumpTo = (secs: number) => {
     setPlayerStartSec(secs);
+    setWatchSec(secs);
+    setStampInput(formatSecondsToTimestamp(secs));
     setPlayerAutoplay(true);
-    showToast(`Jumping player to ${formatSecondsToTimestamp(secs)}`, 'info');
+    if (activeLibraryId) {
+      updateYouTubeSource(activeLibraryId, { lastTimestampSec: secs });
+    }
   };
 
-  const handleSelectSaved = (v: YouTubeSource) => {
+  const handleDeleteCue = (secs: number) => {
+    const nextNotes = removeTimestampLine(ytTranscript, secs);
+    handleTranscriptChange(nextNotes);
+  };
+
+  const handleSelectSaved = (v: YouTubeSource, startOverride?: number) => {
     const parsed = parseYouTubeUrl(v.url);
+    const resumeAt = startOverride ?? v.lastTimestampSec ?? parsed.startSeconds ?? 0;
     setActiveLibraryId(v.id);
     setYtUrl(v.url);
     setYtSubject(v.subject);
     setYtChapter(v.chapter);
+    setYtTitleEdit(v.title);
     setYtTranscript(v.userNotes || '');
-    setPlayerStartSec(parsed.startSeconds);
+    setPlayerStartSec(resumeAt);
+    resetStopwatch(resumeAt);
     setPlayerAutoplay(false);
     setYtCardsSentFor(null);
     setYtError(null);
@@ -329,13 +381,59 @@ export function YouTubeStudioTab({
     });
   };
 
+  const handleDeleteSaved = (vid: YouTubeSource) => {
+    deleteYouTubeSource(vid.id);
+    if (activeLibraryId === vid.id) {
+      setActiveLibraryId(null);
+      setYtDraft(null);
+      setYtUrl('');
+      setYtTranscript('');
+      resetStopwatch(0);
+    }
+  };
+
+  const handleExportVideoMarkdown = () => {
+    if (!ytDraft) return;
+    const title = ytTitleEdit.trim() || ytDraft.title;
+    const md = [
+      `# ${title}`,
+      `- **Subject:** ${ytSubject}`,
+      ytChapter.trim() ? `- **Tag:** ${ytChapter.trim()}` : '',
+      `- **Link:** ${ytDraft.url}`,
+      '',
+      '## Timestamped Notes',
+      ytTranscript.trim() || '_No notes yet._',
+      ytDraft.summary ? `\n## Summary\n${ytDraft.summary}` : '',
+      ytDraft.notebookNotes ? `\n${ytDraft.notebookNotes}` : '',
+    ]
+      .filter(Boolean)
+      .join('\n');
+    const slug = title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || 'video';
+    downloadTextFile(`youtube-${slug}-${selectedDate}.md`, md, 'text/markdown');
+    showToast('Downloaded video notes as Markdown.', 'success');
+  };
+
+  const handleAskQuickAi = () => {
+    if (!ytDraft) return;
+    const title = ytTitleEdit.trim() || ytDraft.title;
+    const snippet = ytTranscript.trim().slice(0, 320);
+    window.dispatchEvent(
+      new CustomEvent('pr-open-quick-ai', {
+        detail: snippet
+          ? `Quiz me and summarize key ideas from "${title}": ${snippet}`
+          : `Give me 3 focus questions to keep in mind while watching "${title}" (${ytSubject}).`,
+      })
+    );
+  };
+
   const embedUrl = useMemo(() => {
     if (!ytDraft) return null;
     const realId = ytDraft.videoId.startsWith('pl-') ? undefined : ytDraft.videoId;
     return buildYouTubeEmbedUrl(realId, ytDraft.playlistId, playerStartSec, playerAutoplay);
   }, [ytDraft, playerStartSec, playerAutoplay]);
 
-  const isSaved = Boolean(ytDraft && youtubeSources.some((v) => v.videoId === ytDraft.videoId));
+  const savedEntry = ytDraft ? youtubeSources.find((v) => v.videoId === ytDraft.videoId) : undefined;
+  const isSaved = Boolean(savedEntry);
   const watchedCount = youtubeSources.filter((v) => v.watched).length;
   const watchPct =
     youtubeSources.length > 0 ? Math.round((watchedCount / youtubeSources.length) * 100) : 0;
@@ -353,38 +451,244 @@ export function YouTubeStudioTab({
         vid.title.toLowerCase().includes(q) ||
         vid.subject.toLowerCase().includes(q) ||
         vid.chapter.toLowerCase().includes(q) ||
-        vid.author.toLowerCase().includes(q)
+        vid.userNotes.toLowerCase().includes(q)
       );
     });
   }, [youtubeSources, ytLibFilter, ytSubjectFilter, ytLibSearch]);
 
+  const notesPane = ytDraft ? (
+    <div className="space-y-3">
+      {/* Editable Title, Subject & Chapter Tag */}
+      <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-12">
+        <label className="space-y-1 text-[11px] font-medium text-ink-secondary sm:col-span-6">
+          <span>Title {isSaved ? '(auto-saved)' : ''}</span>
+          <input
+            value={ytTitleEdit}
+            onChange={(e) => handleTitleChange(e.target.value)}
+            placeholder="Give this video a clear name"
+            className="pr-control w-full px-3 py-1.5 text-xs font-medium text-ink"
+          />
+        </label>
+        <label className="space-y-1 text-[11px] font-medium text-ink-secondary sm:col-span-3">
+          <span>Subject</span>
+          <select
+            value={ytSubject}
+            onChange={(e) => handleSubjectChange(e.target.value)}
+            className="pr-control w-full px-2.5 py-1.5 text-xs text-ink"
+          >
+            {subjects.map((sub) => (
+              <option key={sub} value={sub}>
+                {sub}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="space-y-1 text-[11px] font-medium text-ink-secondary sm:col-span-3">
+          <span>Topic / Tag</span>
+          <input
+            value={ytChapter}
+            onChange={(e) => handleChapterChange(e.target.value)}
+            placeholder="Optional tag"
+            className="pr-control w-full px-2.5 py-1.5 text-xs text-ink"
+          />
+        </label>
+      </div>
+
+      {/* Live Stopwatch + Quick Timestamp Builder */}
+      <div className="pr-card bg-canvas p-3 space-y-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <p className="inline-flex items-center gap-1.5 text-xs font-semibold text-ink">
+            <Clock className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
+            <span>Timestamp Notes</span>
+          </p>
+          <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+            <span className="font-mono font-semibold tabular-nums text-ink">
+              {formatSecondsToTimestamp(watchSec)}
+            </span>
+            <button
+              type="button"
+              onClick={() => setWatchRunning((r) => !r)}
+              aria-label={watchRunning ? 'Pause watch timer' : 'Start watch timer'}
+              className="pr-pill inline-flex h-6 items-center gap-1 border border-line bg-surface px-2 text-[10px] font-medium text-ink hover:border-line-strong cursor-pointer"
+            >
+              {watchRunning ? <Pause className="h-2.5 w-2.5" /> : <Play className="h-2.5 w-2.5 fill-current" />}
+              <span>{watchRunning ? 'Pause' : 'Sync'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setWatchSec((s) => s + 60)}
+              className="pr-pill h-6 border border-line bg-surface px-1.5 font-mono text-[10px] text-ink-secondary hover:text-ink cursor-pointer"
+            >
+              +1m
+            </button>
+            <button
+              type="button"
+              onClick={() => resetStopwatch(0)}
+              aria-label="Reset watch timer"
+              className="pr-pill inline-flex h-6 w-6 items-center justify-center border border-line bg-surface text-ink-muted hover:text-ink cursor-pointer"
+            >
+              <RotateCcw className="h-2.5 w-2.5" />
+            </button>
+          </div>
+        </div>
+
+        <div className="flex flex-col gap-2 sm:flex-row">
+          <div className="flex items-center gap-1">
+            <input
+              value={stampInput}
+              onChange={(e) => setStampInput(e.target.value)}
+              placeholder="mm:ss"
+              aria-label="Timestamp"
+              className="pr-control w-20 px-2 py-1.5 font-mono text-xs"
+            />
+            <button
+              type="button"
+              onClick={() => setStampInput(formatSecondsToTimestamp(watchSec))}
+              title="Use current stopwatch time"
+              className="pr-btn-radius h-[30px] border border-line bg-surface px-2 text-[11px] font-medium text-ink-secondary hover:text-ink cursor-pointer whitespace-nowrap"
+            >
+              Now
+            </button>
+          </div>
+          <input
+            value={stampText}
+            onChange={(e) => setStampText(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                e.preventDefault();
+                handleAddTimestampLine(watchRunning && !stampText.trim() ? watchSec : undefined);
+              }
+            }}
+            placeholder="Write a quick note at this moment…"
+            className="pr-control flex-1 px-2.5 py-1.5 text-xs"
+          />
+          <button
+            type="button"
+            onClick={() => handleAddTimestampLine(watchRunning && stampInput === '00:00' ? watchSec : undefined)}
+            className="pr-btn-radius inline-flex items-center justify-center gap-1 border border-line bg-surface px-3 py-1.5 text-xs font-medium text-ink hover:border-primary cursor-pointer whitespace-nowrap"
+          >
+            <Plus className="h-3 w-3" /> Stamp
+          </button>
+        </div>
+
+        {timestampCues.length > 0 && (
+          <div className="flex flex-wrap gap-1.5">
+            {timestampCues.map((cue) => (
+              <span
+                key={cue.seconds}
+                className="pr-pill inline-flex max-w-full items-center gap-1 border border-primary/35 bg-primary-soft/45 pl-2.5 pr-1 py-0.5 text-[11px]"
+              >
+                <button
+                  type="button"
+                  onClick={() => handleJumpTo(cue.seconds)}
+                  className="inline-flex items-center gap-1 font-medium text-ink hover:text-primary cursor-pointer"
+                >
+                  <Play className="h-2.5 w-2.5 text-primary fill-current shrink-0" />
+                  <span className="font-mono text-primary shrink-0">{cue.label}</span>
+                  <span className="max-w-[140px] truncate text-ink-secondary">{cue.snippet}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleDeleteCue(cue.seconds)}
+                  aria-label={`Remove cue ${cue.label}`}
+                  className="inline-flex h-4 w-4 items-center justify-center rounded-full text-ink-muted hover:bg-alert-soft hover:text-alert cursor-pointer"
+                >
+                  <X className="h-2.5 w-2.5" />
+                </button>
+              </span>
+            ))}
+          </div>
+        )}
+      </div>
+
+      <label className="block space-y-1 text-[11px] font-medium text-ink-secondary">
+        <span className="flex items-center justify-between gap-2">
+          <span>Notes / Transcript {isSaved ? '(auto-saved to Library & Notes)' : '(save to keep)'}</span>
+          <span className="font-mono text-[10px] text-ink-muted">
+            {ytTranscript.trim() ? ytTranscript.trim().split(/\s+/).length : 0} words
+          </span>
+        </span>
+        <textarea
+          ref={notesRef}
+          rows={splitMode ? 11 : 5}
+          value={ytTranscript}
+          onChange={(e) => handleTranscriptChange(e.target.value)}
+          placeholder="Paste a transcript or type timestamped notes (e.g. [04:32] Key formula)…"
+          className="pr-control w-full px-3 py-2 text-xs leading-relaxed text-ink"
+        />
+      </label>
+
+      <div className="flex flex-wrap items-center gap-2">
+        <button
+          type="button"
+          onClick={handleAnalyze}
+          className="pr-btn-radius inline-flex items-center gap-1.5 border border-primary bg-primary px-3.5 py-2 text-xs font-semibold text-primary-ink hover:bg-primary-hover cursor-pointer"
+        >
+          <Sparkles className="h-3.5 w-3.5" />
+          <span>Summarize &amp; Cards</span>
+        </button>
+        <button
+          type="button"
+          onClick={handleAskQuickAi}
+          className="pr-btn-radius inline-flex items-center gap-1.5 border border-line bg-surface px-3 py-2 text-xs font-medium text-ink hover:border-line-strong cursor-pointer"
+        >
+          <Sparkles className="h-3.5 w-3.5 text-primary" />
+          <span>Ask {aiName}</span>
+        </button>
+        <button
+          type="button"
+          onClick={onOpenNotebookLM}
+          className="pr-btn-radius inline-flex items-center gap-1.5 border border-line bg-surface px-3 py-2 text-xs text-ink-secondary hover:text-ink cursor-pointer"
+        >
+          <BookOpen className="h-3.5 w-3.5" /> Notes
+        </button>
+        <button
+          type="button"
+          onClick={handleExportVideoMarkdown}
+          className="pr-btn-radius inline-flex items-center gap-1.5 border border-line bg-surface px-3 py-2 text-xs text-ink-secondary hover:text-ink cursor-pointer"
+        >
+          <Download className="h-3.5 w-3.5" /> .md
+        </button>
+        {safeExternalUrl(ytDraft.url) && (
+          <a
+            href={safeExternalUrl(ytDraft.url) || '#'}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="pr-btn-radius inline-flex items-center gap-1.5 border border-line bg-surface px-3 py-2 text-xs text-ink-secondary hover:text-ink"
+          >
+            <ExternalLink className="h-3.5 w-3.5" /> Open
+          </a>
+        )}
+      </div>
+    </div>
+  ) : null;
+
   return (
     <section className="grid grid-cols-1 gap-4 lg:grid-cols-12">
-      <div className={`space-y-4 ${theaterMode ? 'lg:col-span-12' : 'lg:col-span-8'}`}>
-        {/* Focus URL Loader Bar (always fast, zero API key required) */}
-        <div className="pr-panel p-4 space-y-3 sm:p-5">
+      <div className={`space-y-4 ${splitMode ? 'lg:col-span-12' : 'lg:col-span-8'}`}>
+        <div className="pr-panel p-4 space-y-4 sm:p-5">
           <div className="flex flex-wrap items-start justify-between gap-2">
             <div>
               <h2 className="pr-heading-sm text-sm font-bold text-ink">
                 YouTube Focus Player
               </h2>
               <p className="mt-0.5 text-xs text-ink-secondary">
-                Paste any YouTube video, Shorts, or playlist link to watch distraction-free with clickable timestamp notes — 100% free.
+                Watch distraction-free, stamp clickable notes, and turn them into flashcards &amp; Notes sources.
               </p>
             </div>
             {ytDraft && (
               <button
                 type="button"
-                onClick={() => setTheaterMode((v) => !v)}
-                className="pr-btn-radius inline-flex items-center gap-1.5 border border-line bg-surface px-2.5 py-1.5 text-[11px] font-medium text-ink-secondary hover:text-ink cursor-pointer"
+                onClick={() => setSplitMode((v) => !v)}
+                className="pr-pill inline-flex min-h-[32px] items-center gap-1.5 border border-line bg-surface px-3 py-1 text-[11px] font-medium text-ink-secondary hover:text-ink cursor-pointer whitespace-nowrap"
               >
-                {theaterMode ? (
+                {splitMode ? (
                   <>
-                    <Minimize2 className="h-3.5 w-3.5" /> Exit Theater
+                    <Minimize2 className="h-3.5 w-3.5" /> Standard View
                   </>
                 ) : (
                   <>
-                    <Maximize2 className="h-3.5 w-3.5" /> Theater Mode
+                    <Maximize2 className="h-3.5 w-3.5" /> Split Study View
                   </>
                 )}
               </button>
@@ -399,312 +703,147 @@ export function YouTubeStudioTab({
               onKeyDown={(e) => {
                 if (e.key === 'Enter') {
                   e.preventDefault();
-                  void handleLoadUrl();
+                  handleLoadUrl();
                 }
               }}
-              placeholder="Paste a YouTube link here (e.g. https://youtu.be/…)"
+              placeholder='Paste link, ID, or "Title | https://youtu.be/…"'
               className="pr-control flex-1 px-3 py-2 text-sm"
             />
             <button
               type="button"
-              onClick={() => void handleLoadUrl()}
-              disabled={ytFetchingMeta || !ytUrl.trim()}
-              className="pr-btn-radius inline-flex items-center justify-center gap-1.5 border border-primary bg-primary px-4 py-2 text-xs font-semibold text-primary-ink disabled:opacity-50 cursor-pointer whitespace-nowrap"
+              onClick={handleLoadUrl}
+              disabled={!ytUrl.trim()}
+              className="pr-pill inline-flex min-h-[38px] items-center justify-center gap-1.5 bg-primary px-4 py-2 text-xs font-semibold text-primary-ink hover:bg-primary-hover disabled:opacity-50 cursor-pointer whitespace-nowrap"
             >
-              {ytFetchingMeta ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-              ) : (
-                <PlayCircle className="h-3.5 w-3.5" />
-              )}
+              <PlayCircle className="h-3.5 w-3.5" />
               <span>Watch Here</span>
             </button>
           </div>
 
-          {/* Local tip for finding YouTube videos without any cloud API */}
-          <p className="border-t border-line pt-2.5 text-[11px] text-ink-muted">
-            Everything stays local on your device — copy any YouTube link and paste it above to study distraction-free.
-          </p>
+          {!ytDraft && (
+            <div className="grid grid-cols-1 gap-2 rounded-2xl bg-surface-muted/45 p-3.5 text-xs sm:grid-cols-3">
+              <div>
+                <p className="font-semibold text-ink">1. Paste any link</p>
+                <p className="mt-0.5 text-[11px] text-ink-muted">Videos, Shorts, playlists, or `"Title | URL"` — no API key needed.</p>
+              </div>
+              <div>
+                <p className="font-semibold text-ink">2. Stamp notes while watching</p>
+                <p className="mt-0.5 text-[11px] text-ink-muted">Use Split View + stopwatch to create clickable `[mm:ss]` jump pills.</p>
+              </div>
+              <div>
+                <p className="font-semibold text-ink">3. Save &amp; review</p>
+                <p className="mt-0.5 text-[11px] text-ink-muted">Saved videos sync straight into Notes Studio, Q&amp;A, and flashcards.</p>
+              </div>
+            </div>
+          )}
 
-          {ytSearchNote && <p className="text-xs text-ink-muted">{ytSearchNote}</p>}
           {ytNotice && (
             <p className="pr-card border-primary/30 bg-primary-soft/35 px-3 py-2 text-xs text-ink-secondary">
               {ytNotice}
             </p>
           )}
           {ytError && (
-            <p className="pr-card border-alert/40 bg-alert-soft px-3 py-2 text-xs text-alert">
+            <p role="alert" className="pr-card border-alert/40 bg-alert-soft px-3 py-2 text-xs text-alert">
               {ytError}
             </p>
           )}
 
-          {ytSearchResults.length > 0 && (
-            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-              {ytSearchResults.map((res) => (
-                <button
-                  key={res.videoId}
-                  type="button"
-                  onClick={() => selectResult(res)}
-                  className="pr-card flex items-start gap-2.5 bg-canvas p-2 text-left hover:border-primary transition-colors cursor-pointer"
-                >
-                  {offlineShield ? (
-                    <div className="flex h-14 w-24 shrink-0 items-center justify-center rounded-md border border-line bg-surface-muted text-[10px] font-medium text-ink-muted">
-                      Offline
+          {ytDraft && (
+            <div className={`border-t border-line pt-4 ${splitMode ? 'grid grid-cols-1 gap-5 lg:grid-cols-12 lg:items-start' : 'space-y-4'}`}>
+              <div className={`space-y-3 ${splitMode ? 'lg:col-span-7' : ''}`}>
+                {embedUrl &&
+                  (offlineShield ? (
+                    <div className="flex aspect-video flex-col items-center justify-center gap-2 rounded-[var(--radius-card)] border border-line bg-surface-muted/60 px-6 text-center text-xs text-ink-muted">
+                      <p>Video embed paused while Strict Offline Shield is on.</p>
+                      <p className="text-[11px]">You can still edit notes, cues, and flashcards offline below.</p>
                     </div>
                   ) : (
-                    <img
-                      src={res.thumbnailUrl}
-                      alt=""
-                      loading="lazy"
-                      className="h-14 w-24 shrink-0 rounded-md object-cover border border-line"
-                    />
-                  )}
-                  <div className="min-w-0 flex-1">
-                    <p className="line-clamp-2 text-xs font-semibold text-ink">{res.title}</p>
-                    <p className="mt-0.5 truncate text-[11px] text-ink-muted">{res.author}</p>
-                  </div>
-                </button>
-              ))}
-            </div>
-          )}
+                    <div className="overflow-hidden rounded-[var(--radius-card)] border border-line bg-black aspect-video shadow-sm">
+                      <iframe
+                        key={embedUrl}
+                        title={ytTitleEdit || ytDraft.title}
+                        src={embedUrl}
+                        className="h-full w-full"
+                        referrerPolicy="strict-origin-when-cross-origin"
+                        allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+                        allowFullScreen
+                      />
+                    </div>
+                  ))}
 
-          {ytDraft && (
-            <div className="space-y-4 border-t border-line pt-4">
-              {embedUrl && (
-                offlineShield ? (
-                  <div className="flex aspect-video items-center justify-center rounded-[var(--radius-card)] border border-line bg-surface-muted/60 px-6 text-center text-xs text-ink-muted">
-                    Video preview paused while Strict Offline Shield is on.
-                  </div>
-                ) : (
-                  <div className="overflow-hidden rounded-[var(--radius-card)] border border-line bg-black aspect-video shadow-sm">
-                    <iframe
-                      key={embedUrl}
-                      title={ytDraft.title}
-                      src={embedUrl}
-                      className="h-full w-full"
-                      allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
-                      allowFullScreen
-                    />
-                  </div>
-                )
-              )}
-
-              <div className="flex flex-wrap items-start justify-between gap-2">
-                <div className="min-w-0 flex-1">
-                  <h3 className="text-base font-semibold text-ink">{ytDraft.title}</h3>
-                  <p className="text-xs text-ink-secondary">{ytDraft.author}</p>
-                </div>
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() =>
-                      addYouTubeSource({
-                        videoId: ytDraft.videoId,
-                        url: ytDraft.url,
-                        title: ytChapter.trim() && ytDraft.title.startsWith('YouTube Video (')
-                          ? ytChapter.trim()
-                          : ytDraft.title,
-                        author: ytDraft.author,
-                        thumbnailUrl: ytDraft.thumbnailUrl,
-                        subject: ytSubject,
-                        chapter: ytChapter.trim() || ytDraft.title,
-                        userNotes: ytTranscript.trim(),
-                        summary: ytDraft.summary,
-                        keyConcepts: ytDraft.keyConcepts,
-                        actionPlan: ytDraft.actionPlan,
-                        notebookNotes: ytDraft.notebookNotes,
-                        flashcards: ytDraft.flashcards,
-                        citations: ytDraft.citations,
-                        watched: false,
-                      })
-                    }
-                    className="pr-btn-radius inline-flex items-center gap-1.5 border border-primary bg-primary-soft px-3 py-1.5 text-xs font-semibold text-primary hover:bg-primary hover:text-primary-ink cursor-pointer"
-                  >
-                    {isSaved ? (
-                      <CheckCircle2 className="h-3.5 w-3.5 text-recovery" />
-                    ) : (
-                      <Plus className="h-3.5 w-3.5" />
-                    )}
-                    <span>{isSaved ? 'Update Saved' : 'Save to Library'}</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const blocks = getExecutionBlocks(state.settings);
-                      const firstFocus = blocks.find((b) => !b.isRecovery) ?? blocks[0];
-                      if (!firstFocus) return;
-                      startTimer(firstFocus.id);
-                      showToast(`Focus timer started for ${firstFocus.title}.`, 'success', {
-                        label: 'Open Today',
-                        onClick: () => setActiveTab('today'),
-                      });
-                    }}
-                    className="pr-btn-radius inline-flex items-center gap-1.5 border border-line bg-surface px-3 py-1.5 text-xs font-medium text-ink hover:border-line-strong cursor-pointer"
-                  >
-                    <Timer className="h-3.5 w-3.5 text-primary" /> Start Timer
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      addPwLecture(selectedDate, {
-                        subject: ytSubject,
-                        chapter: ytChapter.trim() || 'YouTube Lecture',
-                        topic: ytDraft.title,
-                        durationMin: ws.defaultSessionDurationMin || 60,
-                        track: 'main12',
-                        notesRevised: false,
-                        dppSolved: false,
-                      })
-                    }
-                    className="pr-btn-radius inline-flex items-center gap-1.5 border border-line bg-surface px-3 py-1.5 text-xs font-medium text-ink hover:border-line-strong cursor-pointer"
-                  >
-                    <CheckCircle2 className="h-3.5 w-3.5 text-recovery" /> Log Session
-                  </button>
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                <label className="space-y-1 text-xs text-ink-secondary">
-                  <span>Subject / Category</span>
-                  <select
-                    value={ytSubject}
-                    onChange={(e) => setYtSubject(e.target.value)}
-                    className="pr-control w-full px-3 py-2 text-xs"
-                  >
-                    {subjects.map((sub) => (
-                      <option key={sub} value={sub}>
-                        {sub}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <label className="space-y-1 text-xs text-ink-secondary">
-                  <span>Title / Chapter Tag</span>
-                  <input
-                    value={ytChapter}
-                    onChange={(e) => setYtChapter(e.target.value)}
-                    placeholder="e.g. Topic Name — Key Concepts"
-                    className="pr-control w-full px-3 py-2 text-xs"
-                  />
-                </label>
-              </div>
-
-              {/* Quick Timestamp Marker Builder */}
-              <div className="pr-card bg-canvas p-3 space-y-2.5">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <p className="inline-flex items-center gap-1.5 text-xs font-semibold text-ink">
-                    <Clock className="h-3.5 w-3.5 text-primary" />
-                    Clickable Timestamp Jump Notes
-                  </p>
-                  <span className="text-[10px] text-ink-muted">
-                    Write <code className="font-mono">[04:32] formula</code> to create jump pills
-                  </span>
-                </div>
-
-                <div className="flex flex-col gap-2 sm:flex-row">
-                  <input
-                    value={stampInput}
-                    onChange={(e) => setStampInput(e.target.value)}
-                    placeholder="mm:ss"
-                    aria-label="Timestamp"
-                    className="pr-control w-full sm:w-24 px-2.5 py-1.5 font-mono text-xs"
-                  />
-                  <input
-                    value={stampText}
-                    onChange={(e) => setStampText(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter') {
-                        e.preventDefault();
-                        handleAddTimestampLine();
-                      }
-                    }}
-                    placeholder="Note at this timestamp (e.g. Key derivation)…"
-                    className="pr-control flex-1 px-2.5 py-1.5 text-xs"
-                  />
-                  <button
-                    type="button"
-                    onClick={handleAddTimestampLine}
-                    className="pr-btn-radius inline-flex items-center justify-center gap-1 border border-line bg-surface px-3 py-1.5 text-xs font-medium text-ink hover:border-primary cursor-pointer whitespace-nowrap"
-                  >
-                    <Plus className="h-3 w-3" /> Stamp
-                  </button>
-                </div>
-
-                {timestampCues.length > 0 && (
-                  <div className="flex flex-wrap gap-1.5">
-                    {timestampCues.map((cue) => (
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={handleSaveCurrent}
+                      className="pr-pill inline-flex min-h-[34px] items-center gap-1.5 border border-primary bg-primary-soft px-3.5 py-1 text-xs font-semibold text-primary hover:bg-primary hover:text-primary-ink cursor-pointer"
+                    >
+                      {isSaved ? (
+                        <CheckCircle2 className="h-3.5 w-3.5 text-recovery" />
+                      ) : (
+                        <Plus className="h-3.5 w-3.5" />
+                      )}
+                      <span>{isSaved ? 'Saved ✓' : 'Save to Library'}</span>
+                    </button>
+                    {savedEntry && (
                       <button
-                        key={cue.seconds}
                         type="button"
-                        onClick={() => handleJumpTo(cue.seconds)}
-                        className="pr-pill inline-flex items-center gap-1.5 border border-primary/40 bg-primary-soft/50 px-2.5 py-1 text-[11px] font-medium text-ink hover:border-primary cursor-pointer"
+                        onClick={() => toggleYouTubeWatched(savedEntry.id)}
+                        className={`pr-pill inline-flex min-h-[34px] items-center gap-1.5 border px-3 py-1 text-xs font-medium cursor-pointer ${
+                          savedEntry.watched
+                            ? 'border-recovery/40 bg-recovery/10 text-recovery'
+                            : 'border-line bg-surface text-ink-secondary hover:text-ink'
+                        }`}
                       >
-                        <Play className="h-2.5 w-2.5 text-primary fill-current" />
-                        <span className="font-mono text-primary">{cue.label}</span>
-                        <span className="max-w-[160px] truncate text-ink-secondary">
-                          {cue.snippet}
-                        </span>
+                        <CheckCircle2 className="h-3.5 w-3.5" />
+                        <span>{savedEntry.watched ? 'Watched' : 'Mark watched'}</span>
                       </button>
-                    ))}
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const blocks = getExecutionBlocks(state.settings);
+                        const firstFocus = blocks.find((b) => !b.isRecovery) ?? blocks[0];
+                        if (!firstFocus) return;
+                        startTimer(firstFocus.id);
+                        showToast(`Focus timer started for ${firstFocus.title}.`, 'success', {
+                          label: 'Open Today',
+                          onClick: () => setActiveTab('today'),
+                        });
+                      }}
+                      className="pr-pill inline-flex min-h-[34px] items-center gap-1.5 border border-line bg-surface px-3 py-1 text-xs font-medium text-ink hover:border-line-strong cursor-pointer"
+                    >
+                      <Timer className="h-3.5 w-3.5 text-primary" /> Focus Timer
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        addPwLecture(selectedDate, {
+                          subject: ytSubject,
+                          chapter: ytChapter.trim() || ytTitleEdit.trim() || 'YouTube Study',
+                          topic: ytTitleEdit.trim() || ytDraft.title,
+                          durationMin: Math.max(
+                            5,
+                            watchSec >= 300 ? Math.round(watchSec / 60) : ws.defaultSessionDurationMin || 45
+                          ),
+                          track: 'main12',
+                          notesRevised: Boolean(ytTranscript.trim()),
+                          dppSolved: false,
+                        })
+                      }
+                      className="pr-pill inline-flex min-h-[34px] items-center gap-1.5 border border-line bg-surface px-3 py-1 text-xs font-medium text-ink hover:border-line-strong cursor-pointer"
+                    >
+                      <CheckCircle2 className="h-3.5 w-3.5 text-recovery" />
+                      <span>Log {watchSec >= 300 ? `${Math.round(watchSec / 60)}m` : 'Session'}</span>
+                    </button>
                   </div>
-                )}
+                </div>
               </div>
 
-              <label className="block space-y-1 text-xs text-ink-secondary">
-                <span>Your Notes or Transcript (auto-synced to Notes &amp; Local AI)</span>
-                <textarea
-                  rows={5}
-                  value={ytTranscript}
-                  onChange={(e) => {
-                    setYtTranscript(e.target.value);
-                    if (activeLibraryId) {
-                      updateYouTubeSource(activeLibraryId, { userNotes: e.target.value });
-                    }
-                  }}
-                  placeholder="Paste transcript text or write timestamped takeaways here…"
-                  className="pr-control w-full px-3 py-2 text-xs leading-relaxed"
-                />
-              </label>
-
-              <div className="flex flex-wrap items-center gap-2">
-                <button
-                  type="button"
-                  onClick={handleAnalyze}
-                  disabled={ytAnalyzing}
-                  className="pr-btn-radius inline-flex items-center gap-1.5 border border-primary bg-primary px-3.5 py-2 text-xs font-semibold text-primary-ink disabled:opacity-50 cursor-pointer"
-                >
-                  <Sparkles className="h-3.5 w-3.5" />
-                  <span>Local Summary &amp; Cards</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={onOpenNotebookLM}
-                  className="pr-btn-radius inline-flex items-center gap-1.5 border border-line bg-surface px-3 py-2 text-xs text-ink-secondary hover:text-ink cursor-pointer"
-                >
-                  <BookOpen className="h-3.5 w-3.5" /> Notes
-                </button>
-                {onOpenOpenJarvis && (
-                  <button
-                    type="button"
-                    onClick={onOpenOpenJarvis}
-                    className="pr-btn-radius inline-flex items-center gap-1.5 border border-line bg-surface px-3 py-2 text-xs text-ink-secondary hover:text-ink cursor-pointer"
-                  >
-                    <Cpu className="h-3.5 w-3.5" /> Local AI
-                  </button>
-                )}
-                {safeExternalUrl(ytDraft.url) && (
-                  <a
-                    href={safeExternalUrl(ytDraft.url) || '#'}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="pr-btn-radius inline-flex items-center gap-1.5 border border-line bg-surface px-3 py-2 text-xs text-ink-secondary hover:text-ink"
-                  >
-                    <ExternalLink className="h-3.5 w-3.5" /> YouTube
-                  </a>
-                )}
-              </div>
+              <div className={splitMode ? 'lg:col-span-5' : ''}>{notesPane}</div>
 
               {(ytDraft.summary || ytDraft.keyConcepts.length > 0) && (
-                <div className="pr-card bg-canvas p-4 space-y-4">
+                <div className={`pr-card bg-canvas p-4 space-y-4 ${splitMode ? 'lg:col-span-12' : ''}`}>
                   <div>
                     <p className="text-xs font-semibold text-ink">Summary</p>
                     <SimpleMarkdown
@@ -715,21 +854,16 @@ export function YouTubeStudioTab({
                   {ytDraft.keyConcepts.length > 0 && (
                     <div>
                       <p className="text-xs font-semibold text-ink">Key Concepts</p>
-                      <ul className="mt-1.5 list-disc space-y-1 pl-5 text-xs text-ink-secondary">
+                      <div className="mt-1.5 flex flex-wrap gap-1.5">
                         {ytDraft.keyConcepts.map((c, i) => (
-                          <li key={i}>{c}</li>
+                          <span
+                            key={i}
+                            className="pr-pill border border-line bg-surface px-2.5 py-0.5 text-[11px] text-ink-secondary"
+                          >
+                            {c}
+                          </span>
                         ))}
-                      </ul>
-                    </div>
-                  )}
-                  {ytDraft.actionPlan.length > 0 && (
-                    <div>
-                      <p className="text-xs font-semibold text-ink">Action Plan</p>
-                      <ol className="mt-1.5 list-decimal space-y-1 pl-5 text-xs text-ink-secondary">
-                        {ytDraft.actionPlan.map((step, i) => (
-                          <li key={i}>{step}</li>
-                        ))}
-                      </ol>
+                      </div>
                     </div>
                   )}
                   {ytDraft.flashcards.length > 0 && (
@@ -747,7 +881,7 @@ export function YouTubeStudioTab({
                             ytDraft.flashcards.forEach((fc) =>
                               addGrillCard({
                                 subject: ytSubject || subjects[0],
-                                chapter: ytChapter.trim() || ytDraft.title,
+                                chapter: ytChapter.trim() || ytTitleEdit.trim() || ytDraft.title,
                                 level: fc.level || level,
                                 question: fc.question,
                                 answer: fc.answer,
@@ -760,7 +894,7 @@ export function YouTubeStudioTab({
                               'success'
                             );
                           }}
-                          className="pr-btn-radius inline-flex items-center gap-1 border border-primary bg-primary-soft px-2.5 py-1 text-[11px] font-medium text-primary hover:bg-primary hover:text-primary-ink disabled:opacity-60 cursor-pointer"
+                          className="pr-pill inline-flex items-center gap-1 border border-primary bg-primary-soft px-3 py-1 text-[11px] font-medium text-primary hover:bg-primary hover:text-primary-ink disabled:opacity-60 cursor-pointer"
                         >
                           {ytCardsSentFor === ytDraft.videoId ? (
                             <>
@@ -783,26 +917,6 @@ export function YouTubeStudioTab({
                       </div>
                     </div>
                   )}
-                  {ytDraft.notebookNotes && (
-                    <div className="border-t border-line pt-3 space-y-2">
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <p className="text-xs font-semibold text-ink">Notes / Local AI Summary</p>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            void copyText('yt-nb', ytDraft.notebookNotes, 'Notes copied.')
-                          }
-                          className="inline-flex items-center gap-1 text-[11px] font-medium text-primary cursor-pointer"
-                        >
-                          <Copy className="h-3 w-3" />
-                          {copiedKey === 'yt-nb' ? 'Copied' : 'Copy'}
-                        </button>
-                      </div>
-                      <pre className="pr-control max-h-48 overflow-y-auto whitespace-pre-wrap p-3 font-sans text-xs text-ink-secondary">
-                        {ytDraft.notebookNotes}
-                      </pre>
-                    </div>
-                  )}
                 </div>
               )}
             </div>
@@ -811,11 +925,11 @@ export function YouTubeStudioTab({
       </div>
 
       {/* Library Sidebar */}
-      <div className={`pr-panel p-4 space-y-3 ${theaterMode ? 'lg:col-span-12' : 'lg:col-span-4'}`}>
+      <div className={`pr-panel p-4 space-y-3 ${splitMode ? 'lg:col-span-12' : 'lg:col-span-4'}`}>
         <div className="space-y-2">
           <div className="flex items-baseline justify-between gap-2">
             <h3 className="pr-heading-sm text-sm font-bold text-ink">
-              Video Library ({youtubeSources.length})
+              Library ({youtubeSources.length})
             </h3>
             {youtubeSources.length > 0 && (
               <span className="text-[11px] tabular-nums text-ink-muted">
@@ -838,7 +952,7 @@ export function YouTubeStudioTab({
             <input
               value={ytLibSearch}
               onChange={(e) => setYtLibSearch(e.target.value)}
-              placeholder="Filter saved videos…"
+              placeholder="Search titles or notes…"
               className="pr-control w-full px-2.5 py-1.5 text-xs"
             />
             <div className="flex flex-wrap items-center gap-1">
@@ -875,16 +989,15 @@ export function YouTubeStudioTab({
 
         {youtubeSources.length === 0 ? (
           <p className="pr-card bg-canvas p-4 text-xs leading-relaxed text-ink-secondary">
-            No videos saved yet. Paste any YouTube link on the left and click{' '}
-            <strong className="text-ink">Save to Library</strong> — saved videos automatically become grounded sources inside{' '}
-            <strong className="text-ink">Notes</strong> and <strong className="text-ink">Local AI</strong>.
+            No saved videos yet. Paste a link and tap <strong className="text-ink">Save to Library</strong> so it stays searchable and automatically feeds into <strong className="text-ink">Notes</strong>.
           </p>
         ) : visibleLibrary.length === 0 ? (
-          <p className="py-4 text-center text-xs text-ink-muted">No matching saved videos.</p>
+          <p className="py-4 text-center text-xs text-ink-muted">No matching videos.</p>
         ) : (
-          <div className="space-y-2.5 max-h-[640px] overflow-y-auto pr-1 pr-scroll-subtle">
+          <div className={`gap-2.5 max-h-[640px] overflow-y-auto pr-1 pr-scroll-subtle ${splitMode ? 'grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3' : 'space-y-2.5'}`}>
             {visibleLibrary.map((vid) => {
               const selected = activeLibraryId === vid.id;
+              const cueCount = extractTimestampsFromNotes(vid.userNotes || '').length;
               return (
                 <div
                   key={vid.id}
@@ -912,7 +1025,11 @@ export function YouTubeStudioTab({
                     <div className="min-w-0 flex-1">
                       <p className="line-clamp-2 text-xs font-semibold text-ink">{vid.title}</p>
                       <p className="mt-0.5 truncate text-[11px] text-ink-muted">
-                        {vid.subject} · {vid.author}
+                        {vid.subject}
+                        {cueCount > 0 ? ` · ${cueCount} cues` : ''}
+                        {vid.lastTimestampSec && vid.lastTimestampSec > 0
+                          ? ` · ${formatSecondsToTimestamp(vid.lastTimestampSec)}`
+                          : ''}
                       </p>
                     </div>
                   </button>
@@ -942,7 +1059,7 @@ export function YouTubeStudioTab({
                       </button>
                       <button
                         type="button"
-                        onClick={() => deleteYouTubeSource(vid.id)}
+                        onClick={() => handleDeleteSaved(vid)}
                         aria-label={`Delete ${vid.title}`}
                         className="text-ink-muted hover:text-alert cursor-pointer"
                       >

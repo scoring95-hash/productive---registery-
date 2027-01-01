@@ -829,7 +829,7 @@ export function PrivacySettingsPanel({ onLockNow }: PrivacySettingsPanelProps) {
         <div className="px-4 py-3">
           <p className="text-xs font-semibold text-ink">No Accounts or Tracking</p>
           <p className="mt-0.5 text-[11px] leading-relaxed text-ink-muted">
-            Zero cloud sync, zero analytics, zero external fonts, and strict CSP + no-referrer headers.
+            Zero cloud sync, zero analytics, zero external fonts, and strict CSP + origin-only referrer headers.
           </p>
         </div>
         <div className="px-4 py-3">

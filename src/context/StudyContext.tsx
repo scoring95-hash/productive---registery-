@@ -209,7 +209,7 @@ interface StudyContextValue {
   deleteGrillCard: (id: string) => void;
 
   // YouTube Study Library & Freefall AI Action Runner
-  addYouTubeSource: (entry: Omit<YouTubeSource, 'id' | 'createdAt'>) => void;
+  addYouTubeSource: (entry: Omit<YouTubeSource, 'id' | 'createdAt'>) => string;
   updateYouTubeSource: (id: string, partial: Partial<YouTubeSource>) => void;
   toggleYouTubeWatched: (id: string) => void;
   deleteYouTubeSource: (id: string) => void;
@@ -1818,23 +1818,35 @@ export function StudyProvider({ children }: { children: React.ReactNode }) {
   );
 
   const addYouTubeSource = useCallback(
-    (entry: Omit<YouTubeSource, 'id' | 'createdAt'>) => {
+    (entry: Omit<YouTubeSource, 'id' | 'createdAt'>): string => {
+      const existing = (latestStateRef.current.youtubeSources ?? []).find(
+        (x) => x.videoId === entry.videoId
+      );
+      const savedId = existing ? existing.id : makeId('yt');
       const item: YouTubeSource = {
         ...entry,
-        id: makeId('yt'),
-        createdAt: new Date().toISOString(),
+        id: savedId,
+        createdAt: existing ? existing.createdAt : new Date().toISOString(),
+        watched: existing ? existing.watched : entry.watched,
+        lastTimestampSec: entry.lastTimestampSec ?? existing?.lastTimestampSec,
       };
       setState((prev) => {
         const list = prev.youtubeSources ?? [];
         const existingIdx = list.findIndex((x) => x.videoId === item.videoId);
         if (existingIdx >= 0) {
           const updated = [...list];
-          updated[existingIdx] = { ...updated[existingIdx], ...entry };
+          updated[existingIdx] = {
+            ...updated[existingIdx],
+            ...entry,
+            watched: updated[existingIdx].watched,
+            lastTimestampSec: entry.lastTimestampSec ?? updated[existingIdx].lastTimestampSec,
+          };
           return { ...prev, youtubeSources: updated };
         }
         return { ...prev, youtubeSources: [item, ...list] };
       });
-      showToast('Saved to YouTube Study Library.', 'success');
+      showToast(existing ? 'Updated saved video.' : 'Saved to YouTube Library.', 'success');
+      return savedId;
     },
     [showToast]
   );
