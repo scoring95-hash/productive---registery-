@@ -372,8 +372,8 @@ export function PrivacySettingsPanel({ onLockNow }: PrivacySettingsPanelProps) {
             }`}
           >
             <span
-              className={`inline-block h-4 w-4 rounded-full bg-white shadow-xs transition-transform ${
-                prefs.discreetMode ? 'translate-x-6' : 'translate-x-1'
+              className={`inline-block h-4 w-4 rounded-full shadow-xs transition-transform ${
+                prefs.discreetMode ? 'translate-x-6 bg-primary-ink' : 'translate-x-1 bg-ink'
               }`}
             />
           </button>
@@ -408,8 +408,8 @@ export function PrivacySettingsPanel({ onLockNow }: PrivacySettingsPanelProps) {
             }`}
           >
             <span
-              className={`inline-block h-4 w-4 rounded-full bg-white shadow-xs transition-transform ${
-                prefs.strictOffline ? 'translate-x-6' : 'translate-x-1'
+              className={`inline-block h-4 w-4 rounded-full shadow-xs transition-transform ${
+                prefs.strictOffline ? 'translate-x-6 bg-primary-ink' : 'translate-x-1 bg-ink'
               }`}
             />
           </button>

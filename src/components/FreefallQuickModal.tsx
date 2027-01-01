@@ -440,7 +440,7 @@ export function FreefallQuickModal({
   const handleUiAction = (act: LocalUiAction) => {
     if (act.kind === 'setTheme' && act.theme) {
       setTheme(act.theme);
-      showToast(act.theme === 'night' ? 'Switched to Soft Charcoal.' : 'Switched to Minimal Studio.', 'info');
+      showToast(act.theme === 'night' ? 'Switched to Obsidian & Champagne.' : 'Switched to Gallery Pearl.', 'info');
     } else if (act.kind === 'toggleDiscreet') {
       const next = !getPrivacyPrefs().discreetMode;
       updatePrivacyPrefs({ discreetMode: next });

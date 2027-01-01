@@ -724,11 +724,23 @@ export function YouTubeStudioTab({
             <div className="grid grid-cols-1 gap-2 rounded-2xl bg-surface-muted/45 p-3.5 text-xs sm:grid-cols-3">
               <div>
                 <p className="font-semibold text-ink">1. Paste any link</p>
-                <p className="mt-0.5 text-[11px] text-ink-muted">Videos, Shorts, playlists, or `"Title | URL"` — no API key needed.</p>
+                <p className="mt-0.5 text-[11px] text-ink-muted">
+                  Videos, Shorts, playlists, or{' '}
+                  <code className="rounded bg-surface-muted px-1 py-0.5 font-mono text-[10px] text-ink-secondary">
+                    Title | URL
+                  </code>{' '}
+                  — no API key needed.
+                </p>
               </div>
               <div>
                 <p className="font-semibold text-ink">2. Stamp notes while watching</p>
-                <p className="mt-0.5 text-[11px] text-ink-muted">Use Split View + stopwatch to create clickable `[mm:ss]` jump pills.</p>
+                <p className="mt-0.5 text-[11px] text-ink-muted">
+                  Use Split View + stopwatch to create clickable{' '}
+                  <code className="rounded bg-surface-muted px-1 py-0.5 font-mono text-[10px] text-ink-secondary">
+                    [mm:ss]
+                  </code>{' '}
+                  jump pills.
+                </p>
               </div>
               <div>
                 <p className="font-semibold text-ink">3. Save &amp; review</p>

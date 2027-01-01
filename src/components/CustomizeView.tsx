@@ -255,7 +255,7 @@ export function CustomizeView() {
   const dark = isDarkTheme(activeTheme);
   const returnLightThemeId = normalizeThemeId(state.settings.lastLightTheme || 'calm');
   const returnLightName =
-    THEMES.find((item) => item.id === returnLightThemeId)?.name || 'Minimal Studio';
+    THEMES.find((item) => item.id === returnLightThemeId)?.name || 'Gallery Pearl';
   const activeThemeName =
     THEMES.find((t) => t.id === activeTheme)?.name || activeTheme;
 
@@ -481,7 +481,7 @@ export function CustomizeView() {
             title={
               dark
                 ? `Shift back to ${returnLightName}`
-                : 'Shift directly to Obsidian Gold dark mode'
+                : 'Shift directly to Obsidian & Champagne'
             }
             className="pr-pill inline-flex min-h-[38px] w-fit items-center gap-2 border border-line bg-surface px-4 py-1.5 text-xs font-medium text-ink shadow-xs transition-colors hover:border-line-strong hover:bg-surface-muted cursor-pointer"
           >
@@ -503,7 +503,7 @@ export function CustomizeView() {
         <div
           role="tablist"
           aria-label="Customization sections"
-          className="pr-scroll-x inline-flex max-w-full items-center gap-0.5 rounded-full bg-surface-muted/85 p-1"
+          className="pr-scroll-x inline-flex max-w-full items-center gap-0.5 rounded-full border border-line/65 bg-surface-muted/65 p-1"
         >
           {SECTION_TABS.map((tab) => {
             const active = section === tab.id;
@@ -514,10 +514,10 @@ export function CustomizeView() {
                 role="tab"
                 aria-selected={active}
                 onClick={() => setSection(tab.id)}
-                className={`pr-pill min-h-[34px] shrink-0 px-3.5 py-1.5 text-xs whitespace-nowrap transition-all duration-150 cursor-pointer ${
+                className={`pr-pill min-h-[34px] shrink-0 px-3.5 py-1.5 text-xs whitespace-nowrap cursor-pointer ${
                   active
-                    ? 'bg-surface font-semibold text-ink shadow-xs'
-                    : 'font-medium text-ink-muted hover:text-ink'
+                    ? 'bg-surface font-semibold text-ink shadow-xs ring-1 ring-primary/40'
+                    : 'font-medium text-ink-secondary hover:text-ink'
                 }`}
               >
                 {tab.label}
@@ -532,9 +532,9 @@ export function CustomizeView() {
         <section className="pr-panel p-4 space-y-5 sm:p-6">
           <div className="flex flex-wrap items-baseline justify-between gap-2">
             <div>
-              <h2 className="pr-heading-sm text-base font-bold text-ink">Themes</h2>
+              <h2 className="pr-heading-sm text-base font-bold text-ink">Editions &amp; Themes</h2>
               <p className="mt-0.5 text-xs text-ink-secondary">
-                Three light and three dark palettes tuned for calm, long sessions — click the active theme again to shift between light and dark.
+                Obsidian &amp; Champagne leads six harmonized editions — three dark and three light — all sharing the same architectural geometry. Click the active edition again to toggle light &amp; dark.
               </p>
             </div>
             <span className="text-xs font-medium text-ink-muted tabular-nums">
@@ -568,60 +568,64 @@ export function CustomizeView() {
                     selected
                       ? tileIsDark
                         ? `Shift back to ${returnLightName}`
-                        : 'Shift directly to Obsidian Gold dark mode'
+                        : 'Shift directly to Obsidian & Champagne'
                       : `Switch to ${t.name}`
                   }
-                  className={`group flex flex-col overflow-hidden rounded-2xl p-0 text-left transition-all duration-200 hover:-translate-y-0.5 active:scale-[0.99] cursor-pointer ${
+                  className={`group flex flex-col overflow-hidden rounded-2xl p-0 text-left transition-all duration-200 hover:-translate-y-0.5 cursor-pointer ${
                     selected
                       ? 'bg-surface ring-2 ring-primary shadow-md'
                       : 'bg-surface ring-1 ring-line/75 hover:ring-line-strong hover:shadow-md'
                   }`}
                 >
-                  {/* Miniature live workspace preview */}
+                  {/* Miniature live workspace preview: floating top bar + full-width canvas */}
                   <div
-                    className="relative h-28 w-full overflow-hidden border-b p-3.5 transition-transform duration-300"
+                    className="relative flex h-28 w-full flex-col gap-2 overflow-hidden border-b p-3 transition-transform duration-300"
                     style={{
                       backgroundColor: p.canvas,
-                      backgroundImage: `radial-gradient(85% 95% at 10% 0%, ${p.ambient} 0%, transparent 72%)`,
+                      backgroundImage: `radial-gradient(85% 95% at 50% -10%, ${p.ambient} 0%, transparent 72%)`,
                       borderColor: p.border,
                     }}
                     aria-hidden="true"
                   >
-                    <div className="flex h-full gap-2.5">
-                      {/* Mini sidebar rail */}
-                      <div
-                        className="flex w-8 shrink-0 flex-col items-center gap-1.5 rounded-lg border py-2"
-                        style={{
-                          backgroundColor: p.surface,
-                          borderColor: p.border,
-                        }}
-                      >
+                    {/* Mini floating top navigation capsule */}
+                    <div
+                      className="flex h-6 w-full shrink-0 items-center justify-between gap-2 rounded-lg border px-2"
+                      style={{
+                        backgroundColor: p.surface,
+                        borderColor: p.border,
+                      }}
+                    >
+                      <span
+                        className="h-2.5 w-2.5 rounded-[4px]"
+                        style={{ backgroundColor: p.primary }}
+                      />
+                      <div className="flex items-center gap-1">
                         <span
-                          className="h-2.5 w-2.5 rounded-full"
+                          className="h-1.5 w-5 rounded-full opacity-90"
                           style={{ backgroundColor: p.primary }}
                         />
                         <span
-                          className="h-1 w-4 rounded-full opacity-35"
+                          className="h-1.5 w-4 rounded-full opacity-25"
                           style={{ backgroundColor: p.ink }}
                         />
                         <span
-                          className="h-1 w-4 rounded-full opacity-20"
+                          className="h-1.5 w-4 rounded-full opacity-25"
                           style={{ backgroundColor: p.ink }}
-                        />
-                        <span
-                          className="mt-auto h-1 w-3 rounded-full"
-                          style={{ backgroundColor: p.accent }}
                         />
                       </div>
+                      <span
+                        className="h-2.5 w-5 rounded-full"
+                        style={{ backgroundColor: p.primary }}
+                      />
+                    </div>
 
-                      {/* Mini main grid */}
-                      <div className="flex min-w-0 flex-1 flex-col gap-1.5">
-                        {/* Mini header bar */}
-                        <div className="flex items-center justify-between gap-2 px-0.5">
-                          <span
-                            className="h-1.5 w-14 rounded-full opacity-75"
-                            style={{ backgroundColor: p.ink }}
-                          />
+                    {/* Mini full-width main grid */}
+                    <div className="flex min-w-0 flex-1 flex-col gap-1.5">
+                      <div className="flex items-center justify-between gap-2 px-0.5">
+                        <span
+                          className="h-1.5 w-14 rounded-full opacity-75"
+                          style={{ backgroundColor: p.ink }}
+                        />
                           <div className="flex items-center gap-1">
                             <span
                               className="h-2 w-2 rounded-full"
@@ -684,7 +688,6 @@ export function CustomizeView() {
                           </div>
                         </div>
                       </div>
-                    </div>
 
                     {/* Selected check badge pinned softly inside preview */}
                     {selected && (

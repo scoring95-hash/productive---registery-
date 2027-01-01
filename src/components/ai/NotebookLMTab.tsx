@@ -989,7 +989,15 @@ export function NotebookLMTab({
               </div>
             )}
             <p className="text-[10px] leading-relaxed text-ink-muted">
-              Click any source name to read or edit it. Checked numbers `[1]`, `[2]` match Q&amp;A citations exactly.
+              Click any source name to read or edit it. Checked numbers{' '}
+              <code className="rounded bg-surface-muted px-1 py-0.5 font-mono text-[10px] text-ink-secondary">
+                [1]
+              </code>
+              ,{' '}
+              <code className="rounded bg-surface-muted px-1 py-0.5 font-mono text-[10px] text-ink-secondary">
+                [2]
+              </code>{' '}
+              match Q&amp;A citations exactly.
             </p>
           </aside>
 
