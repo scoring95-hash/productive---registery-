@@ -301,6 +301,123 @@ const WORKSPACE_TOOLS = [
       required: ['minutes', 'mode'],
     },
   },
+  {
+    type: 'function' as const,
+    name: 'rescheduleTask',
+    description: 'Move an incomplete scheduled task to another date (such as an off/recharge day) and slot.',
+    parameters: {
+      type: 'object',
+      properties: {
+        taskId: { type: 'string' },
+        titleMatch: { type: 'string' },
+        toDate: { type: 'string', description: 'YYYY-MM-DD' },
+        toSlot: { type: 'string' },
+      },
+      required: ['toDate'],
+    },
+  },
+  {
+    type: 'function' as const,
+    name: 'completeTask',
+    description: 'Mark a scheduled task as done.',
+    parameters: {
+      type: 'object',
+      properties: { taskId: { type: 'string' }, titleMatch: { type: 'string' } },
+    },
+  },
+  {
+    type: 'function' as const,
+    name: 'completeGoal',
+    description: 'Mark a daily, weekly, or monthly goal as completed.',
+    parameters: {
+      type: 'object',
+      properties: { goalId: { type: 'string' }, titleMatch: { type: 'string' } },
+    },
+  },
+  {
+    type: 'function' as const,
+    name: 'updateChapterStatus',
+    description: 'Update the status of a syllabus/roadmap chapter.',
+    parameters: {
+      type: 'object',
+      properties: {
+        chapterId: { type: 'string' },
+        titleMatch: { type: 'string' },
+        status: { type: 'string', enum: ['Done', 'Needs Practice', 'Priority Pending', 'Backlog'] },
+      },
+      required: ['status'],
+    },
+  },
+  {
+    type: 'function' as const,
+    name: 'addRechargeDate',
+    description: 'Protect a date as an off/recharge day.',
+    parameters: {
+      type: 'object',
+      properties: { date: { type: 'string', description: 'YYYY-MM-DD' } },
+      required: ['date'],
+    },
+  },
+  {
+    type: 'function' as const,
+    name: 'generateErrorFlashcards',
+    description: 'Convert open Error Log mistakes into Grill Me active-recall flashcards.',
+    parameters: {
+      type: 'object',
+      properties: { limit: { type: 'number' } },
+    },
+  },
+  {
+    type: 'function' as const,
+    name: 'startFocusTimer',
+    description: 'Start the live focus session timer.',
+    parameters: {
+      type: 'object',
+      properties: { slot: { type: 'string' } },
+    },
+  },
+  {
+    type: 'function' as const,
+    name: 'pauseFocusTimer',
+    description: 'Pause the active focus session timer.',
+    parameters: { type: 'object', properties: {} },
+  },
+  {
+    type: 'function' as const,
+    name: 'navigateToTab',
+    description: 'Switch the UI to another tab.',
+    parameters: {
+      type: 'object',
+      properties: {
+        tab: { type: 'string', enum: ['overview', 'today', 'syllabus', 'tests', 'grill', 'ai', 'customize'] },
+      },
+      required: ['tab'],
+    },
+  },
+  {
+    type: 'function' as const,
+    name: 'setAppTheme',
+    description: 'Switch the app color theme.',
+    parameters: {
+      type: 'object',
+      properties: {
+        theme: { type: 'string', enum: ['calm', 'paper', 'night', 'cyan', 'magenta', 'lime'] },
+      },
+      required: ['theme'],
+    },
+  },
+  {
+    type: 'function' as const,
+    name: 'setDepthMode',
+    description: 'Switch the 3D depth intensity across the UI.',
+    parameters: {
+      type: 'object',
+      properties: {
+        depth: { type: 'string', enum: ['sculpted', 'immersive', 'flat'] },
+      },
+      required: ['depth'],
+    },
+  },
 ];
 
 function summarizeProposedAction(name: string, args: Record<string, unknown>): string {
@@ -321,6 +438,28 @@ function summarizeProposedAction(name: string, args: Record<string, unknown>): s
       return `${args.enabled ? 'Enable' : 'Disable'} Minimum Viable Day (MVD) mode`;
     case 'logTechMinutes':
       return `${args.mode === 'set' ? 'Set' : 'Add'} ${args.minutes ?? 0}m of Tech & AI time`;
+    case 'rescheduleTask':
+      return `Move "${args.titleMatch ?? 'task'}" → ${args.toDate ?? 'off day'}`;
+    case 'completeTask':
+      return `Complete task "${args.titleMatch ?? 'task'}"`;
+    case 'completeGoal':
+      return `Complete goal "${args.titleMatch ?? 'goal'}"`;
+    case 'updateChapterStatus':
+      return `Set "${args.titleMatch ?? 'chapter'}" to ${args.status ?? 'Done'}`;
+    case 'addRechargeDate':
+      return `Protect ${args.date ?? 'date'} as an off day`;
+    case 'generateErrorFlashcards':
+      return `Create flashcards from open mistakes`;
+    case 'startFocusTimer':
+      return `Start focus timer (${args.slot ?? 'Block 1'})`;
+    case 'pauseFocusTimer':
+      return `Pause active focus timer`;
+    case 'navigateToTab':
+      return `Open ${args.tab ?? 'overview'} view`;
+    case 'setAppTheme':
+      return `Switch theme to ${args.theme ?? 'calm'}`;
+    case 'setDepthMode':
+      return `Set 3D depth to ${args.depth ?? 'sculpted'}`;
     default:
       return `Run action: ${name}`;
   }

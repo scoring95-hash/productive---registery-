@@ -25,6 +25,7 @@ import {
   setQuickStartDismissed,
 } from '../utils/profilePrefs';
 import { getActiveAiInfo, runUnifiedCatchUp } from '../utils/localCatchUp';
+import { HeliumCommandHead } from './HeliumCommandHead';
 import { subscribeWebEdge } from '../utils/webEdgeAI';
 import { PlanMetaBudgetPanel } from './PlanMetaBudgetPanel';
 import {
@@ -942,7 +943,20 @@ export function OverviewView() {
   };
 
   return (
-    <div className="space-y-7 animate-soft-in">
+    <div className="space-y-6 animate-soft-in">
+      {/* Helium — Complete 3D Autonomous Command Head */}
+      <HeliumCommandHead
+        onOpenAiEngines={() => {
+          try {
+            window.sessionStorage.setItem('pr-ai-section', 'openjarvis');
+          } catch {
+            // Ignore
+          }
+          setActiveTab('ai');
+          window.dispatchEvent(new Event('pr-ai-navigate'));
+        }}
+      />
+
       {/* Top Heading + Segmented View Switcher + Primary Actions */}
       <section className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
         <div>

@@ -157,7 +157,31 @@ export function SidebarNav() {
         </button>
 
         {/* Quiet Stacked Primary Navigation */}
-        <nav aria-label="Primary" className="space-y-1">
+        <div className="space-y-2.5">
+          <button
+            type="button"
+            onClick={() => {
+              setActiveTab('overview');
+              window.setTimeout(() => {
+                window.dispatchEvent(new Event('pr-focus-helium-head'));
+              }, 80);
+            }}
+            className="pr-hero-card flex w-full items-center gap-2.5 px-3 py-2.5 text-left hover:brightness-110 cursor-pointer"
+          >
+            <HeliumOrb3D size="sm" tone={activeAi.statusTone} />
+            <span className="min-w-0 flex-1">
+              <span className="block truncate text-[12.5px] font-bold tracking-tight">
+                Helium Command
+              </span>
+              <span className="pr-hero-card-muted block truncate text-[10px]">
+                {activeAi.provider === 'gemini' && activeAi.ready
+                  ? 'Live · runs entire app'
+                  : 'Autopilot head · ⌘K'}
+              </span>
+            </span>
+          </button>
+
+          <nav aria-label="Primary" className="space-y-1">
           {PRIMARY_TABS.map((id) => {
             const Icon = TAB_ICONS[id];
             const active = activeTab === id;
@@ -183,7 +207,8 @@ export function SidebarNav() {
               </button>
             );
           })}
-        </nav>
+          </nav>
+        </div>
       </div>
 
       <div className="space-y-5">
