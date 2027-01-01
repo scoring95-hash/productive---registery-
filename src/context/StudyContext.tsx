@@ -26,6 +26,7 @@ import {
   GoalItem,
   HabitDef,
   HabitMark,
+  MonthNote,
   MvdTaskItem,
   NavTab,
   NavTabLabels,
@@ -44,8 +45,10 @@ import {
 } from '../types/study';
 import { createDefaultState } from '../data/defaults';
 import {
+  applySurfaceFinish,
   getThemeMeta,
   isDarkTheme,
+  loadSurfaceFinish,
   MAIN_THEME_IDS,
   normalizeThemeId,
   ThemeId,
@@ -65,6 +68,8 @@ import {
   saveState,
   saveTimerState,
 } from '../utils/storage';
+import { MonthlyArchiveFile } from '../utils/monthlyArchive';
+import { MAX_IMPORT_BYTES, stripDangerousKeys } from '../utils/privacyCrypto';
 
 export type TimerSlotKey = string;
 
@@ -223,9 +228,12 @@ interface StudyContextValue {
   addRechargeDatesBatch: (dates: string[]) => void;
   addHabit: (label: string, detail?: string) => void;
   addHabitsBatch: (entries: Array<{ label: string; detail?: string }>) => void;
+  updateHabit: (id: string, patch: { label?: string; detail?: string }) => void;
+  moveHabit: (id: string, direction: 'left' | 'right') => void;
   deleteHabit: (id: string) => void;
   cycleHabitMark: (dateKey: string, habitId: string) => void;
   setHabitMark: (dateKey: string, habitId: string, mark: HabitMark | undefined) => void;
+  setMonthNote: (monthKey: string, patch: Partial<MonthNote>) => void;
   addWeeklyPlan: (entry: Omit<WeeklyPlanItem, 'id'>) => void;
   addWeeklyPlansBatch: (entries: Array<Omit<WeeklyPlanItem, 'id'>>) => void;
   toggleWeeklyPlan: (id: string) => void;
@@ -237,6 +245,7 @@ interface StudyContextValue {
 
   // Backup / Reset
   importJsonState: (rawText: string) => { ok: boolean; error?: string };
+  mergeMonthlyArchive: (archive: MonthlyArchiveFile) => void;
   resetAllData: () => void;
 }
 
@@ -272,12 +281,13 @@ export function StudyProvider({ children }: { children: React.ReactNode }) {
     setSundayPreviewOverride(null);
   }, []);
 
-  // Sync data-theme, dark mode class, and theme-color meta on <html>
+  // Sync data-theme, dark mode class, data-finish, and theme-color meta on <html>
   useEffect(() => {
     const root = document.documentElement;
     const themeId = normalizeThemeId(state.settings.theme);
     const meta = getThemeMeta(themeId);
     root.setAttribute('data-theme', themeId);
+    applySurfaceFinish(loadSurfaceFinish());
     if (isDarkTheme(themeId)) {
       root.classList.add('dark');
     } else {
@@ -563,58 +573,85 @@ export function StudyProvider({ children }: { children: React.ReactNode }) {
     });
   }, []);
 
-  const setTheme = useCallback((theme: ThemeId) => {
-    setState((prev) => {
-      const cur = normalizeThemeId(prev.settings.theme);
-      const savedLight: ThemeId =
-        prev.settings.lastLightTheme && prev.settings.lastLightTheme !== 'night'
-          ? normalizeThemeId(prev.settings.lastLightTheme)
-          : cur !== 'night'
-            ? cur
-            : 'calm';
+  const runWithThemeTransition = useCallback((fn: () => void) => {
+    const doc = document as Document & {
+      startViewTransition?: (cb: () => void) => void;
+    };
+    const reduced =
+      typeof window !== 'undefined' &&
+      window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    if (!reduced && typeof doc.startViewTransition === 'function') {
+      doc.startViewTransition(fn);
+    } else {
+      fn();
+    }
+  }, []);
 
-      // Clicking the currently active theme shifts directly to dark mode (or back to your remembered theme).
-      if (theme === cur) {
-        const nextTheme: ThemeId = cur === 'night' ? savedLight : 'night';
+  const setTheme = useCallback(
+    (theme: ThemeId) => {
+      runWithThemeTransition(() => {
+        setState((prev) => {
+          const cur = normalizeThemeId(prev.settings.theme);
+          const curIsDark = isDarkTheme(cur);
+          const savedLightRaw = prev.settings.lastLightTheme
+            ? normalizeThemeId(prev.settings.lastLightTheme)
+            : null;
+          const savedLight: ThemeId =
+            savedLightRaw && !isDarkTheme(savedLightRaw)
+              ? savedLightRaw
+              : !curIsDark
+                ? cur
+                : 'calm';
+
+          // Clicking the currently active theme shifts directly between light and dark.
+          if (theme === cur) {
+            const nextTheme: ThemeId = curIsDark ? savedLight : 'night';
+            return {
+              ...prev,
+              settings: {
+                ...prev.settings,
+                theme: nextTheme,
+                lastLightTheme: curIsDark ? savedLight : cur,
+              },
+            };
+          }
+
+          return {
+            ...prev,
+            settings: {
+              ...prev.settings,
+              theme,
+              lastLightTheme: isDarkTheme(theme) ? savedLight : theme,
+            },
+          };
+        });
+      });
+    },
+    [runWithThemeTransition]
+  );
+
+  const toggleTheme = useCallback(() => {
+    runWithThemeTransition(() => {
+      setState((prev) => {
+        const cur = normalizeThemeId(prev.settings.theme);
+        const curIsDark = isDarkTheme(cur);
+        const savedLightRaw = prev.settings.lastLightTheme
+          ? normalizeThemeId(prev.settings.lastLightTheme)
+          : null;
+        const savedLight: ThemeId =
+          savedLightRaw && !isDarkTheme(savedLightRaw) ? savedLightRaw : 'calm';
+        const next: ThemeId = curIsDark ? savedLight : 'night';
         return {
           ...prev,
           settings: {
             ...prev.settings,
-            theme: nextTheme,
-            lastLightTheme: cur === 'night' ? savedLight : cur,
+            theme: next,
+            lastLightTheme: curIsDark ? savedLight : cur,
           },
         };
-      }
-
-      return {
-        ...prev,
-        settings: {
-          ...prev.settings,
-          theme,
-          lastLightTheme: theme === 'night' ? savedLight : theme,
-        },
-      };
+      });
     });
-  }, []);
-
-  const toggleTheme = useCallback(() => {
-    setState((prev) => {
-      const cur = normalizeThemeId(prev.settings.theme);
-      const savedLight: ThemeId =
-        prev.settings.lastLightTheme && prev.settings.lastLightTheme !== 'night'
-          ? normalizeThemeId(prev.settings.lastLightTheme)
-          : 'calm';
-      const next: ThemeId = cur === 'night' ? savedLight : 'night';
-      return {
-        ...prev,
-        settings: {
-          ...prev.settings,
-          theme: next,
-          lastLightTheme: cur === 'night' ? savedLight : cur,
-        },
-      };
-    });
-  }, []);
+  }, [runWithThemeTransition]);
 
   const updateWorkspace = useCallback((partial: Partial<WorkspaceConfig>) => {
     setState((prev) => ({
@@ -2213,16 +2250,92 @@ export function StudyProvider({ children }: { children: React.ReactNode }) {
     []
   );
 
-  const deleteHabit = useCallback(
-    (id: string) => {
+  const updateHabit = useCallback(
+    (id: string, patch: { label?: string; detail?: string }) => {
       setState((prev) => ({
         ...prev,
-        habits: (prev.habits ?? []).filter((h) => h.id !== id),
+        habits: (prev.habits ?? []).map((h) => {
+          if (h.id !== id) return h;
+          const nextLabel =
+            typeof patch.label === 'string' && patch.label.trim()
+              ? patch.label.trim().slice(0, 60)
+              : h.label;
+          const nextDetail =
+            patch.detail !== undefined
+              ? patch.detail.trim()
+                ? patch.detail.trim().slice(0, 100)
+                : undefined
+              : h.detail;
+          return { ...h, label: nextLabel, detail: nextDetail };
+        }),
       }));
-      showToast('Habit removed.', 'info');
+      showToast('Habit updated.', 'success');
     },
     [showToast]
   );
+
+  const moveHabit = useCallback((id: string, direction: 'left' | 'right') => {
+    setState((prev) => {
+      const list = [...(prev.habits ?? [])];
+      const idx = list.findIndex((h) => h.id === id);
+      if (idx === -1) return prev;
+      const target = direction === 'left' ? idx - 1 : idx + 1;
+      if (target < 0 || target >= list.length) return prev;
+      const [moved] = list.splice(idx, 1);
+      list.splice(target, 0, moved);
+      return { ...prev, habits: list };
+    });
+  }, []);
+
+  const deleteHabit = useCallback(
+    (id: string) => {
+      let removed: HabitDef | undefined;
+      let removedIndex = -1;
+      setState((prev) => {
+        const list = prev.habits ?? [];
+        removedIndex = list.findIndex((h) => h.id === id);
+        if (removedIndex === -1) return prev;
+        removed = list[removedIndex];
+        return {
+          ...prev,
+          habits: list.filter((h) => h.id !== id),
+        };
+      });
+      if (removed) {
+        const snap = removed;
+        const idx = removedIndex;
+        showToast(`Removed habit "${snap.label}".`, 'info', {
+          label: 'Undo',
+          onClick: () => {
+            setState((prev) => {
+              const list = [...(prev.habits ?? [])];
+              if (list.some((h) => h.id === snap.id)) return prev;
+              list.splice(Math.min(Math.max(0, idx), list.length), 0, snap);
+              return { ...prev, habits: list };
+            });
+          },
+        });
+      }
+    },
+    [showToast]
+  );
+
+  const setMonthNote = useCallback((monthKey: string, patch: Partial<MonthNote>) => {
+    if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(monthKey)) return;
+    setState((prev) => {
+      const cur = prev.monthNotes?.[monthKey] ?? {};
+      return {
+        ...prev,
+        monthNotes: {
+          ...(prev.monthNotes ?? {}),
+          [monthKey]: {
+            ...cur,
+            ...patch,
+          },
+        },
+      };
+    });
+  }, []);
 
   const cycleHabitMark = useCallback((dateKey: string, habitId: string) => {
     setState((prev) => {
@@ -2359,7 +2472,13 @@ export function StudyProvider({ children }: { children: React.ReactNode }) {
   const importJsonState = useCallback(
     (rawText: string): { ok: boolean; error?: string } => {
       try {
-        const parsed = JSON.parse(rawText);
+        if (rawText.length > MAX_IMPORT_BYTES) {
+          return {
+            ok: false,
+            error: 'Backup file is too large (maximum 10 MB).',
+          };
+        }
+        const parsed = stripDangerousKeys(JSON.parse(rawText));
         if (!isValidState(parsed)) {
           return {
             ok: false,
@@ -2375,6 +2494,106 @@ export function StudyProvider({ children }: { children: React.ReactNode }) {
       } catch {
         return { ok: false, error: 'Could not parse JSON file.' };
       }
+    },
+    [showToast]
+  );
+
+  const mergeMonthlyArchive = useCallback(
+    (archive: MonthlyArchiveFile) => {
+      const prefix = `${archive.monthKey}-`;
+      setState((prev) => {
+        // Daily logs: swap only dates belonging to archive month
+        const nextDailyLogs: Record<string, DailyLog> = {};
+        for (const [k, v] of Object.entries(prev.dailyLogs || {})) {
+          if (!k.startsWith(prefix)) nextDailyLogs[k] = v;
+        }
+        for (const [k, v] of Object.entries(archive.dailyLogs || {})) {
+          if (k.startsWith(prefix) && v) nextDailyLogs[k] = v;
+        }
+
+        // Scheduled tasks for this month
+        const otherTasks = (prev.scheduledTasks || []).filter(
+          (t) => !t.date?.startsWith(prefix)
+        );
+        const nextScheduledTasks = [...otherTasks, ...(archive.scheduledTasks || [])];
+
+        // Tests scoped to this month
+        const archiveTestIds = new Set((archive.tests || []).map((t) => t.id));
+        const otherTests = (prev.tests || []).filter(
+          (t) =>
+            !archiveTestIds.has(t.id) &&
+            !t.scheduledDate?.startsWith(prefix) &&
+            !t.originalDate?.startsWith(prefix)
+        );
+        const nextTests = [...otherTests, ...(archive.tests || [])];
+
+        // Error/review log entries for this month
+        const otherErrors = (prev.errorLog || []).filter(
+          (e) => !e.date?.startsWith(prefix)
+        );
+        const nextErrorLog = [...(archive.errorLog || []), ...otherErrors];
+
+        // Recharge dates for this month
+        const otherRecharge = (prev.rechargeDates || []).filter(
+          (d) => !d.startsWith(prefix)
+        );
+        const nextRechargeDates = Array.from(
+          new Set([...otherRecharge, ...(archive.rechargeDates || [])])
+        ).sort();
+
+        // Habit definitions (add missing ones without deleting current ones)
+        const existingHabitIds = new Set((prev.habits || []).map((h) => h.id));
+        const addedHabits = (archive.habits || []).filter(
+          (h) => !existingHabitIds.has(h.id)
+        );
+        const nextHabits = [...(prev.habits || []), ...addedHabits];
+
+        // Habit logs for this month
+        const nextHabitLogs: Record<string, Record<string, HabitMark>> = {};
+        for (const [k, v] of Object.entries(prev.habitLogs || {})) {
+          if (!k.startsWith(prefix)) nextHabitLogs[k] = v;
+        }
+        for (const [k, v] of Object.entries(archive.habitLogs || {})) {
+          if (k.startsWith(prefix) && v) nextHabitLogs[k] = v;
+        }
+
+        // Weekly plans overlapping this month
+        const archiveWeekIds = new Set((archive.weeklyPlans || []).map((w) => w.id));
+        const otherWeeks = (prev.weeklyPlans || []).filter(
+          (w) =>
+            !archiveWeekIds.has(w.id) &&
+            !w.startDate?.startsWith(prefix) &&
+            !w.endDate?.startsWith(prefix)
+        );
+        const nextWeeklyPlans = [...otherWeeks, ...(archive.weeklyPlans || [])];
+
+        // Goals scoped to this month
+        const archiveGoalIds = new Set((archive.goals || []).map((g) => g.id));
+        const otherGoals = (prev.goals || []).filter((g) => !archiveGoalIds.has(g.id));
+        const nextGoals = [...(archive.goals || []), ...otherGoals];
+
+        return normalizeState({
+          ...prev,
+          dailyLogs: nextDailyLogs,
+          scheduledTasks: nextScheduledTasks,
+          tests: nextTests,
+          errorLog: nextErrorLog,
+          rechargeDates: nextRechargeDates,
+          habits: nextHabits,
+          habitLogs: nextHabitLogs,
+          monthNotes: archive.monthNote
+            ? {
+                ...(prev.monthNotes ?? {}),
+                [archive.monthKey]: archive.monthNote,
+              }
+            : prev.monthNotes,
+          weeklyPlans: nextWeeklyPlans,
+          goals: nextGoals,
+          planMeta: archive.planMeta ?? prev.planMeta,
+          budgetPlan: archive.budgetPlan ?? prev.budgetPlan,
+        });
+      });
+      showToast(`Restored ${archive.label} from private monthly file.`, 'success');
     },
     [showToast]
   );
@@ -2485,9 +2704,12 @@ export function StudyProvider({ children }: { children: React.ReactNode }) {
     addRechargeDatesBatch,
     addHabit,
     addHabitsBatch,
+    updateHabit,
+    moveHabit,
     deleteHabit,
     cycleHabitMark,
     setHabitMark,
+    setMonthNote,
     addWeeklyPlan,
     addWeeklyPlansBatch,
     toggleWeeklyPlan,
@@ -2497,6 +2719,7 @@ export function StudyProvider({ children }: { children: React.ReactNode }) {
     toggleScheduledTask,
     deleteScheduledTask,
     importJsonState,
+    mergeMonthlyArchive,
     resetAllData,
   };
 

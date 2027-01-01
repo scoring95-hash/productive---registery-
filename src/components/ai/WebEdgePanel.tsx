@@ -214,40 +214,37 @@ export function WebEdgePanel({
       {/* Header */}
       <div className="flex flex-wrap items-start justify-between gap-2.5">
         <div className="min-w-0">
-          <p className="text-[10px] font-semibold uppercase tracking-[0.08em] text-recovery">
-            Private · Free · Offline After First Download
-          </p>
-          <h2 className="pr-heading mt-0.5 text-base font-bold text-ink sm:text-lg flex items-center gap-2">
-            <Tablet className="h-4 w-4 text-primary shrink-0" />
-            On-Device AI (Inside Your Browser)
+          <h2 className="pr-heading text-base font-bold text-ink sm:text-lg flex items-center gap-2">
+            <Tablet className="h-4 w-4 text-primary shrink-0" aria-hidden="true" />
+            On-Device AI (Private &amp; Offline)
           </h2>
-          <p className="mt-0.5 text-xs text-ink-secondary">
-            Download a model once and it stays saved as a file on this device — no PC, no account, and no re-downloading.
+          <p className="mt-0.5 text-xs text-ink-secondary leading-relaxed">
+            Download a model once and it stays saved on this device — no separate app, no login, and no re-downloading.
           </p>
         </div>
 
         <span
-          className={`pr-pill shrink-0 inline-flex items-center gap-1.5 border px-2.5 py-1 text-[11px] font-semibold ${
+          className={`shrink-0 inline-flex items-center gap-1.5 text-xs font-medium ${
             snap.status === 'ready'
-              ? 'border-recovery/40 bg-recovery/10 text-recovery'
+              ? 'text-recovery'
               : snap.webGpuSupported === true
-                ? 'border-primary/40 bg-primary-soft/50 text-primary'
+                ? 'text-primary'
                 : snap.webGpuSupported === false
-                  ? 'border-alert/40 bg-alert-soft text-alert'
-                  : 'border-line bg-canvas text-ink-secondary'
+                  ? 'text-alert'
+                  : 'text-ink-muted'
           }`}
         >
           {snap.status === 'ready' ? (
             <>
-              <CheckCircle2 className="h-3.5 w-3.5" /> Ready Offline
+              <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" /> Ready offline
             </>
           ) : snap.webGpuSupported === true ? (
             <>
-              <Zap className="h-3.5 w-3.5" /> Device Ready
+              <Zap className="h-3.5 w-3.5" aria-hidden="true" /> Device supported
             </>
           ) : snap.webGpuSupported === false ? (
             <>
-              <Cpu className="h-3.5 w-3.5" /> Unsupported Browser
+              <Cpu className="h-3.5 w-3.5" aria-hidden="true" /> Browser not supported
             </>
           ) : (
             'Checking device…'
@@ -284,13 +281,11 @@ export function WebEdgePanel({
                 </span>
                 {active && <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-primary" />}
               </div>
-              <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
-                <span className="inline-block rounded-full bg-surface-muted px-2 py-0.5 font-mono text-[10px] text-ink-muted">
-                  {p.sizeHint}
-                </span>
+              <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[11px] text-ink-muted">
+                <span className="font-mono tabular-nums">{p.sizeHint}</span>
                 {isPresetSaved && (
-                  <span className="inline-flex items-center gap-1 rounded-full border border-recovery/40 bg-recovery/10 px-2 py-0.5 font-mono text-[10px] font-semibold text-recovery">
-                    <HardDrive className="h-2.5 w-2.5" /> Saved
+                  <span className="inline-flex items-center gap-1 font-medium text-recovery">
+                    · Saved on device
                   </span>
                 )}
               </div>
@@ -443,7 +438,7 @@ export function WebEdgePanel({
                     : 'Drop a .litertlm file here, or choose from device'}
                 </p>
                 <p className="text-[11px] text-ink-muted">
-                  On 8 GB tablets, models under 2 GB feel fastest.
+                  On 8 GB devices, models under 2 GB feel fastest.
                 </p>
               </div>
             </div>
@@ -626,19 +621,19 @@ export function WebEdgePanel({
       {/* Subtle Collapsible Help */}
       <details className="border-t border-line pt-2.5 text-xs group">
         <summary className="inline-flex cursor-pointer list-none items-center gap-1.5 text-[11px] font-medium text-ink-muted hover:text-ink">
-          <HelpCircle className="h-3.5 w-3.5" />
-          <span>How storage &amp; tablet performance work</span>
-          <ChevronDown className="h-3 w-3 transition-transform group-open:rotate-180" />
+          <HelpCircle className="h-3.5 w-3.5" aria-hidden="true" />
+          <span>Storage &amp; device tips</span>
+          <ChevronDown className="h-3 w-3 transition-transform group-open:rotate-180" aria-hidden="true" />
         </summary>
         <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-3 text-[11px] text-ink-secondary leading-relaxed">
           <div className="pr-card bg-canvas p-2.5">
-            <strong className="text-ink">Why not localStorage?</strong> Regular <code className="font-mono">localStorage</code> caps at ~5 MB. Models are saved in browser file storage (OPFS), which holds gigabytes privately on your device.
+            <strong className="text-ink">Saved privately in your browser.</strong> Models live in high-capacity browser storage so they never hit small text limits or re-download.
           </div>
           <div className="pr-card bg-canvas p-2.5">
-            <strong className="text-ink">Close extra tabs first.</strong> An 8 GB Android tablet runs Gemma smoothest when other heavy Chrome tabs are closed before loading.
+            <strong className="text-ink">Close heavy tabs first.</strong> Phones, tablets, and laptops with 8 GB RAM respond much faster when extra heavy tabs are closed.
           </div>
           <div className="pr-card bg-canvas p-2.5">
-            <strong className="text-ink">Keep a backup file.</strong> Use <strong className="text-ink">Save Copy</strong> on any saved model to copy the <code className="font-mono">.litertlm</code> file into your Downloads folder.
+            <strong className="text-ink">Keep a backup copy.</strong> Click <strong className="text-ink">Save Copy</strong> on any saved model to download its file.
           </div>
         </div>
       </details>

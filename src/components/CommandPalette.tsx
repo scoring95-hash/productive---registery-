@@ -1,0 +1,533 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  ArrowUpRight,
+  CalendarCheck,
+  ClipboardCheck,
+  Eye,
+  EyeOff,
+  FileArchive,
+  LayoutGrid,
+  Lock,
+  Map,
+  Moon,
+  Palette,
+  Play,
+  Plus,
+  Search,
+  ShieldCheck,
+  SlidersHorizontal,
+  Sparkles,
+  Sun,
+  Upload,
+  WifiOff,
+  Brain,
+  X,
+} from 'lucide-react';
+import { NavTab } from '../types/study';
+import { useStudy } from '../context/StudyContext';
+import { THEMES, isDarkTheme, normalizeThemeId } from '../data/themes';
+import { getBlockLog, getExecutionBlocks } from '../utils/storage';
+import {
+  getPrivacyPrefs,
+  hasAppPasscode,
+  updatePrivacyPrefs,
+} from '../utils/privacyCrypto';
+
+interface CommandItem {
+  id: string;
+  group: 'Quick Actions' | 'Go To' | 'Appearance' | 'Privacy' | 'Your Items';
+  label: string;
+  subtitle?: string;
+  keywords?: string;
+  shortcut?: string;
+  icon: React.ComponentType<{ className?: string }>;
+  onSelect: () => void;
+}
+
+interface CommandPaletteProps {
+  open: boolean;
+  onClose: () => void;
+  onOpenQuickAi: () => void;
+}
+
+function openCustomizeSection(
+  setActiveTab: (tab: NavTab) => void,
+  section: string
+) {
+  try {
+    window.sessionStorage.setItem('pr-customize-section', section);
+  } catch {
+    // Ignore restricted storage
+  }
+  setActiveTab('customize');
+  window.dispatchEvent(new Event('pr-customize-navigate'));
+}
+
+export function CommandPalette({
+  open,
+  onClose,
+  onOpenQuickAi,
+}: CommandPaletteProps) {
+  const {
+    state,
+    activeLog,
+    setActiveTab,
+    openQuickLog,
+    setPlanImportOpen,
+    setTheme,
+    toggleTheme,
+    startTimer,
+    showToast,
+  } = useStudy();
+
+  const [query, setQuery] = useState('');
+  const [activeIndex, setActiveIndex] = useState(0);
+  const inputRef = useRef<HTMLInputElement | null>(null);
+  const listRef = useRef<HTMLDivElement | null>(null);
+
+  const ws = state.settings.workspace;
+  const dark = isDarkTheme(normalizeThemeId(state.settings.theme));
+
+  useEffect(() => {
+    if (!open) return;
+    setQuery('');
+    setActiveIndex(0);
+    const t = window.setTimeout(() => inputRef.current?.focus(), 20);
+    return () => window.clearTimeout(t);
+  }, [open]);
+
+  const commands = useMemo<CommandItem[]>(() => {
+    if (!open) return [];
+    const privacy = getPrivacyPrefs();
+    const lockActive = hasAppPasscode();
+    const allBlocks = getExecutionBlocks(state.settings);
+    const nextBlock =
+      allBlocks.find((b) => !b.isRecovery && !getBlockLog(activeLog, b.id).completed) ||
+      allBlocks.find((b) => !b.isRecovery) ||
+      allBlocks[0];
+
+    const list: CommandItem[] = [
+      {
+        id: 'act-quick-log',
+        group: 'Quick Actions',
+        label: 'Quick Log a Session',
+        subtitle: 'Record study time, notes, or progress',
+        keywords: 'add log session track time',
+        icon: Plus,
+        onSelect: () => openQuickLog('lecture'),
+      },
+      ...(nextBlock
+        ? [
+            {
+              id: 'act-start-focus',
+              group: 'Quick Actions' as const,
+              label: `Start Focus · ${nextBlock.title.split('·')[0]?.trim() || 'Next Block'}`,
+              subtitle: 'Launch the live session timer',
+              keywords: 'timer focus start pomodoro block',
+              icon: Play,
+              onSelect: () => {
+                startTimer(nextBlock.id);
+                setActiveTab('today');
+              },
+            },
+          ]
+        : []),
+      {
+        id: 'act-ask-ai',
+        group: 'Quick Actions',
+        label: 'Ask Quick AI',
+        subtitle: 'Plan, quiz, or review without leaving this view',
+        keywords: 'assistant chat ai help',
+        shortcut: '⌘J',
+        icon: Sparkles,
+        onSelect: () => onOpenQuickAi(),
+      },
+      {
+        id: 'act-import-plan',
+        group: 'Quick Actions',
+        label: 'Import Plan',
+        subtitle: 'Turn a pasted schedule or note into tasks',
+        keywords: 'import schedule paste plan',
+        icon: Upload,
+        onSelect: () => setPlanImportOpen(true),
+      },
+
+      // Navigation
+      {
+        id: 'nav-overview',
+        group: 'Go To',
+        label: ws.navLabels.overview || 'Overview',
+        shortcut: 'Alt+1',
+        keywords: 'home dashboard summary phases',
+        icon: LayoutGrid,
+        onSelect: () => setActiveTab('overview'),
+      },
+      {
+        id: 'nav-today',
+        group: 'Go To',
+        label: ws.navLabels.today,
+        shortcut: 'Alt+2',
+        keywords: 'schedule daily blocks habits tasks timer',
+        icon: CalendarCheck,
+        onSelect: () => setActiveTab('today'),
+      },
+      {
+        id: 'nav-roadmap',
+        group: 'Go To',
+        label: ws.navLabels.syllabus,
+        shortcut: 'Alt+3',
+        keywords: 'chapters roadmap syllabus phases milestones',
+        icon: Map,
+        onSelect: () => setActiveTab('syllabus'),
+      },
+      {
+        id: 'nav-tests',
+        group: 'Go To',
+        label: ws.navLabels.tests,
+        shortcut: 'Alt+4',
+        keywords: 'tests scores error log mistakes review',
+        icon: ClipboardCheck,
+        onSelect: () => setActiveTab('tests'),
+      },
+      {
+        id: 'nav-grill',
+        group: 'Go To',
+        label: ws.navLabels.grill,
+        shortcut: 'Alt+5',
+        keywords: 'flashcards active recall quiz drill',
+        icon: Brain,
+        onSelect: () => setActiveTab('grill'),
+      },
+      {
+        id: 'nav-ai',
+        group: 'Go To',
+        label: ws.navLabels.ai || 'AI Studio',
+        shortcut: 'Alt+6',
+        keywords: 'notes youtube local ai assistant',
+        icon: Sparkles,
+        onSelect: () => setActiveTab('ai'),
+      },
+      {
+        id: 'nav-files',
+        group: 'Go To',
+        label: 'Monthly Files',
+        subtitle: 'Browse, save, export, or restore any month',
+        keywords: 'archive month export csv markdown storage',
+        icon: FileArchive,
+        onSelect: () => openCustomizeSection(setActiveTab, 'files'),
+      },
+      {
+        id: 'nav-customize',
+        group: 'Go To',
+        label: ws.navLabels.customize,
+        shortcut: 'Alt+7',
+        keywords: 'settings preferences customize themes schedule',
+        icon: SlidersHorizontal,
+        onSelect: () => setActiveTab('customize'),
+      },
+
+      // Privacy
+      {
+        id: 'priv-discreet',
+        group: 'Privacy',
+        label: privacy.discreetMode ? 'Turn Off Discreet Mode' : 'Turn On Discreet Mode',
+        subtitle: 'Blur screen content on shared displays',
+        shortcut: 'Alt+P',
+        keywords: 'blur privacy hide discreet screen',
+        icon: privacy.discreetMode ? Eye : EyeOff,
+        onSelect: () => {
+          updatePrivacyPrefs({ discreetMode: !privacy.discreetMode });
+          showToast(
+            !privacy.discreetMode ? 'Discreet mode on (hover to peek).' : 'Discreet mode off.',
+            'info'
+          );
+        },
+      },
+      {
+        id: 'priv-offline',
+        group: 'Privacy',
+        label: privacy.strictOffline
+          ? 'Turn Off Strict Offline Shield'
+          : 'Turn On Strict Offline Shield',
+        subtitle: 'Block external thumbnails, embeds, and downloads',
+        keywords: 'offline shield network block privacy',
+        icon: WifiOff,
+        onSelect: () => {
+          updatePrivacyPrefs({ strictOffline: !privacy.strictOffline });
+          showToast(
+            !privacy.strictOffline
+              ? 'Strict Offline Shield on.'
+              : 'Strict Offline Shield off.',
+            'info'
+          );
+        },
+      },
+      {
+        id: 'priv-center',
+        group: 'Privacy',
+        label: 'Open Privacy & Security',
+        subtitle: 'Passcode lock, stored data inspector, and protected backup',
+        keywords: 'privacy security passcode clear wipe backup',
+        icon: ShieldCheck,
+        onSelect: () => openCustomizeSection(setActiveTab, 'privacy'),
+      },
+      ...(lockActive
+        ? [
+            {
+              id: 'priv-lock-now',
+              group: 'Privacy' as const,
+              label: 'Lock Workspace Now',
+              subtitle: 'Require your passcode immediately',
+              keywords: 'lock pin passcode now',
+              icon: Lock,
+              onSelect: () => window.dispatchEvent(new Event('pr-lock-now')),
+            },
+          ]
+        : []),
+
+      // Appearance
+      {
+        id: 'theme-toggle',
+        group: 'Appearance',
+        label: dark ? 'Switch to Light Mode' : 'Switch to Dark Mode',
+        keywords: 'dark light mode appearance theme',
+        icon: dark ? Sun : Moon,
+        onSelect: () => toggleTheme(),
+      },
+      ...THEMES.map((t) => ({
+        id: `theme-${t.id}`,
+        group: 'Appearance' as const,
+        label: `Theme · ${t.name}`,
+        subtitle: t.description,
+        keywords: `theme color palette ${t.name} ${t.id}`,
+        icon: Palette,
+        onSelect: () => {
+          setTheme(t.id);
+          showToast(`Switched theme to ${t.name}.`, 'info');
+        },
+      })),
+    ];
+
+    // Add live user chapters (limited for speed)
+    state.chapters.slice(0, 40).forEach((ch) => {
+      list.push({
+        id: `ch-${ch.id}`,
+        group: 'Your Items',
+        label: ch.title,
+        subtitle: `${ch.subject} · ${ch.status}`,
+        keywords: `chapter roadmap ${ch.subject} ${ch.status}`,
+        icon: ArrowUpRight,
+        onSelect: () => setActiveTab('syllabus'),
+      });
+    });
+
+    // Add upcoming tests
+    state.tests
+      .filter((t) => t.status === 'Upcoming')
+      .slice(0, 10)
+      .forEach((t) => {
+        list.push({
+          id: `test-${t.id}`,
+          group: 'Your Items',
+          label: t.title,
+          subtitle: `Upcoming · ${t.scheduledDate}`,
+          keywords: `test exam milestone ${t.scope}`,
+          icon: ClipboardCheck,
+          onSelect: () => setActiveTab('tests'),
+        });
+      });
+
+    return list;
+  }, [
+    open,
+    activeLog,
+    state.settings,
+    state.chapters,
+    state.tests,
+    ws.navLabels,
+    dark,
+    openQuickLog,
+    startTimer,
+    setActiveTab,
+    onOpenQuickAi,
+    setPlanImportOpen,
+    setTheme,
+    toggleTheme,
+    showToast,
+  ]);
+
+  const filtered = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) {
+      return commands.filter((c) => c.group !== 'Your Items').slice(0, 18);
+    }
+    const tokens = q.split(/\s+/).filter(Boolean);
+    return commands
+      .filter((c) => {
+        const hay = `${c.label} ${c.subtitle || ''} ${c.group} ${c.keywords || ''}`.toLowerCase();
+        return tokens.every((tk) => hay.includes(tk));
+      })
+      .slice(0, 20);
+  }, [commands, query]);
+
+  useEffect(() => {
+    setActiveIndex(0);
+  }, [query]);
+
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        onClose();
+      } else if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        setActiveIndex((i) => (filtered.length > 0 ? (i + 1) % filtered.length : 0));
+      } else if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        setActiveIndex((i) =>
+          filtered.length > 0 ? (i - 1 + filtered.length) % filtered.length : 0
+        );
+      } else if (e.key === 'Enter' && filtered[activeIndex]) {
+        e.preventDefault();
+        const chosen = filtered[activeIndex];
+        onClose();
+        chosen.onSelect();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [open, filtered, activeIndex, onClose]);
+
+  useEffect(() => {
+    const activeEl = listRef.current?.querySelector<HTMLButtonElement>(
+      `[data-cmd-idx="${activeIndex}"]`
+    );
+    activeEl?.scrollIntoView({ block: 'nearest' });
+  }, [activeIndex]);
+
+  if (!open) return null;
+
+  // Group filtered items preserving order
+  const groups: Array<{ name: string; items: Array<{ item: CommandItem; flatIdx: number }> }> = [];
+  filtered.forEach((item, flatIdx) => {
+    let g = groups.find((x) => x.name === item.group);
+    if (!g) {
+      g = { name: item.group, items: [] };
+      groups.push(g);
+    }
+    g.items.push({ item, flatIdx });
+  });
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-start justify-center bg-black/40 backdrop-blur-xs px-4 pt-[12vh]"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Command palette"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
+      <div className="pr-panel w-full max-w-xl overflow-hidden shadow-2xl animate-soft-in">
+        {/* Search Input */}
+        <div className="flex items-center gap-3 border-b border-line/70 px-4 py-3.5">
+          <Search className="h-4 w-4 shrink-0 text-ink-muted" aria-hidden="true" />
+          <input
+            ref={inputRef}
+            type="text"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="Jump to a view, theme, privacy setting, or chapter…"
+            className="w-full bg-transparent text-sm text-ink placeholder:text-ink-muted focus:outline-none"
+          />
+          {query && (
+            <button
+              type="button"
+              onClick={() => setQuery('')}
+              aria-label="Clear search"
+              className="rounded-full p-1 text-ink-muted hover:bg-surface-muted hover:text-ink cursor-pointer"
+            >
+              <X className="h-3.5 w-3.5" aria-hidden="true" />
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={onClose}
+            className="hidden sm:inline-flex rounded-md bg-surface-muted px-1.5 py-0.5 font-mono text-[10px] font-medium text-ink-muted hover:text-ink cursor-pointer"
+          >
+            Esc
+          </button>
+        </div>
+
+        {/* Results */}
+        <div ref={listRef} className="max-h-[54vh] overflow-y-auto p-2 space-y-2 pr-scroll-subtle">
+          {filtered.length === 0 ? (
+            <p className="px-4 py-8 text-center text-xs text-ink-muted">
+              No matching commands or items for “{query}”.
+            </p>
+          ) : (
+            groups.map((group) => (
+              <div key={group.name} className="space-y-0.5">
+                <p className="px-3 pt-1.5 pb-1 text-[11px] font-medium text-ink-muted">
+                  {group.name}
+                </p>
+                {group.items.map(({ item, flatIdx }) => {
+                  const Icon = item.icon;
+                  const active = flatIdx === activeIndex;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      data-cmd-idx={flatIdx}
+                      onMouseEnter={() => setActiveIndex(flatIdx)}
+                      onClick={() => {
+                        onClose();
+                        item.onSelect();
+                      }}
+                      className={`flex w-full items-center justify-between gap-3 rounded-xl px-3 py-2.5 text-left transition-colors cursor-pointer ${
+                        active
+                          ? 'bg-primary-soft/75 text-ink'
+                          : 'text-ink-secondary hover:bg-surface-muted/60 hover:text-ink'
+                      }`}
+                    >
+                      <span className="flex min-w-0 items-center gap-3">
+                        <Icon
+                          className={`h-4 w-4 shrink-0 ${
+                            active ? 'text-primary' : 'text-ink-muted'
+                          }`}
+                          aria-hidden="true"
+                        />
+                        <span className="min-w-0">
+                          <span className="block truncate text-[13px] font-medium text-ink">
+                            {item.label}
+                          </span>
+                          {item.subtitle && (
+                            <span className="block truncate text-[11px] text-ink-muted">
+                              {item.subtitle}
+                            </span>
+                          )}
+                        </span>
+                      </span>
+                      {item.shortcut && (
+                        <span className="shrink-0 font-mono text-[10px] text-ink-muted">
+                          {item.shortcut}
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            ))
+          )}
+        </div>
+
+        {/* Footer hint */}
+        <div className="flex items-center justify-between border-t border-line/60 bg-surface-muted/30 px-4 py-2 text-[11px] text-ink-muted">
+          <span>↑↓ navigate · Enter open</span>
+          <span>Esc close</span>
+        </div>
+      </div>
+    </div>
+  );
+}

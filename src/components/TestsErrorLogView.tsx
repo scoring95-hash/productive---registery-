@@ -1,10 +1,13 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
+  ArrowRight,
+  Brain,
   Calendar,
   Pencil,
   Plus,
   RotateCcw,
+  Sparkles,
   Trash2,
 } from 'lucide-react';
 import {
@@ -19,6 +22,8 @@ import {
 } from '../types/study';
 import { useStudy } from '../context/StudyContext';
 import { daysBetween, getTodayKey, shiftDateKey } from '../utils/storage';
+import { LocalAiStrip } from './LocalAiStrip';
+import { analyzeErrorPatterns, ErrorPatternInsight } from '../utils/localAiAssist';
 
 const EXAM_ACCENTS: { id: CardAccent; label: string; text: string; border: string }[] = [
   { id: 'primary', label: 'Primary', text: 'text-primary', border: 'border-primary/45' },
@@ -34,6 +39,7 @@ function getExamAccent(accent: CardAccent) {
 export function TestsErrorLogView() {
   const {
     state,
+    selectedDate,
     addTest,
     updateTest,
     rescheduleTest,
@@ -43,7 +49,39 @@ export function TestsErrorLogView() {
     deleteErrorLog,
     updateExamCard,
     resetExamCards,
+    addGrillCard,
+    addScheduledTask,
+    setActiveTab,
+    showToast,
   } = useStudy();
+
+  const [aiBusy, setAiBusy] = useState(false);
+  const [aiInsight, setAiInsight] = useState<ErrorPatternInsight | null>(null);
+
+  const todayScheduledTitles = useMemo(() => {
+    const set = new Set<string>();
+    for (const task of state.scheduledTasks ?? []) {
+      if (task.date === selectedDate) {
+        set.add(task.title.trim().toLowerCase());
+      }
+    }
+    return set;
+  }, [state.scheduledTasks, selectedDate]);
+
+  const handleSendErrorToToday = (entry: ErrorLogEntry) => {
+    const taskTitle = `Fix: ${entry.chapter || entry.summary}`.slice(0, 80);
+    if (todayScheduledTitles.has(taskTitle.trim().toLowerCase())) {
+      setActiveTab('today');
+      return;
+    }
+    addScheduledTask({
+      date: selectedDate,
+      slot: entry.subject || 'Review',
+      title: taskTitle,
+      done: false,
+    });
+    showToast('Added review to Today.', 'success');
+  };
 
   const ws = state.settings.workspace;
   const subjects = ws.subjects;
@@ -86,6 +124,7 @@ export function TestsErrorLogView() {
   const [errFilterSubject, setErrFilterSubject] = useState<'All' | Subject>('All');
   const [errFilterType, setErrFilterType] = useState<'All' | MistakeType>('All');
   const [errFilterStatus, setErrFilterStatus] = useState<'All' | ErrorStatus>('All');
+  const [errSearch, setErrSearch] = useState('');
 
   useEffect(() => {
     if (!testTypes.includes(testType) && testTypes[0]) setTestType(testTypes[0]);
@@ -132,13 +171,18 @@ export function TestsErrorLogView() {
     : null;
 
   const filteredErrors = useMemo(() => {
+    const q = errSearch.trim().toLowerCase();
     return state.errorLog.filter((entry) => {
       if (errFilterSubject !== 'All' && entry.subject !== errFilterSubject) return false;
       if (errFilterType !== 'All' && entry.mistakeType !== errFilterType) return false;
       if (errFilterStatus !== 'All' && entry.status !== errFilterStatus) return false;
+      if (q) {
+        const hay = `${entry.chapter} ${entry.summary} ${entry.takeaway} ${entry.subject} ${entry.mistakeType}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
       return true;
     });
-  }, [state.errorLog, errFilterSubject, errFilterType, errFilterStatus]);
+  }, [state.errorLog, errFilterSubject, errFilterType, errFilterStatus, errSearch]);
 
   const openEditExam = (card: ExamCardConfig, date: string) => {
     setEditingExamId(card.id);
@@ -218,15 +262,61 @@ export function TestsErrorLogView() {
   const openCount = state.errorLog.filter((e) => e.status === 'Revisit').length;
 
   return (
-    <div className="space-y-4 animate-soft-in">
-      <section>
-        <p className="text-xs font-medium text-ink-muted">
-          {state.settings.testLockIntervalDays}-Day Cycle · Countdowns · {ws.errorLogTitle}
-        </p>
-        <h1 className="pr-heading text-xl font-bold text-ink sm:text-2xl">
-          {ws.navLabels.tests}
-        </h1>
+    <div className="space-y-6 animate-soft-in">
+      <section className="flex flex-col gap-3.5 sm:flex-row sm:items-end sm:justify-between">
+        <div>
+          <h1 className="pr-heading text-[26px] font-bold tracking-[-0.03em] text-ink sm:text-[32px]">
+            {ws.navLabels.tests}
+          </h1>
+          <p className="mt-1 text-xs text-ink-muted">
+            Track upcoming checks, spot repeat mistakes, and turn gaps into quick reviews.
+          </p>
+        </div>
+        <button
+          type="button"
+          disabled={aiBusy}
+          onClick={async () => {
+            setAiBusy(true);
+            try {
+              const res = await analyzeErrorPatterns(state);
+              setAiInsight(res);
+            } finally {
+              setAiBusy(false);
+            }
+          }}
+          className="pr-pill inline-flex min-h-[36px] self-start sm:self-auto items-center gap-1.5 bg-primary px-4.5 py-1.5 text-xs font-semibold text-primary-ink shadow-xs hover:bg-primary-hover disabled:opacity-60 transition-colors whitespace-nowrap cursor-pointer"
+        >
+          <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+          <span>{aiBusy ? 'Analyzing…' : 'Find Patterns'}</span>
+        </button>
       </section>
+
+      {aiInsight && (
+        <LocalAiStrip
+          headline={aiInsight.headline}
+          bullets={aiInsight.bullets}
+          engineLabel={aiInsight.engineLabel}
+          onDismiss={() => setAiInsight(null)}
+          onOpenAiTab={() => setActiveTab('ai')}
+          primaryAction={
+            aiInsight.cards.length > 0
+              ? {
+                  label: `Save ${aiInsight.cards.length} review card${aiInsight.cards.length === 1 ? '' : 's'}`,
+                  onClick: () => {
+                    for (const card of aiInsight.cards) {
+                      addGrillCard(card);
+                    }
+                    showToast(
+                      `Saved ${aiInsight.cards.length} card${aiInsight.cards.length === 1 ? '' : 's'} to ${ws.grillTitle}.`,
+                      'success'
+                    );
+                    setAiInsight(null);
+                  },
+                }
+              : undefined
+          }
+        />
+      )}
 
       {/* Countdown Cards */}
       <section className="grid grid-cols-1 gap-3 sm:grid-cols-3">
@@ -355,39 +445,95 @@ export function TestsErrorLogView() {
         })}
       </section>
 
-      {/* Score Trend Mini Bar Chart (when 2+ scored checkpoints exist) */}
-      {scoredTests.length >= 2 && (
-        <section className="pr-panel p-4 space-y-3 sm:p-5">
-          <div className="flex items-baseline justify-between">
-            <h2 className="pr-heading-sm text-sm font-bold text-ink">Score Trend (%)</h2>
-            <span className="font-mono text-xs text-primary">
-              {scoredTests.length} scored {ws.milestoneLabel.toLowerCase()}s
-            </span>
-          </div>
-          <div className="flex items-end gap-2 h-24 pt-2">
-            {scoredTests.slice(-10).map((t) => {
-              const pct = Math.max(4, Math.min(100, Math.round(((t.score || 0) / (t.maxScore || 1)) * 100)));
-              return (
-                <div key={t.id} className="flex flex-1 flex-col items-center gap-1 min-w-0">
-                  <span className="font-mono text-[10px] tabular-nums text-ink-secondary">
-                    {pct}%
-                  </span>
-                  <div className="pr-progress-track flex h-14 w-full items-end">
-                    <div
-                      style={{ height: `${pct}%` }}
-                      className="w-full bg-primary hud-glow-bar transition-[height] duration-200"
-                      title={`${t.title}: ${t.score}/${t.maxScore}`}
-                    />
-                  </div>
-                  <span className="w-full truncate text-center font-mono text-[10px] text-ink-muted">
-                    {t.scheduledDate.slice(5)}
+      {/* Score Summary & Trend (when 1+ scored checkpoints exist) */}
+      {scoredTests.length >= 1 && (() => {
+        const pcts = scoredTests.map((t) =>
+          Math.max(0, Math.min(100, Math.round(((t.score || 0) / (t.maxScore || 1)) * 100)))
+        );
+        const avgPct = Math.round(pcts.reduce((a, b) => a + b, 0) / pcts.length);
+        const bestPct = Math.max(...pcts);
+        const latestPct = pcts[pcts.length - 1];
+        const prevPct = pcts.length >= 2 ? pcts[pcts.length - 2] : null;
+        const delta = prevPct !== null ? latestPct - prevPct : null;
+
+        return (
+          <section className="pr-panel overflow-hidden">
+            <div className="grid grid-cols-2 divide-y divide-line/60 sm:grid-cols-4 sm:divide-x sm:divide-y-0">
+              <div className="px-4 py-3.5 sm:px-5">
+                <p className="text-[11px] font-medium text-ink-muted">Average Score</p>
+                <p className="mt-1 font-mono text-xl font-bold text-ink tabular-nums">
+                  {avgPct}%
+                </p>
+              </div>
+              <div className="px-4 py-3.5 sm:px-5">
+                <p className="text-[11px] font-medium text-ink-muted">Best Score</p>
+                <p className="mt-1 font-mono text-xl font-bold text-primary tabular-nums">
+                  {bestPct}%
+                </p>
+              </div>
+              <div className="px-4 py-3.5 sm:px-5">
+                <p className="text-[11px] font-medium text-ink-muted">Latest Change</p>
+                <p
+                  className={`mt-1 font-mono text-xl font-bold tabular-nums ${
+                    delta === null || delta === 0
+                      ? 'text-ink-secondary'
+                      : delta > 0
+                        ? 'text-recovery'
+                        : 'text-alert'
+                  }`}
+                >
+                  {delta === null
+                    ? `${latestPct}%`
+                    : delta > 0
+                      ? `+${delta}%`
+                      : delta === 0
+                        ? 'Steady'
+                        : `${delta}%`}
+                </p>
+              </div>
+              <div className="px-4 py-3.5 sm:px-5">
+                <p className="text-[11px] font-medium text-ink-muted">Scored</p>
+                <p className="mt-1 font-mono text-xl font-bold text-ink tabular-nums">
+                  {scoredTests.length}
+                </p>
+              </div>
+            </div>
+
+            {scoredTests.length >= 2 && (
+              <div className="border-t border-line/60 p-4 space-y-3 sm:p-5">
+                <div className="flex items-baseline justify-between">
+                  <h2 className="pr-heading-sm text-sm font-bold text-ink">Score Trend (%)</h2>
+                  <span className="font-mono text-[11px] text-ink-muted tabular-nums">
+                    Last {Math.min(10, scoredTests.length)} {ws.milestoneLabel.toLowerCase()}s
                   </span>
                 </div>
-              );
-            })}
-          </div>
-        </section>
-      )}
+                <div className="flex items-end gap-2 h-24 pt-2">
+                  {scoredTests.slice(-10).map((t) => {
+                    const pct = Math.max(4, Math.min(100, Math.round(((t.score || 0) / (t.maxScore || 1)) * 100)));
+                    return (
+                      <div key={t.id} className="flex flex-1 flex-col items-center gap-1 min-w-0">
+                        <span className="font-mono text-[10px] tabular-nums text-ink-secondary">
+                          {pct}%
+                        </span>
+                        <div className="pr-progress-track flex h-14 w-full items-end">
+                          <div
+                            style={{ height: `${pct}%` }}
+                            className="w-full bg-primary hud-glow-bar transition-[height] duration-200"
+                            title={`${t.title}: ${t.score}/${t.maxScore}`}
+                          />
+                        </div>
+                        <span className="w-full truncate text-center font-mono text-[10px] text-ink-muted">
+                          {t.scheduledDate.slice(5)}
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+          </section>
+        );
+      })()}
 
       {/* Milestone / Test Schedule */}
       <section className="pr-panel p-4 space-y-4 sm:p-5">
@@ -421,7 +567,7 @@ export function TestsErrorLogView() {
         {showAddTest && (
           <form
             onSubmit={handleAddTest}
-            className="pr-card grid grid-cols-1 gap-2.5 bg-canvas/70 p-3.5 sm:grid-cols-2 lg:grid-cols-6"
+            className="grid grid-cols-1 gap-2.5 rounded-2xl bg-surface-muted/55 p-4 sm:grid-cols-2 lg:grid-cols-6"
           >
             <input
               required
@@ -690,7 +836,7 @@ export function TestsErrorLogView() {
         {/* Quick-add Form */}
         <form
           onSubmit={handleAddError}
-          className="pr-card grid grid-cols-1 gap-2.5 bg-canvas/70 p-3.5 sm:grid-cols-2 lg:grid-cols-4"
+          className="grid grid-cols-1 gap-2.5 rounded-2xl bg-surface-muted/55 p-4 sm:grid-cols-2 lg:grid-cols-4"
         >
           <select
             value={errSubject}
@@ -749,7 +895,16 @@ export function TestsErrorLogView() {
         </form>
 
         {/* Filters */}
-        <div className="flex flex-wrap items-center gap-2 border-b border-line pb-3">
+        <div className="flex flex-wrap items-center gap-2 border-b border-line/70 pb-3">
+          <input
+            type="search"
+            value={errSearch}
+            onChange={(e) => setErrSearch(e.target.value)}
+            placeholder="Search reviews…"
+            aria-label="Search review entries"
+            className="pr-control min-w-[160px] flex-1 px-3 py-1.5 text-xs text-ink placeholder:text-ink-muted sm:max-w-[220px]"
+          />
+
           <select
             value={errFilterSubject}
             onChange={(e) => setErrFilterSubject(e.target.value as 'All' | Subject)}
@@ -782,22 +937,45 @@ export function TestsErrorLogView() {
             ))}
           </select>
 
-          <div className="pr-card flex items-center gap-1 bg-surface-muted/60 p-1">
+          <div
+            className="inline-flex items-center gap-0.5 rounded-full bg-surface-muted/85 p-0.5"
+            role="group"
+            aria-label="Filter entries by status"
+          >
             {(['All', 'Revisit', 'Resolved'] as const).map((status) => (
               <button
                 key={status}
                 type="button"
+                aria-pressed={errFilterStatus === status}
                 onClick={() => setErrFilterStatus(status)}
-                className={`pr-btn-radius px-2.5 py-1 text-xs font-medium transition-colors cursor-pointer ${
+                className={`pr-pill px-3 py-1 text-[11px] transition-all cursor-pointer ${
                   errFilterStatus === status
-                    ? 'bg-primary font-semibold text-primary-ink'
-                    : 'text-ink-secondary hover:text-ink'
+                    ? 'bg-surface font-semibold text-ink shadow-xs'
+                    : 'font-medium text-ink-muted hover:text-ink'
                 }`}
               >
                 {status}
               </button>
             ))}
           </div>
+
+          {(errSearch.trim() ||
+            errFilterSubject !== 'All' ||
+            errFilterType !== 'All' ||
+            errFilterStatus !== 'All') && (
+            <button
+              type="button"
+              onClick={() => {
+                setErrSearch('');
+                setErrFilterSubject('All');
+                setErrFilterType('All');
+                setErrFilterStatus('All');
+              }}
+              className="pr-pill px-2.5 py-1 text-[11px] font-medium text-ink-muted hover:bg-surface-muted hover:text-ink cursor-pointer"
+            >
+              Clear
+            </button>
+          )}
         </div>
 
         {/* Entries */}
@@ -872,7 +1050,49 @@ export function TestsErrorLogView() {
                     </div>
                   )}
 
-                  <div className="flex shrink-0 items-center gap-1.5">
+                  <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+                    {entry.status === 'Revisit' && (() => {
+                      const taskTitle = `Fix: ${entry.chapter || entry.summary}`.slice(0, 80);
+                      const inToday = todayScheduledTitles.has(taskTitle.trim().toLowerCase());
+                      return (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => handleSendErrorToToday(entry)}
+                            className={`pr-btn-radius inline-flex items-center gap-1 border px-2.5 py-1.5 text-xs font-medium transition-colors cursor-pointer ${
+                              inToday
+                                ? 'border-line bg-surface-muted/70 text-ink-muted hover:text-ink'
+                                : 'border-line bg-canvas text-ink-secondary hover:border-primary hover:bg-primary hover:text-primary-ink'
+                            }`}
+                          >
+                            {inToday ? (
+                              <span>In Today</span>
+                            ) : (
+                              <>
+                                <ArrowRight className="h-3 w-3" aria-hidden="true" />
+                                <span>Today</span>
+                              </>
+                            )}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              try {
+                                window.sessionStorage.setItem('pr-grill-source', 'errors');
+                              } catch {
+                                // Ignore storage restrictions
+                              }
+                              setActiveTab('grill');
+                            }}
+                            title="Practice this item in Active Recall"
+                            className="pr-btn-radius inline-flex items-center gap-1 border border-line bg-canvas px-2.5 py-1.5 text-xs font-medium text-ink-secondary hover:bg-surface-muted hover:text-ink cursor-pointer"
+                          >
+                            <Brain className="h-3 w-3" aria-hidden="true" />
+                            <span>Practice</span>
+                          </button>
+                        </>
+                      );
+                    })()}
                     <button
                       type="button"
                       onClick={() =>

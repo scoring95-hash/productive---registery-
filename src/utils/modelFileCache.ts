@@ -1,3 +1,5 @@
+import { isStrictOfflineEnabled } from './privacyCrypto';
+
 export interface SavedModelRecord {
   key: string;
   label: string;
@@ -176,7 +178,7 @@ function upsertRecord(rec: SavedModelRecord): void {
 }
 
 /**
- * Streams a remote HTTP(S) .litertlm file directly to Origin Private File System (OPFS)
+ * Streams a remote HTTPS .litertlm file directly to Origin Private File System (OPFS)
  * so multi-GB models never exhaust tablet RAM and never need to be re-downloaded.
  */
 export async function downloadUrlToLocalCache(params: {
@@ -188,8 +190,24 @@ export async function downloadUrlToLocalCache(params: {
   onProgress?: (loadedBytes: number, totalBytes: number | null) => void;
 }): Promise<{ file: File; record: SavedModelRecord }> {
   const { key, label, url, accessToken, signal, onProgress } = params;
+  if (isStrictOfflineEnabled()) {
+    throw new Error('Strict Offline Shield is enabled. Turn it off in Privacy settings to download a model file.');
+  }
   if (!isOpfsSupported()) {
     throw new Error('This browser does not support persistent local file storage (OPFS).');
+  }
+
+  let parsedUrl: URL;
+  try {
+    parsedUrl = new URL(url);
+  } catch {
+    throw new Error('Enter a valid HTTPS download URL.');
+  }
+  if (parsedUrl.protocol !== 'https:' && parsedUrl.protocol !== 'http:') {
+    throw new Error('Only HTTPS or HTTP model URLs are supported.');
+  }
+  if (accessToken?.trim() && parsedUrl.protocol !== 'https:') {
+    throw new Error('An HTTPS URL is required when sending an access token.');
   }
 
   await requestPersistentStorage();
@@ -199,7 +217,7 @@ export async function downloadUrlToLocalCache(params: {
     headers.Authorization = `Bearer ${accessToken.trim()}`;
   }
 
-  const resp = await fetch(url, { headers, signal });
+  const resp = await fetch(parsedUrl.toString(), { headers, signal });
   if (!resp.ok) {
     if (resp.status === 401 || resp.status === 403) {
       throw new Error('401 Unauthorized: This model requires a read-only Hugging Face token.');

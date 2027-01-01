@@ -73,26 +73,20 @@ const PROVIDER_META: Record<
   'local-coach': {
     label: 'Local Coach',
     short: 'Local Coach',
-    badge: 'FREE · Ready',
-    hint: 'Works right now offline — plan days, quiz yourself & log sessions',
+    badge: 'Offline',
+    hint: 'Instant offline helper to plan your day, quiz yourself, and log sessions.',
   },
   'browser-edge': {
-    label: 'Tablet AI (Gemma)',
-    short: 'Tablet AI',
-    badge: 'FREE · WebGPU',
-    hint: 'Runs Gemma directly inside Chrome on your tablet — no PC needed',
+    label: 'On-Device AI',
+    short: 'On-Device AI',
+    badge: 'In Browser',
+    hint: 'Runs a private Gemma model directly in your browser using WebGPU.',
   },
   openjarvis: {
-    label: 'PC Server',
-    short: 'PC Server',
-    badge: 'FREE · Local',
-    hint: 'Connects to OpenJarvis, Ollama, or LiteRT-LM on a laptop/PC',
-  },
-  'server-gemini': {
-    label: 'Gemini Cloud',
-    short: 'Gemini',
-    badge: 'Optional API',
-    hint: 'Uses a Gemini API key when running locally or in AI Studio',
+    label: 'Local Server',
+    short: 'Local Server',
+    badge: 'Self-hosted',
+    hint: 'Connects to OpenJarvis, Ollama, or LiteRT-LM running on your computer.',
   },
 };
 
@@ -119,8 +113,6 @@ export function AiAssistantTab({
 
   const [provider, setProvider] = useState<AiProviderId>(() => loadOpenJarvisConfig().provider);
   const [ojConfig, setOjConfig] = useState(() => loadOpenJarvisConfig());
-  const [geminiAvailable, setGeminiAvailable] = useState<boolean | null>(null);
-  const [geminiModel, setGeminiModel] = useState<'gemini-helium' | 'gemini-4-hydrogen' | 'gemini-4-carbon'>('gemini-helium');
   const [webEdgeSnap, setWebEdgeSnap] = useState(() => getWebEdgeSnapshot());
 
   useEffect(() => {
@@ -161,27 +153,6 @@ export function AiAssistantTab({
     saveAiThreads(threads);
   }, [threads]);
 
-  // Same-origin check whether server Gemini route has GEMINI_API_KEY configured
-  useEffect(() => {
-    let active = true;
-    fetch('/api/health')
-      .then(async (r) => {
-        const ct = r.headers.get('content-type') || '';
-        if (!r.ok || !ct.includes('application/json')) return false;
-        const json = (await r.json()) as { geminiConfigured?: boolean };
-        return Boolean(json?.geminiConfigured);
-      })
-      .then((ok) => {
-        if (active) setGeminiAvailable(ok);
-      })
-      .catch(() => {
-        if (active) setGeminiAvailable(false);
-      });
-    return () => {
-      active = false;
-    };
-  }, []);
-
   useEffect(() => {
     const onSync = () => {
       const updated = loadAiThreads();
@@ -193,9 +164,11 @@ export function AiAssistantTab({
       setProvider(cfg.provider);
     };
     window.addEventListener('pr-ai-chat-updated', onSync);
+    window.addEventListener('pr-local-data-cleared', onSync);
     window.addEventListener('pr-openjarvis-config-updated', onOjSync);
     return () => {
       window.removeEventListener('pr-ai-chat-updated', onSync);
+      window.removeEventListener('pr-local-data-cleared', onSync);
       window.removeEventListener('pr-openjarvis-config-updated', onOjSync);
     };
   }, []);
@@ -515,61 +488,28 @@ export function AiAssistantTab({
         return;
       }
 
-      // Server Gemini
-      const resp = await fetch('/api/ai/chat', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        signal: controller.signal,
-        body: JSON.stringify({
-          message: prompt,
-          history: historySnapshot.slice(-8).map((m) => ({
-            role: m.role,
-            content: m.content,
-          })),
-          workspaceContext: buildScopedContext(),
-          dryRun,
-          assistantMode: chosenMode,
-          geminiModel,
-        }),
+      // Fallback safety: run instant Local Coach when no remote/local server matched
+      const fallbackRes = runLocalCoach({
+        prompt,
+        mode: chosenMode,
+        state,
+        selectedDate,
+        localNotes: ctxFlags.notes ? loadLocalCustomNotes() : [],
       });
-      const ct = resp.headers.get('content-type') || '';
-      const data = ct.includes('application/json') ? await resp.json() : null;
-      if (!resp.ok || !data) {
-        throw new Error(
-          data?.error ||
-            'Server Gemini API is not active on this host. Switch to Local Coach (instant offline) or OpenJarvis (free local LLM) with one click below.'
-        );
-      }
-
-      const proposed: AiProposedAction[] = Array.isArray(data.proposedActions)
-        ? data.proposedActions.map((a: AiProposedAction) => ({ ...a, status: 'pending' }))
-        : [];
-      const replyText = data.reply || 'Done.';
-      const artifact: LocalArtifact | undefined =
-        replyText.length > 260 && /^#+\s|\n-\s|\n\d\.\s/m.test(replyText)
-          ? {
-              id: `gm-art-${Date.now()}`,
-              title: prompt.slice(0, 38) || 'Gemini Study Plan',
-              kind: chosenMode === 'quiz' ? 'quiz' : chosenMode === 'coach' ? 'plan' : 'notes',
-              markdown: replyText,
-            }
-          : undefined;
-
       updateActiveMessages((prev) => [
         ...prev,
         {
           id: `a-${Date.now()}`,
           role: 'assistant',
-          provider: 'server-gemini',
-          content: replyText,
-          actions: proposed,
-          sources: Array.isArray(data.sources) ? data.sources : [],
-          artifact,
+          provider: 'local-coach',
+          content: fallbackRes.reply,
+          actions: fallbackRes.actions,
+          artifact: fallbackRes.artifact,
           createdAt: new Date().toISOString(),
         },
       ]);
-      if (artifact) {
-        setActiveArtifact(artifact);
+      if (fallbackRes.artifact) {
+        setActiveArtifact(fallbackRes.artifact);
         setArtifactView('preview');
       }
     } catch (err) {
@@ -712,194 +652,159 @@ export function AiAssistantTab({
 
   return (
     <section className="grid grid-cols-1 gap-4 lg:grid-cols-12">
-      {/* Left Rail: Claude-style Thread Sidebar (collapsible on mobile) */}
+      {/* Left Rail: Clean Minimal Sidebar (compact collapsible drawer on mobile) */}
       <aside className="lg:col-span-3 space-y-3">
-        <div className="pr-panel p-3.5 space-y-3">
-          <div className="flex items-center justify-between gap-2">
+        <div className="pr-panel p-3.5 space-y-3 sm:p-4">
+          <div className="flex items-center gap-2">
             <button
               type="button"
               onClick={handleNewThread}
-              className="pr-btn-radius flex-1 inline-flex items-center justify-center gap-1.5 border border-primary bg-primary px-3 py-2 text-xs font-semibold text-primary-ink hover:opacity-90 cursor-pointer"
+              className="pr-pill flex-1 inline-flex min-h-[38px] items-center justify-center gap-1.5 bg-primary px-3.5 py-2 text-xs font-semibold text-primary-ink transition-opacity hover:opacity-90 cursor-pointer"
             >
-              <MessageSquarePlus className="h-3.5 w-3.5" />
+              <MessageSquarePlus className="h-3.5 w-3.5" aria-hidden="true" />
               <span>New Chat</span>
             </button>
             <button
               type="button"
               onClick={() => setShowThreadsDrawer((v) => !v)}
-              className="pr-btn-radius lg:hidden inline-flex items-center border border-line bg-surface px-2.5 py-2 text-[11px] font-medium text-ink-secondary cursor-pointer"
+              aria-expanded={showThreadsDrawer}
+              className="pr-pill lg:hidden inline-flex min-h-[38px] items-center border border-line bg-surface px-3 py-2 text-xs font-medium text-ink-secondary hover:text-ink cursor-pointer"
             >
-              {threads.length} chats
+              {showThreadsDrawer ? 'Hide' : `Menu (${threads.length})`}
             </button>
           </div>
 
-          {/* Engine Selector Card */}
-          <div className="space-y-1.5 border-t border-line pt-2.5">
-            <p className="text-[10px] font-semibold uppercase tracking-[0.08em] text-ink-muted">
-              AI Engine
-            </p>
-            <div className="space-y-1">
-              {(['local-coach', 'browser-edge', 'openjarvis', 'server-gemini'] as AiProviderId[]).map((pid) => {
-                const meta = PROVIDER_META[pid];
-                const active = provider === pid;
-                const badgeText =
-                  pid === 'server-gemini' && geminiAvailable === false
-                    ? 'Key Off'
-                    : pid === 'browser-edge'
-                      ? webEdgeSnap.status === 'ready'
-                        ? 'Loaded'
-                        : 'Load in Tab'
-                      : meta.badge;
-                return (
-                  <button
-                    key={pid}
-                    type="button"
-                    onClick={() => handleSelectProvider(pid)}
-                    title={meta.hint}
-                    className={`pr-card w-full px-2.5 py-2 text-left transition-colors cursor-pointer ${
-                      active
-                        ? 'border-primary bg-primary-soft/55 text-ink'
-                        : 'bg-canvas text-ink-secondary hover:border-line-strong hover:text-ink'
-                    }`}
-                  >
-                    <div className="flex items-center justify-between gap-1.5">
-                      <span className="text-xs font-semibold">{meta.label}</span>
-                      <span
-                        className={`rounded-full px-1.5 py-0.5 text-[9px] font-semibold whitespace-nowrap ${
-                          active
-                            ? 'bg-primary text-primary-ink'
-                            : 'bg-surface-muted text-ink-muted'
-                        }`}
-                      >
-                        {badgeText}
-                      </span>
-                    </div>
-                    <p className="mt-1 text-[10px] leading-snug text-ink-muted">
-                      {meta.hint}
-                    </p>
-                  </button>
-                );
-              })}
-            </div>
-            {provider === 'browser-edge' && webEdgeSnap.status !== 'ready' && onOpenOpenJarvis && (
-              <button
-                type="button"
-                onClick={onOpenOpenJarvis}
-                className="pr-btn-radius w-full border border-primary bg-primary-soft px-2.5 py-1.5 text-[11px] font-semibold text-primary hover:bg-primary hover:text-primary-ink cursor-pointer"
-              >
-                Load Gemma on Tablet →
-              </button>
-            )}
-            {provider === 'server-gemini' && (
-              <label className="block space-y-1 pt-1 text-[10px] text-ink-muted">
-                <span>Cloud Model</span>
+          <div className={`${showThreadsDrawer ? 'block' : 'hidden'} lg:block space-y-4`}>
+            {/* Compact Engine Selector */}
+            <div className="space-y-2 border-t border-line pt-3">
+              <label className="block space-y-1">
+                <span className="text-xs font-semibold text-ink">AI Engine</span>
                 <select
-                  value={geminiModel}
-                  onChange={(e) =>
-                    setGeminiModel(
-                      e.target.value as 'gemini-helium' | 'gemini-4-hydrogen' | 'gemini-4-carbon'
-                    )
-                  }
-                  className="pr-control w-full px-2 py-1 text-[11px] font-mono"
+                  value={provider}
+                  onChange={(e) => handleSelectProvider(e.target.value as AiProviderId)}
+                  className="pr-control min-h-[38px] w-full px-3 py-2 text-xs font-medium"
                 >
-                  <option value="gemini-helium">gemini-helium (Fast)</option>
-                  <option value="gemini-4-hydrogen">gemini-4-hydrogen (Balanced)</option>
-                  <option value="gemini-4-carbon">gemini-4-carbon (Frontier · Paid API)</option>
+                  {(['local-coach', 'browser-edge', 'openjarvis'] as AiProviderId[]).map((pid) => {
+                    const meta = PROVIDER_META[pid];
+                    const suffix =
+                      pid === 'browser-edge'
+                        ? webEdgeSnap.status === 'ready'
+                          ? ' · Ready'
+                          : ' · Not loaded'
+                        : ` · ${meta.badge}`;
+                    return (
+                      <option key={pid} value={pid} className="bg-surface text-ink">
+                        {meta.label}
+                        {suffix}
+                      </option>
+                    );
+                  })}
                 </select>
               </label>
-            )}
-            {provider === 'openjarvis' && (
-              <div className="flex items-center justify-between text-[10px] text-ink-muted px-0.5">
-                <span className="truncate font-mono">{ojConfig.model || 'auto model'}</span>
-                {onOpenOpenJarvis && (
-                  <button
-                    type="button"
-                    onClick={onOpenOpenJarvis}
-                    className="text-primary font-medium hover:underline cursor-pointer whitespace-nowrap"
-                  >
-                    Configure →
-                  </button>
-                )}
-              </div>
-            )}
-          </div>
 
-          {/* Thread List */}
-          <div
-            className={`${
-              showThreadsDrawer ? 'block' : 'hidden'
-            } lg:block space-y-1.5 border-t border-line pt-2.5`}
-          >
-            <p className="text-[10px] font-semibold uppercase tracking-[0.08em] text-ink-muted">
-              Conversations ({threads.length})
-            </p>
-            <div className="max-h-56 space-y-1 overflow-y-auto pr-0.5">
-              {threads.map((t) => {
-                const isActive = t.id === activeThread?.id;
-                return (
-                  <div
-                    key={t.id}
-                    className={`group flex items-center justify-between gap-1 rounded-[var(--radius-btn)] border px-2.5 py-1.5 text-xs transition-colors ${
-                      isActive
-                        ? 'border-primary/60 bg-primary-soft/45 text-ink font-medium'
-                        : 'border-transparent hover:bg-surface-muted/60 text-ink-secondary'
-                    }`}
-                  >
+              <p className="text-[11px] leading-relaxed text-ink-muted">
+                {PROVIDER_META[provider].hint}
+              </p>
+
+              {provider === 'browser-edge' && webEdgeSnap.status !== 'ready' && onOpenOpenJarvis && (
+                <button
+                  type="button"
+                  onClick={onOpenOpenJarvis}
+                  className="pr-btn-radius min-h-[36px] w-full border border-line bg-canvas px-3 py-1.5 text-xs font-semibold text-ink hover:border-line-strong hover:bg-surface-muted cursor-pointer"
+                >
+                  Load on-device model →
+                </button>
+              )}
+
+              {provider === 'openjarvis' && (
+                <div className="flex items-center justify-between gap-2 text-[11px] text-ink-muted">
+                  <span className="truncate font-mono">{ojConfig.model || 'auto model'}</span>
+                  {onOpenOpenJarvis && (
                     <button
                       type="button"
-                      onClick={() => {
-                        setActiveThreadId(t.id);
-                        setShowThreadsDrawer(false);
-                      }}
-                      className="min-w-0 flex-1 truncate text-left cursor-pointer"
+                      onClick={onOpenOpenJarvis}
+                      className="font-medium text-ink underline-offset-2 hover:underline cursor-pointer whitespace-nowrap"
                     >
-                      {t.title}
+                      Configure →
                     </button>
-                    {threads.length > 1 && (
+                  )}
+                </div>
+              )}
+            </div>
+
+            {/* Thread List */}
+            <div className="space-y-1.5 border-t border-line pt-3">
+              <p className="text-xs font-semibold text-ink">
+                Chats ({threads.length})
+              </p>
+              <div className="max-h-52 space-y-1 overflow-y-auto pr-0.5">
+                {threads.map((t) => {
+                  const isActive = t.id === activeThread?.id;
+                  return (
+                    <div
+                      key={t.id}
+                      className={`group flex items-center justify-between gap-1 rounded-[var(--radius-btn)] border px-2.5 py-2 text-xs transition-colors ${
+                        isActive
+                          ? 'border-line-strong bg-surface-muted text-ink font-semibold'
+                          : 'border-transparent hover:bg-surface-muted/60 text-ink-secondary'
+                      }`}
+                    >
                       <button
                         type="button"
-                        onClick={() => handleDeleteThread(t.id)}
-                        aria-label={`Delete ${t.title}`}
-                        className="opacity-60 hover:opacity-100 hover:text-alert cursor-pointer"
+                        onClick={() => {
+                          setActiveThreadId(t.id);
+                          setShowThreadsDrawer(false);
+                        }}
+                        className="min-w-0 flex-1 truncate text-left cursor-pointer"
                       >
-                        <Trash2 className="h-3 w-3" />
+                        {t.title}
                       </button>
-                    )}
-                  </div>
-                );
-              })}
+                      {threads.length > 1 && (
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteThread(t.id)}
+                          aria-label={`Delete ${t.title}`}
+                          className="inline-flex h-6 w-6 items-center justify-center rounded-full text-ink-muted opacity-60 hover:bg-surface hover:text-alert hover:opacity-100 cursor-pointer"
+                        >
+                          <Trash2 className="h-3 w-3" aria-hidden="true" />
+                        </button>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
             </div>
-          </div>
 
-          {/* Knowledge Attachments (Claude Projects style) */}
-          <div className="space-y-2 border-t border-line pt-2.5">
-            <p className="text-[10px] font-semibold uppercase tracking-[0.08em] text-ink-muted">
-              Attached Knowledge
-            </p>
-            <div className="flex flex-wrap gap-1.5">
-              {[
-                { key: 'roadmap', label: `Roadmap (${state.chapters.filter((c) => c.status !== 'Done').length})` },
-                { key: 'errors', label: `Errors (${state.errorLog.filter((e) => e.status === 'Revisit').length})` },
-                { key: 'youtube', label: `YouTube (${youtubeSources.length})` },
-                { key: 'notes', label: `Notes (${localNoteCount})` },
-              ].map((item) => {
-                const k = item.key as keyof typeof ctxFlags;
-                const on = ctxFlags[k];
-                return (
-                  <button
-                    key={k}
-                    type="button"
-                    onClick={() => setCtxFlags((prev) => ({ ...prev, [k]: !prev[k] }))}
-                    className={`pr-pill border px-2 py-0.5 text-[10px] font-medium cursor-pointer transition-colors ${
-                      on
-                        ? 'border-primary/60 bg-primary-soft/50 text-ink'
-                        : 'border-line bg-canvas text-ink-muted line-through'
-                    }`}
-                  >
-                    {item.label}
-                  </button>
-                );
-              })}
+            {/* Workspace Context Toggles */}
+            <div className="space-y-2 border-t border-line/70 pt-3">
+              <p className="text-xs font-semibold text-ink">Include context</p>
+              <div className="grid grid-cols-2 gap-x-2 gap-y-1">
+                {[
+                  { key: 'roadmap', label: `Roadmap (${state.chapters.filter((c) => c.status !== 'Done').length})` },
+                  { key: 'errors', label: `Reviews (${state.errorLog.filter((e) => e.status === 'Revisit').length})` },
+                  { key: 'youtube', label: `YouTube (${youtubeSources.length})` },
+                  { key: 'notes', label: `Notes (${localNoteCount})` },
+                ].map((item) => {
+                  const k = item.key as keyof typeof ctxFlags;
+                  const on = ctxFlags[k];
+                  return (
+                    <label
+                      key={k}
+                      className={`flex min-h-[32px] items-center gap-2 rounded-lg px-1.5 py-1 text-[11px] font-medium cursor-pointer transition-colors hover:bg-surface-muted/60 ${
+                        on ? 'text-ink' : 'text-ink-muted'
+                      }`}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={on}
+                        onChange={() => setCtxFlags((prev) => ({ ...prev, [k]: !prev[k] }))}
+                        className="h-3.5 w-3.5 shrink-0 accent-primary"
+                      />
+                      <span className="truncate">{item.label}</span>
+                    </label>
+                  );
+                })}
+              </div>
             </div>
           </div>
         </div>
@@ -907,126 +812,199 @@ export function AiAssistantTab({
 
       {/* Center: Conversation Stage */}
       <div
-        className={`pr-panel flex min-h-[600px] flex-col p-4 ${
+        className={`pr-panel flex min-h-[580px] flex-col p-4 sm:p-6 ${
           activeArtifact ? 'lg:col-span-5' : 'lg:col-span-9'
         }`}
       >
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line pb-3">
-          <div className="flex flex-wrap items-center gap-1">
-            {ASSISTANT_MODES.map((m) => (
+        {/* Top toolbar: unified mode segmented control + quiet action controls */}
+        <div className="space-y-2.5 border-b border-line/70 pb-3.5">
+          <div className="flex flex-wrap items-center justify-between gap-2.5">
+            <div className="pr-scroll-x inline-flex max-w-full items-center gap-0.5 rounded-full bg-surface-muted/80 p-1">
+              {ASSISTANT_MODES.map((m) => (
+                <button
+                  key={m.id}
+                  type="button"
+                  title={m.hint}
+                  onClick={() => setAssistantMode(m.id)}
+                  className={`pr-pill shrink-0 min-h-[32px] whitespace-nowrap px-3.5 py-1 text-xs transition-all cursor-pointer ${
+                    assistantMode === m.id
+                      ? 'bg-surface text-ink font-semibold shadow-sm'
+                      : 'text-ink-secondary font-medium hover:text-ink'
+                  }`}
+                >
+                  {m.label}
+                </button>
+              ))}
+            </div>
+
+            <div className="flex items-center gap-1 shrink-0">
               <button
-                key={m.id}
                 type="button"
-                title={m.hint}
-                onClick={() => setAssistantMode(m.id)}
-                className={`pr-pill border px-2.5 py-1 text-[11px] font-medium transition-colors cursor-pointer ${
-                  assistantMode === m.id
-                    ? 'border-primary bg-primary text-primary-ink'
-                    : 'border-line bg-canvas text-ink-secondary hover:text-ink'
+                onClick={() => setDryRun((v) => !v)}
+                title={dryRun ? 'Changes are only previewed' : 'AI asks before making changes'}
+                className={`pr-pill inline-flex min-h-[32px] items-center gap-1.5 px-3 py-1 text-xs font-medium whitespace-nowrap transition-colors cursor-pointer ${
+                  dryRun
+                    ? 'bg-boards-soft text-boards'
+                    : 'text-ink-secondary hover:bg-surface-muted hover:text-ink'
                 }`}
               >
-                {m.label}
+                <ShieldCheck className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                <span>{dryRun ? 'Preview' : 'Ask first'}</span>
               </button>
-            ))}
+
+              {messages.length > 1 && (
+                <>
+                  <button
+                    type="button"
+                    onClick={handleExportChat}
+                    title="Export conversation as Markdown"
+                    aria-label="Export conversation"
+                    className="inline-flex h-8 items-center gap-1 rounded-full px-2.5 text-xs text-ink-secondary transition-colors hover:bg-surface-muted hover:text-ink cursor-pointer"
+                  >
+                    <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span className="hidden sm:inline">Export</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleNewThread}
+                    title="Start a fresh chat"
+                    aria-label="Start a fresh chat"
+                    className="inline-flex h-8 items-center gap-1 rounded-full px-2.5 text-xs text-ink-secondary transition-colors hover:bg-surface-muted hover:text-ink cursor-pointer"
+                  >
+                    <MessageSquarePlus className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span className="hidden sm:inline">New</span>
+                  </button>
+                </>
+              )}
+
+              {activeArtifact && (
+                <button
+                  type="button"
+                  onClick={() => setActiveArtifact(null)}
+                  title="Close saved sheet panel"
+                  aria-label="Close saved sheet panel"
+                  className="hidden lg:inline-flex h-8 w-8 items-center justify-center rounded-full text-ink-secondary transition-colors hover:bg-surface-muted hover:text-ink cursor-pointer"
+                >
+                  <PanelRightClose className="h-3.5 w-3.5" aria-hidden="true" />
+                </button>
+              )}
+            </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-1.5">
+          {/* Quiet live context strip */}
+          <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-ink-muted">
+            <span className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 tabular-nums">
+              <strong className="font-medium text-ink-secondary">{PROVIDER_META[provider].label}</strong>
+              <span aria-hidden="true">·</span>
+              <span>{PROVIDER_META[provider].badge}</span>
+              {(ctxFlags.roadmap && state.chapters.length > 0) && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span>{state.chapters.length} topics</span>
+                </>
+              )}
+              {(ctxFlags.youtube && youtubeSources.length > 0) && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span>{youtubeSources.length} videos</span>
+                </>
+              )}
+              {(ctxFlags.notes && localNoteCount > 0) && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span>{localNoteCount} notes</span>
+                </>
+              )}
+            </span>
             <button
               type="button"
-              onClick={() => setDryRun((v) => !v)}
-              className={`pr-pill inline-flex items-center gap-1 border px-2.5 py-1 text-[11px] font-medium transition-colors cursor-pointer ${
-                dryRun
-                  ? 'border-boards bg-boards-soft text-boards'
-                  : 'border-line bg-surface-muted/60 text-ink-secondary hover:text-ink'
-              }`}
+              onClick={() => {
+                if (onOpenOpenJarvis && window.innerWidth >= 1024) {
+                  onOpenOpenJarvis();
+                } else {
+                  setShowThreadsDrawer(true);
+                }
+              }}
+              className="font-medium text-ink-secondary underline-offset-4 hover:text-ink hover:underline cursor-pointer whitespace-nowrap"
             >
-              <ShieldCheck className="h-3.5 w-3.5" />
-              <span className="hidden sm:inline">{dryRun ? 'Preview Only' : 'Ask to Apply'}</span>
+              Switch engine
             </button>
-
-            {messages.length > 1 && (
-              <button
-                type="button"
-                onClick={handleExportChat}
-                title="Export thread as Markdown"
-                className="pr-btn-radius inline-flex items-center gap-1 border border-line bg-surface px-2 py-1 text-[11px] text-ink-secondary hover:text-ink cursor-pointer"
-              >
-                <Download className="h-3 w-3" />
-                <span className="hidden sm:inline">Export</span>
-              </button>
-            )}
-
-            {activeArtifact && (
-              <button
-                type="button"
-                onClick={() => setActiveArtifact(null)}
-                title="Collapse artifact panel"
-                className="pr-btn-radius hidden lg:inline-flex items-center gap-1 border border-line bg-surface px-2 py-1 text-[11px] text-ink-secondary hover:text-ink cursor-pointer"
-              >
-                <PanelRightClose className="h-3 w-3" />
-              </button>
-            )}
           </div>
         </div>
 
         {/* Messages */}
-        <div className="flex-1 space-y-4 overflow-y-auto py-4 pr-1 max-h-[470px] pr-scroll-subtle">
+        <div className="flex-1 space-y-5 overflow-y-auto py-5 pr-1 max-h-[540px] pr-scroll-subtle">
           {messages.length === 1 && (
-            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 pb-1">
-              {[
-                {
-                  title: '3-Block Daily Plan',
-                  sub: 'Balanced schedule from backlog & errors',
-                  prompt: 'Look at my backlog and suggest a calm 3-block plan for today.',
-                  mode: 'coach' as AssistantMode,
-                },
-                {
-                  title: 'Active-Recall Quiz',
-                  sub: `Test weak spots in ${subjects[0]}`,
-                  prompt: `Quiz me on my weakest pending topics in ${subjects[0]} and make flashcards.`,
-                  mode: 'quiz' as AssistantMode,
-                },
-                {
-                  title: 'Quick Session Log',
-                  sub: `Log 60m ${subjects[0]} with notes`,
-                  prompt: `Log 60m ${subjects[0]} session with notes revised`,
-                  mode: 'general' as AssistantMode,
-                },
-                {
-                  title: 'Weak-Spot Audit',
-                  sub: 'Plain-language single next action',
-                  prompt: 'Give me a plain-language audit of my biggest weak spot right now.',
-                  mode: 'simple' as AssistantMode,
-                },
-              ].map((card) => (
-                <button
-                  key={card.title}
-                  type="button"
-                  onClick={() => {
-                    setAssistantMode(card.mode);
-                    void sendMessage(card.prompt, card.mode);
-                  }}
-                  className="pr-card bg-canvas p-3 text-left transition-colors hover:border-primary cursor-pointer"
-                >
-                  <p className="text-xs font-semibold text-ink">{card.title}</p>
-                  <p className="mt-0.5 text-[11px] text-ink-muted">{card.sub}</p>
-                </button>
-              ))}
+            <div className="flex flex-col justify-center gap-6 py-6 sm:py-10">
+              <div className="mx-auto max-w-md space-y-2 text-center">
+                <h2 className="pr-heading text-xl font-bold tracking-[-0.025em] text-ink sm:text-2xl">
+                  What would you like to work on?
+                </h2>
+                <p className="text-sm leading-relaxed text-ink-secondary">
+                  {PROVIDER_META[provider].hint}
+                </p>
+              </div>
+
+              <div className="mx-auto grid w-full max-w-2xl grid-cols-1 gap-2.5 sm:grid-cols-2">
+                {[
+                  {
+                    title: 'Plan my day',
+                    sub: 'Balanced blocks from your tasks and goals',
+                    prompt: 'Look at my remaining items and suggest a calm plan for today.',
+                    mode: 'coach' as AssistantMode,
+                  },
+                  {
+                    title: 'Quiz me',
+                    sub: `Quick recall practice on ${subjects[0]}`,
+                    prompt: `Quiz me on my weakest pending topics in ${subjects[0]} and make flashcards.`,
+                    mode: 'quiz' as AssistantMode,
+                  },
+                  {
+                    title: 'Log a session',
+                    sub: `Add a 60m ${subjects[0]} session quickly`,
+                    prompt: `Log 60m ${subjects[0]} session with notes revised`,
+                    mode: 'general' as AssistantMode,
+                  },
+                  {
+                    title: 'Check weak spots',
+                    sub: 'Plain advice on what to focus on next',
+                    prompt: 'Give me a plain-language audit of my biggest weak spot right now.',
+                    mode: 'simple' as AssistantMode,
+                  },
+                ].map((card) => (
+                  <button
+                    key={card.title}
+                    type="button"
+                    onClick={() => {
+                      setAssistantMode(card.mode);
+                      void sendMessage(card.prompt, card.mode);
+                    }}
+                    className="group flex items-start justify-between gap-3 rounded-2xl bg-surface-muted/55 px-4 py-4 text-left transition-all hover:bg-surface-muted cursor-pointer"
+                  >
+                    <div className="min-w-0">
+                      <p className="text-[13px] font-semibold text-ink">{card.title}</p>
+                      <p className="mt-0.5 text-xs leading-snug text-ink-muted">{card.sub}</p>
+                    </div>
+                    <ArrowRight
+                      className="mt-0.5 h-4 w-4 shrink-0 text-ink-muted transition-transform group-hover:translate-x-0.5 group-hover:text-primary"
+                      aria-hidden="true"
+                    />
+                  </button>
+                ))}
+              </div>
             </div>
           )}
 
-          {messages.map((msg, idx) => {
+          {messages.length > 1 && messages.filter((m) => m.id !== 'welcome').map((msg, idx, list) => {
             const pendingActions = (msg.actions ?? []).filter((a) => a.status === 'pending');
-            const isLast = idx === messages.length - 1;
+            const isLast = idx === list.length - 1;
             const provBadge =
               msg.role === 'assistant' && msg.provider
                 ? msg.provider === 'browser-edge'
-                  ? `Tablet AI${msg.model ? ` · ${msg.model}` : ''}`
+                  ? `On-Device AI${msg.model ? ` · ${msg.model}` : ''}`
                   : msg.provider === 'openjarvis'
-                    ? `PC Server${msg.model ? ` · ${msg.model}` : ''}`
-                    : msg.provider === 'server-gemini'
-                      ? 'Gemini'
-                      : 'Local Coach · Free'
+                    ? `Local Server${msg.model ? ` · ${msg.model}` : ''}`
+                    : 'Local Coach'
                 : null;
 
             return (
@@ -1035,20 +1013,20 @@ export function AiAssistantTab({
                 className={`flex ${msg.role === 'user' ? 'justify-end' : 'justify-start'}`}
               >
                 <div
-                  className={`pr-card max-w-[94%] px-4 py-3 text-sm ${
+                  className={`max-w-[92%] rounded-2xl px-4 py-3 text-sm leading-relaxed ${
                     msg.role === 'user'
-                      ? 'border-primary/35 bg-primary-soft/80 text-ink'
+                      ? 'bg-primary-soft text-ink'
                       : msg.error
-                        ? 'border-alert/40 bg-alert-soft text-alert'
-                        : 'border-line bg-canvas text-ink'
+                        ? 'border border-alert/35 bg-alert-soft text-alert'
+                        : 'bg-surface-muted/50 text-ink'
                   }`}
                 >
                   {provBadge && (
-                    <div className="mb-1.5 flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-[0.06em] text-ink-muted">
+                    <div className="mb-1.5 flex items-center gap-1.5 text-[11px] font-medium text-ink-muted">
                       {msg.provider === 'openjarvis' || msg.provider === 'browser-edge' ? (
-                        <Cpu className="h-3 w-3 text-primary" />
+                        <Cpu className="h-3 w-3 text-primary" aria-hidden="true" />
                       ) : (
-                        <Sparkles className="h-3 w-3 text-primary" />
+                        <Sparkles className="h-3 w-3 text-primary" aria-hidden="true" />
                       )}
                       <span>{provBadge}</span>
                     </div>
@@ -1080,7 +1058,7 @@ export function AiAssistantTab({
                           }}
                           className="pr-btn-radius inline-flex items-center gap-1 border border-primary bg-primary px-2.5 py-1 text-[11px] font-semibold text-primary-ink cursor-pointer"
                         >
-                          Run with Local Coach (Free)
+                          Use Local Coach
                         </button>
                       )}
                       {(msg.provider === 'browser-edge' || msg.provider === 'openjarvis') && onOpenOpenJarvis && (
@@ -1089,7 +1067,7 @@ export function AiAssistantTab({
                           onClick={onOpenOpenJarvis}
                           className="pr-btn-radius inline-flex items-center gap-1 border border-line bg-surface px-2.5 py-1 text-[11px] font-medium text-ink cursor-pointer"
                         >
-                          {msg.provider === 'browser-edge' ? 'Load Model on Tablet' : 'Local AI Settings'}
+                          {msg.provider === 'browser-edge' ? 'Load on-device model' : 'Local AI Settings'}
                         </button>
                       )}
                     </div>
@@ -1107,11 +1085,11 @@ export function AiAssistantTab({
                       <span className="inline-flex items-center gap-2 min-w-0">
                         <Layers className="h-3.5 w-3.5 shrink-0 text-primary" />
                         <span className="truncate font-semibold text-ink">
-                          Artifact: {msg.artifact.title}
+                          {msg.artifact.title}
                         </span>
                       </span>
                       <span className="shrink-0 inline-flex items-center gap-1 text-[11px] font-medium text-primary">
-                        Inspect <PanelRightOpen className="h-3 w-3" />
+                        Open <PanelRightOpen className="h-3 w-3" aria-hidden="true" />
                       </span>
                     </button>
                   )}
@@ -1193,27 +1171,51 @@ export function AiAssistantTab({
                   {msg.role === 'assistant' && !msg.error && (
                     <div className="mt-2 flex flex-wrap items-center justify-between gap-2 border-t border-line/70 pt-1.5 text-[11px] text-ink-muted">
                       <div className="flex flex-wrap gap-2">
-                        {(msg.sources ?? []).map((src) => (
-                          <a
-                            key={src.url}
-                            href={src.url}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="inline-flex items-center gap-1 text-primary underline underline-offset-2"
-                          >
-                            <ExternalLink className="h-3 w-3" />
-                            <span>{src.title || 'Source'}</span>
-                          </a>
-                        ))}
+                        {(msg.sources ?? []).map((src) => {
+                          let validHref: string | null = null;
+                          try {
+                            const parsed = new URL(src.url);
+                            if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+                              validHref = parsed.toString();
+                            }
+                          } catch {
+                            validHref = null;
+                          }
+                          if (!validHref) return null;
+                          return (
+                            <a
+                              key={validHref}
+                              href={validHref}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-1 text-primary underline underline-offset-2"
+                            >
+                              <ExternalLink className="h-3 w-3" />
+                              <span>{src.title || 'Source'}</span>
+                            </a>
+                          );
+                        })}
                       </div>
-                      <button
-                        type="button"
-                        onClick={() => void copyText(`msg-${msg.id}`, msg.content, 'Reply copied.')}
-                        className="inline-flex items-center gap-1 hover:text-ink cursor-pointer"
-                      >
-                        <Copy className="h-3 w-3" />
-                        <span>{copiedKey === `msg-${msg.id}` ? 'Copied' : 'Copy'}</span>
-                      </button>
+                      <div className="flex items-center gap-3">
+                        {isLast && lastPrompt && !chatBusy && (
+                          <button
+                            type="button"
+                            onClick={() => void sendMessage(lastPrompt, assistantMode, true)}
+                            className="inline-flex items-center gap-1 hover:text-ink cursor-pointer"
+                          >
+                            <RotateCcw className="h-3 w-3" aria-hidden="true" />
+                            <span>Regenerate</span>
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => void copyText(`msg-${msg.id}`, msg.content, 'Reply copied.')}
+                          className="inline-flex items-center gap-1 hover:text-ink cursor-pointer"
+                        >
+                          <Copy className="h-3 w-3" aria-hidden="true" />
+                          <span>{copiedKey === `msg-${msg.id}` ? 'Copied' : 'Copy'}</span>
+                        </button>
+                      </div>
                     </div>
                   )}
                 </div>
@@ -1221,15 +1223,34 @@ export function AiAssistantTab({
             );
           })}
 
+          {messages.length > 1 && !chatBusy && messages[messages.length - 1]?.role === 'assistant' && !messages[messages.length - 1]?.error && (
+            <div className="flex flex-wrap items-center gap-1.5 pt-1">
+              {[
+                { label: 'Make it shorter', prompt: 'Summarize your last answer into 3 short bullets.' },
+                { label: 'Turn into a checklist', prompt: 'Turn that into a clear step-by-step checklist I can finish today.' },
+                { label: 'Quiz me next', prompt: `Quiz me on ${subjects[0]} based on what we just covered.` },
+              ].map((chip) => (
+                <button
+                  key={chip.label}
+                  type="button"
+                  onClick={() => void sendMessage(chip.prompt, assistantMode)}
+                  className="pr-pill min-h-[32px] border border-line bg-surface px-3 py-1 text-[11px] font-medium text-ink-secondary transition-colors hover:border-line-strong hover:text-ink cursor-pointer"
+                >
+                  {chip.label}
+                </button>
+              ))}
+            </div>
+          )}
+
           {chatBusy && (
             <div className="flex items-center gap-2 px-1 text-xs text-ink-secondary">
               <Loader2 className="h-3.5 w-3.5 animate-spin text-primary" />
               <span>
                 {provider === 'browser-edge'
-                  ? 'Generating on tablet GPU…'
+                  ? 'Generating on this device…'
                   : provider === 'openjarvis'
-                    ? 'Waiting for local PC server…'
-                    : 'Generating response…'}
+                    ? 'Waiting for local server…'
+                    : 'Thinking…'}
               </span>
             </div>
           )}
@@ -1299,22 +1320,22 @@ export function AiAssistantTab({
               </button>
             )}
           </div>
-          <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] text-ink-muted">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-ink-muted">
             <span>
-              Using <strong className="text-ink-secondary">{PROVIDER_META[provider].label}</strong> ·{' '}
+              Using <strong className="font-medium text-ink-secondary">{PROVIDER_META[provider].label}</strong> ·{' '}
               {PROVIDER_META[provider].badge}
             </span>
-            <span className="flex items-center gap-2">
+            <span className="flex items-center gap-3">
               {onOpenNotebookLM && (
                 <button
                   type="button"
                   onClick={onOpenNotebookLM}
-                  className="inline-flex items-center gap-1 hover:text-primary cursor-pointer"
+                  className="inline-flex items-center gap-1 hover:text-ink cursor-pointer"
                 >
-                  <BookOpen className="h-3 w-3" /> NotebookLM Studio
+                  <BookOpen className="h-3 w-3" aria-hidden="true" /> Notes Studio
                 </button>
               )}
-              <span>Ctrl/Cmd + J quick ask</span>
+              <span className="hidden sm:inline">Ctrl/Cmd + J quick ask</span>
             </span>
           </div>
         </form>
@@ -1325,8 +1346,8 @@ export function AiAssistantTab({
         <aside className="pr-panel flex min-h-[420px] max-h-[640px] flex-col p-4 lg:col-span-4 pr-artifact-enter">
           <div className="flex items-start justify-between gap-2 border-b border-line pb-3">
             <div className="min-w-0">
-              <p className="text-[10px] font-semibold uppercase tracking-[0.08em] text-primary">
-                Artifact · {activeArtifact.kind}
+              <p className="text-[11px] font-medium text-ink-muted capitalize">
+                Saved {activeArtifact.kind}
               </p>
               <h3 className="truncate text-sm font-bold text-ink">{activeArtifact.title}</h3>
             </div>
@@ -1384,7 +1405,7 @@ export function AiAssistantTab({
                     .replace(/[^a-z0-9]+/g, '-')
                     .replace(/^-|-$/g, '') || 'artifact';
                   downloadTextFile(`${slug}.md`, activeArtifact.markdown, 'text/markdown');
-                  showToast('Artifact downloaded.', 'success');
+                  showToast('Saved sheet downloaded.', 'success');
                 }}
                 className="pr-btn-radius inline-flex items-center gap-1 border border-line bg-surface px-2 py-1 text-[11px] font-medium text-ink hover:border-line-strong cursor-pointer"
               >

@@ -74,6 +74,7 @@ export function setQuickStartDismissed(dismissed: boolean): void {
   try {
     if (dismissed) localStorage.setItem(QUICK_START_DISMISSED_KEY, '1');
     else localStorage.removeItem(QUICK_START_DISMISSED_KEY);
+    window.dispatchEvent(new Event('pr-quick-start-updated'));
   } catch {
     // Ignore storage issues.
   }

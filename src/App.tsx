@@ -5,6 +5,7 @@
 
 import React, { useEffect, useState } from 'react';
 import { AlertTriangle } from 'lucide-react';
+import { NavTab } from './types/study';
 import { StudyProvider, useStudy } from './context/StudyContext';
 import { SidebarNav, TopBar } from './components/TopBar';
 import { OverviewView } from './components/OverviewView';
@@ -18,23 +19,150 @@ import { AiPlanImportModal } from './components/AiPlanImportModal';
 import { FreefallQuickModal } from './components/FreefallQuickModal';
 import { FreefallAIView } from './components/FreefallAIView';
 import { Toast } from './components/Toast';
+import { AppLockGate } from './components/AppLockGate';
+import { CommandPalette } from './components/CommandPalette';
+import {
+  applyDiscreetModeDom,
+  getAutoLockMinutes,
+  getPrivacyPrefs,
+  hasAppPasscode,
+  updatePrivacyPrefs,
+} from './utils/privacyCrypto';
+
+const TAB_ORDER: NavTab[] = ['overview', 'today', 'syllabus', 'tests', 'grill', 'ai', 'customize'];
 
 function StudyShell() {
-  const { state, activeTab, storageWarning } = useStudy();
+  const { state, activeTab, setActiveTab, storageWarning, resetAllData, showToast } = useStudy();
   const [quickAiOpen, setQuickAiOpen] = useState(false);
+  const [commandOpen, setCommandOpen] = useState(false);
+  const [isLocked, setIsLocked] = useState<boolean>(() => hasAppPasscode());
   const ws = state.settings.workspace;
   const appName = ws.appName || 'Productive Registry';
 
+  // Apply persisted Discreet Mode immediately on mount and keep synced across tabs
+  useEffect(() => {
+    const syncPrefs = () => {
+      applyDiscreetModeDom(getPrivacyPrefs().discreetMode);
+    };
+    syncPrefs();
+    window.addEventListener('pr-privacy-prefs-updated', syncPrefs);
+    window.addEventListener('storage', syncPrefs);
+    return () => {
+      window.removeEventListener('pr-privacy-prefs-updated', syncPrefs);
+      window.removeEventListener('storage', syncPrefs);
+    };
+  }, []);
+
+  // Listen for manual lock events triggered from Privacy panel or TopBar
+  useEffect(() => {
+    const onLockNow = () => {
+      if (hasAppPasscode()) setIsLocked(true);
+    };
+    const onPolicyChanged = () => {
+      if (!hasAppPasscode()) setIsLocked(false);
+    };
+    const onOpenCmd = () => {
+      if (!hasAppPasscode() || !isLocked) setCommandOpen(true);
+    };
+    window.addEventListener('pr-lock-now', onLockNow);
+    window.addEventListener('pr-privacy-lock-updated', onPolicyChanged);
+    window.addEventListener('pr-open-command-palette', onOpenCmd);
+    return () => {
+      window.removeEventListener('pr-lock-now', onLockNow);
+      window.removeEventListener('pr-privacy-lock-updated', onPolicyChanged);
+      window.removeEventListener('pr-open-command-palette', onOpenCmd);
+    };
+  }, [isLocked]);
+
+  // Lock immediately when switching tabs / hiding window if lockOnHide is enabled
+  useEffect(() => {
+    const onVisibility = () => {
+      if (document.hidden && hasAppPasscode() && getPrivacyPrefs().lockOnHide) {
+        setIsLocked(true);
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => document.removeEventListener('visibilitychange', onVisibility);
+  }, []);
+
+  // Optional idle auto-lock when a local passcode is enabled
+  useEffect(() => {
+    if (isLocked || !hasAppPasscode()) return;
+    const minutes = getAutoLockMinutes();
+    if (minutes <= 0) return;
+
+    let timerId = window.setTimeout(() => {
+      if (hasAppPasscode()) setIsLocked(true);
+    }, minutes * 60_000);
+
+    const resetTimer = () => {
+      window.clearTimeout(timerId);
+      timerId = window.setTimeout(() => {
+        if (hasAppPasscode()) setIsLocked(true);
+      }, minutes * 60_000);
+    };
+
+    const events: Array<keyof WindowEventMap> = ['pointerdown', 'keydown', 'scroll'];
+    events.forEach((ev) => window.addEventListener(ev, resetTimer, { passive: true }));
+    return () => {
+      window.clearTimeout(timerId);
+      events.forEach((ev) => window.removeEventListener(ev, resetTimer));
+    };
+  }, [isLocked]);
+
+  // Quick keyboard shortcuts: Cmd/Ctrl+J for Quick AI, Alt+P for Discreet Mode, Alt+1..7 to switch tabs
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (isLocked) return;
+
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setCommandOpen((prev) => !prev);
+        return;
+      }
+
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'j') {
         e.preventDefault();
         setQuickAiOpen((prev) => !prev);
+        return;
+      }
+
+      if (e.altKey && !e.metaKey && !e.ctrlKey && !e.shiftKey) {
+        const target = e.target as HTMLElement | null;
+        const tag = target?.tagName?.toLowerCase();
+        if (tag === 'input' || tag === 'textarea' || tag === 'select' || target?.isContentEditable) {
+          return;
+        }
+        if (e.key.toLowerCase() === 'p') {
+          e.preventDefault();
+          const current = getPrivacyPrefs().discreetMode;
+          updatePrivacyPrefs({ discreetMode: !current });
+          showToast(
+            !current ? 'Discreet mode on (hover to peek).' : 'Discreet mode off.',
+            'info'
+          );
+          return;
+        }
+        const digit = Number(e.key);
+        if (digit >= 1 && digit <= TAB_ORDER.length) {
+          e.preventDefault();
+          setActiveTab(TAB_ORDER[digit - 1]);
+        }
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, []);
+  }, [isLocked, setActiveTab, showToast]);
+
+  if (isLocked) {
+    return (
+      <AppLockGate
+        appName={appName}
+        onUnlock={() => setIsLocked(false)}
+        onWipeReset={resetAllData}
+      />
+    );
+  }
 
   return (
     <div className="flex min-h-screen text-ink transition-colors duration-150">
@@ -50,9 +178,9 @@ function StudyShell() {
         {storageWarning && (
           <div
             role="alert"
-            className="border-b border-alert/40 bg-alert-soft px-4 py-2 text-xs text-alert sm:px-7"
+            className="border-b border-alert/40 bg-alert-soft px-4 py-2.5 text-xs text-alert sm:px-8 lg:px-10"
           >
-            <div className="mx-auto flex max-w-[1380px] items-center gap-2">
+            <div className="mx-auto flex max-w-[1340px] items-center gap-2">
               <AlertTriangle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
               <span>
                 Unable to save locally ({storageWarning}). Export a backup copy in{' '}
@@ -64,7 +192,8 @@ function StudyShell() {
 
         <main
           id="main-content"
-          className="mx-auto w-full max-w-[1380px] flex-1 px-3.5 pb-6 pt-3 sm:px-7 lg:pt-0"
+          tabIndex={-1}
+          className="mx-auto w-full max-w-[1340px] flex-1 px-4 pb-28 pt-5 sm:px-8 sm:pt-7 lg:px-10 lg:pb-16"
         >
           {activeTab === 'overview' && <OverviewView />}
           {activeTab === 'today' && <TodayView />}
@@ -75,20 +204,24 @@ function StudyShell() {
           {activeTab === 'customize' && <CustomizeView />}
         </main>
 
-        <footer className="hud-footer border-t border-line/70 px-4 pt-3 pb-[calc(5rem+env(safe-area-inset-bottom,0px))] text-xs text-ink-muted sm:px-7 lg:py-3">
-          <div className="mx-auto flex max-w-[1380px] flex-wrap items-center justify-between gap-2">
-            <span>
-              {appName}
-              {ws.profileTag ? ` · ${ws.profileTag}` : ''}
-            </span>
-            <span>Saved locally on this device</span>
+        <footer className="hidden lg:block px-10 pb-8 pt-2">
+          <div className="mx-auto max-w-[1340px] border-t border-line/50 pt-4 text-[11px] text-ink-muted">
+            {appName} · Stored locally · ⌘K commands · Alt+1–7 views · Alt+P discreet mode
           </div>
         </footer>
       </div>
 
       <QuickLogModal />
       <AiPlanImportModal />
-      <FreefallQuickModal open={quickAiOpen} onClose={() => setQuickAiOpen(false)} />
+      <FreefallQuickModal
+        open={quickAiOpen}
+        onClose={() => setQuickAiOpen(false)}
+      />
+      <CommandPalette
+        open={commandOpen}
+        onClose={() => setCommandOpen(false)}
+        onOpenQuickAi={() => setQuickAiOpen(true)}
+      />
       <Toast />
     </div>
   );

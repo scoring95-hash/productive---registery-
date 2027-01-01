@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Check, Clock, Pencil, Plus, RotateCcw, Search, Sparkles, Trash2, X } from 'lucide-react';
+import { ArrowRight, Check, Clock, Pencil, Plus, RotateCcw, Search, Sparkles, Trash2, X } from 'lucide-react';
 import {
   CardAccent,
   ChapterPlanGroup,
@@ -16,6 +16,8 @@ import {
   getExecutionBlocks,
   getTodayKey,
 } from '../utils/storage';
+import { LocalAiStrip } from './LocalAiStrip';
+import { RoadmapFocusSuggestion, suggestRoadmapNext } from '../utils/localAiAssist';
 
 const STATUS_OPTIONS: ChapterStatus[] = [
   'Done',
@@ -57,6 +59,7 @@ function getAccentStyle(accent: CardAccent) {
 export function SyllabusRoadmapView() {
   const {
     state,
+    selectedDate,
     updateSettings,
     setPlanImportOpen,
     updatePhaseCard,
@@ -70,7 +73,38 @@ export function SyllabusRoadmapView() {
     addWeeklyPlan,
     toggleWeeklyPlan,
     deleteWeeklyPlan,
+    addScheduledTask,
+    setActiveTab,
+    showToast,
   } = useStudy();
+
+  const [aiBusy, setAiBusy] = useState(false);
+  const [aiSuggestion, setAiSuggestion] = useState<RoadmapFocusSuggestion | null>(null);
+
+  const todayScheduledTitles = useMemo(() => {
+    const set = new Set<string>();
+    for (const task of state.scheduledTasks ?? []) {
+      if (task.date === selectedDate) {
+        set.add(task.title.trim().toLowerCase());
+      }
+    }
+    return set;
+  }, [state.scheduledTasks, selectedDate]);
+
+  const handleSendToToday = (title: string, subject?: string) => {
+    const key = title.trim().toLowerCase();
+    if (todayScheduledTitles.has(key)) {
+      setActiveTab('today');
+      return;
+    }
+    addScheduledTask({
+      date: selectedDate,
+      slot: subject?.trim() || 'Roadmap',
+      title: title.trim(),
+      done: false,
+    });
+    showToast('Added to Today.', 'success');
+  };
 
   const ws = state.settings.workspace;
   const subjectFilters = useMemo(() => ['All', ...ws.subjects], [ws.subjects]);
@@ -313,51 +347,89 @@ export function SyllabusRoadmapView() {
   const targetSecondaryPct = 100 - targetMainPct;
 
   return (
-    <div className="space-y-4 animate-soft-in">
-      <section className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+    <div className="space-y-6 animate-soft-in">
+      <section className="flex flex-col gap-3.5 lg:flex-row lg:items-end lg:justify-between">
         <div>
-          <p className="text-xs font-medium text-ink-muted">
-            3-Stage Roadmap · {targetMainPct}/{targetSecondaryPct} Split · Time-Boxer
-          </p>
-          <h1 className="pr-heading text-xl font-bold text-ink sm:text-2xl">
+          <h1 className="pr-heading text-[26px] font-bold tracking-[-0.03em] text-ink sm:text-[32px]">
             {ws.navLabels.syllabus}
           </h1>
+          <p className="mt-1 text-xs text-ink-muted">
+            Plan your stages, balance your hours ({targetMainPct}/{targetSecondaryPct}), and track every topic clearly.
+          </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={() => setShowAddWeek((v) => !v)}
-            className="pr-pill inline-flex items-center gap-1 border border-line bg-surface px-3.5 py-1.5 text-xs font-medium text-ink hover:bg-surface-muted transition-colors whitespace-nowrap cursor-pointer"
-          >
-            <Plus className="h-3.5 w-3.5 text-ink-secondary" aria-hidden="true" />
-            <span>Add Week</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setPlanImportOpen(true)}
-            className="pr-pill inline-flex items-center gap-1.5 border border-line bg-surface px-3.5 py-1.5 text-xs font-medium text-ink hover:bg-surface-muted transition-colors whitespace-nowrap cursor-pointer"
-          >
-            <Sparkles className="h-3.5 w-3.5 text-ink-secondary" aria-hidden="true" />
-            <span>Import with AI</span>
-          </button>
-          <div className="pr-card inline-flex items-center gap-1 bg-surface-muted/60 p-1 text-xs">
+          <div className="inline-flex items-center gap-0.5 rounded-full bg-surface-muted/85 p-1 text-xs">
             {([1, 2, 3] as const).map((phase) => (
               <button
                 key={phase}
                 type="button"
                 onClick={() => updateSettings({ activePhase: phase })}
-                className={`pr-btn-radius px-3 py-1.5 font-mono text-[11px] font-medium whitespace-nowrap transition-colors cursor-pointer ${
+                className={`pr-pill min-h-[30px] px-3 py-1 text-xs whitespace-nowrap transition-all duration-150 cursor-pointer ${
                   state.settings.activePhase === phase
-                    ? 'bg-primary font-bold text-primary-ink'
-                    : 'text-ink-secondary hover:text-ink'
+                    ? 'bg-surface font-semibold text-ink shadow-xs'
+                    : 'font-medium text-ink-muted hover:text-ink'
                 }`}
               >
                 Stage {phase}
               </button>
             ))}
           </div>
+          <button
+            type="button"
+            onClick={() => setShowAddWeek((v) => !v)}
+            className="pr-pill inline-flex min-h-[36px] items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-ink-secondary hover:bg-surface-muted/80 hover:text-ink transition-colors whitespace-nowrap cursor-pointer"
+          >
+            <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>Add Week</span>
+          </button>
+          <button
+            type="button"
+            disabled={aiBusy}
+            onClick={async () => {
+              setAiBusy(true);
+              try {
+                const res = await suggestRoadmapNext(state);
+                setAiSuggestion(res);
+              } finally {
+                setAiBusy(false);
+              }
+            }}
+            className="pr-pill inline-flex min-h-[36px] items-center gap-1.5 border border-line bg-surface px-3.5 py-1.5 text-xs font-medium text-ink shadow-xs hover:bg-surface-muted disabled:opacity-60 transition-colors whitespace-nowrap cursor-pointer"
+          >
+            <Sparkles className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
+            <span>{aiBusy ? 'Thinking…' : 'Suggest Next'}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setPlanImportOpen(true)}
+            className="pr-pill inline-flex min-h-[36px] items-center gap-1.5 bg-primary px-4 py-1.5 text-xs font-semibold text-primary-ink shadow-xs hover:bg-primary-hover transition-colors whitespace-nowrap cursor-pointer"
+          >
+            <span>Import Plan</span>
+          </button>
         </div>
       </section>
+
+      {aiSuggestion && (
+        <LocalAiStrip
+          headline={aiSuggestion.headline}
+          bullets={aiSuggestion.bullets}
+          engineLabel={aiSuggestion.engineLabel}
+          onDismiss={() => setAiSuggestion(null)}
+          onOpenAiTab={() => setActiveTab('ai')}
+          primaryAction={
+            aiSuggestion.topSubject
+              ? {
+                  label: `Filter ${aiSuggestion.topSubject}`,
+                  onClick: () => {
+                    setSubjectFilter(aiSuggestion.topSubject!);
+                    setStatusFilter('All');
+                    setAiSuggestion(null);
+                  },
+                }
+              : undefined
+          }
+        />
+      )}
 
       {/* 3-Stage Cards */}
       <section className="grid grid-cols-1 gap-3 lg:grid-cols-3">
@@ -853,7 +925,7 @@ export function SyllabusRoadmapView() {
         {showAdd && (
           <form
             onSubmit={handleQuickAdd}
-            className="pr-card grid grid-cols-1 gap-2.5 bg-canvas/70 p-3.5 sm:grid-cols-2 lg:grid-cols-6"
+            className="grid grid-cols-1 gap-2.5 rounded-2xl bg-surface-muted/55 p-4 sm:grid-cols-2 lg:grid-cols-6"
           >
             <input
               required
@@ -1148,19 +1220,41 @@ export function SyllabusRoadmapView() {
                         <span className="px-2 text-xs font-medium text-primary whitespace-nowrap">
                           {ws.statusLabels.Done}
                         </span>
-                      ) : ch.timeBox ? (
-                        <span className="px-2 font-mono text-xs tabular-nums text-primary whitespace-nowrap">
-                          {ch.timeBox.daysBudget}d active
-                        </span>
                       ) : (
-                        <button
-                          type="button"
-                          onClick={() => startChapterTimeBox(ch.id)}
-                          className="pr-btn-radius inline-flex min-h-[38px] shrink-0 items-center gap-1.5 border border-line bg-canvas px-3 text-xs font-medium text-ink-secondary hover:bg-surface-muted hover:text-ink cursor-pointer whitespace-nowrap"
-                        >
-                          <Clock className="h-3.5 w-3.5" aria-hidden="true" />
-                          <span>Time-Box</span>
-                        </button>
+                        <div className="flex shrink-0 items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => handleSendToToday(ch.title, ch.subject)}
+                            className={`pr-btn-radius inline-flex min-h-[38px] items-center gap-1 border px-2.5 text-xs font-medium cursor-pointer whitespace-nowrap ${
+                              todayScheduledTitles.has(ch.title.trim().toLowerCase())
+                                ? 'border-line bg-surface-muted/70 text-ink-muted'
+                                : 'border-line bg-canvas text-ink-secondary hover:bg-primary hover:text-primary-ink hover:border-primary'
+                            }`}
+                          >
+                            {todayScheduledTitles.has(ch.title.trim().toLowerCase()) ? (
+                              <span>In Today</span>
+                            ) : (
+                              <>
+                                <ArrowRight className="h-3 w-3" aria-hidden="true" />
+                                <span>Today</span>
+                              </>
+                            )}
+                          </button>
+                          {ch.timeBox ? (
+                            <span className="px-1.5 font-mono text-xs tabular-nums text-primary whitespace-nowrap">
+                              {ch.timeBox.daysBudget}d
+                            </span>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => startChapterTimeBox(ch.id)}
+                              className="pr-btn-radius inline-flex min-h-[38px] items-center gap-1 border border-line bg-canvas px-2.5 text-xs font-medium text-ink-secondary hover:bg-surface-muted hover:text-ink cursor-pointer whitespace-nowrap"
+                            >
+                              <Clock className="h-3.5 w-3.5" aria-hidden="true" />
+                              <span>Box</span>
+                            </button>
+                          )}
+                        </div>
                       )}
                     </div>
                   </article>
@@ -1282,19 +1376,46 @@ export function SyllabusRoadmapView() {
                       <td className="py-3 pl-3 text-right whitespace-nowrap">
                         {ch.status === 'Done' ? (
                           <span className="text-xs text-primary">{ws.statusLabels.Done}</span>
-                        ) : ch.timeBox ? (
-                          <span className="font-mono text-xs tabular-nums text-primary">
-                            {ch.timeBox.daysBudget}d active
-                          </span>
                         ) : (
-                          <button
-                            type="button"
-                            onClick={() => startChapterTimeBox(ch.id)}
-                            className="pr-btn-radius inline-flex items-center gap-1 border border-line bg-canvas px-2.5 py-1 text-xs font-medium text-ink-secondary hover:bg-surface-muted hover:text-ink cursor-pointer"
-                          >
-                            <Clock className="h-3 w-3" />
-                            Time-Box
-                          </button>
+                          <div className="inline-flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => handleSendToToday(ch.title, ch.subject)}
+                              title={
+                                todayScheduledTitles.has(ch.title.trim().toLowerCase())
+                                  ? 'Already in Today — open Today'
+                                  : 'Send this item to Today’s tasks'
+                              }
+                              className={`pr-btn-radius inline-flex items-center gap-1 border px-2.5 py-1 text-xs font-medium transition-colors cursor-pointer ${
+                                todayScheduledTitles.has(ch.title.trim().toLowerCase())
+                                  ? 'border-line bg-surface-muted/70 text-ink-muted hover:text-ink'
+                                  : 'border-line bg-canvas text-ink-secondary hover:border-primary hover:bg-primary hover:text-primary-ink'
+                              }`}
+                            >
+                              {todayScheduledTitles.has(ch.title.trim().toLowerCase()) ? (
+                                <span>In Today</span>
+                              ) : (
+                                <>
+                                  <ArrowRight className="h-3 w-3" aria-hidden="true" />
+                                  <span>Today</span>
+                                </>
+                              )}
+                            </button>
+                            {ch.timeBox ? (
+                              <span className="font-mono text-xs tabular-nums text-primary px-1">
+                                {ch.timeBox.daysBudget}d active
+                              </span>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => startChapterTimeBox(ch.id)}
+                                className="pr-btn-radius inline-flex items-center gap-1 border border-line bg-canvas px-2.5 py-1 text-xs font-medium text-ink-secondary hover:bg-surface-muted hover:text-ink cursor-pointer"
+                              >
+                                <Clock className="h-3 w-3" />
+                                Time-Box
+                              </button>
+                            )}
+                          </div>
                         )}
                       </td>
                     </tr>
@@ -1332,7 +1453,7 @@ export function SyllabusRoadmapView() {
             {state.phase3Milestones.map((m) => (
               <label
                 key={m.id}
-                className="pr-card flex items-start gap-3 bg-canvas/60 px-3.5 py-3 text-xs cursor-pointer hover:bg-surface-muted/45"
+                className="flex items-start gap-3 rounded-xl bg-surface-muted/40 px-3.5 py-3 text-xs transition-colors cursor-pointer hover:bg-surface-muted/75"
               >
                 <input
                   type="checkbox"

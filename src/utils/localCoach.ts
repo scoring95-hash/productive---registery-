@@ -300,7 +300,7 @@ export function runLocalCoach(params: {
 
     return {
       reply: topTarget
-        ? `**Simple version:** Don't try to finish all ${pending.length} pending items today. Start with **${topTarget.subject} — ${topTarget.title}** for 25 focused minutes, summarize it in 2 plain sentences, and fix **${openErrors[0]?.chapter || 'one small gap'}** afterward.\n\n*(Generated offline by Local Coach — switch to **OpenJarvis** or **Gemini** for open-ended reasoning.)*`
+        ? `**Simple version:** Don't try to finish all ${pending.length} pending items today. Start with **${topTarget.subject} — ${topTarget.title}** for 25 focused minutes, summarize it in 2 plain sentences, and fix **${openErrors[0]?.chapter || 'one small gap'}** afterward.\n\n*(Generated offline by Local Coach — switch to **On-Device AI** or **Local Server** for open-ended reasoning.)*`
         : `Your workspace looks clear! Add a roadmap goal or YouTube video notes so I can build a focused breakdown. *(Local Coach · Zero API Key)*`,
       actions: [],
       artifact: {

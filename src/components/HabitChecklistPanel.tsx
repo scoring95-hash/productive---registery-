@@ -1,8 +1,20 @@
 import React, { useMemo, useState } from 'react';
-import { Check, Moon, Plus, Trash2 } from 'lucide-react';
+import { Check, Moon, Plus, Sparkles, Trash2 } from 'lucide-react';
 import { HabitMark } from '../types/study';
 import { useStudy } from '../context/StudyContext';
 import { getWeekDateKeys } from '../utils/storage';
+import { MonthlyHabitMatrix } from './MonthlyHabitMatrix';
+
+const STARTER_ROUTINE = [
+  { label: 'Morning Focus', detail: 'First deep block' },
+  { label: 'Afternoon Focus', detail: 'Second deep block' },
+  { label: 'Evening Review', detail: 'Wrap-up & plan tomorrow' },
+  { label: 'Deep Work', detail: 'Distraction-free session' },
+  { label: 'Movement', detail: 'Walk, workout, or sport' },
+  { label: 'Sleep 7–9h', detail: 'Consistent rest' },
+  { label: 'Mindfulness', detail: '10–15 min quiet reset' },
+  { label: 'Clean Fuel', detail: 'Balanced meals & water' },
+];
 
 function markDisplay(mark: HabitMark | undefined): {
   symbol: string;
@@ -43,12 +55,29 @@ export function HabitChecklistPanel() {
     selectedDate,
     setSelectedDate,
     addHabit,
+    addHabitsBatch,
+    updateHabit,
+    moveHabit,
     deleteHabit,
     cycleHabitMark,
     setHabitMark,
+    setMonthNote,
+    toggleRechargeDate,
     setPlanImportOpen,
   } = useStudy();
 
+  const [viewMode, setViewMode] = useState<'week' | 'month'>(() => {
+    try {
+      const requested = window.sessionStorage.getItem('pr-habit-view');
+      if (requested === 'month' || requested === 'week') {
+        window.sessionStorage.removeItem('pr-habit-view');
+        return requested;
+      }
+    } catch {
+      // Ignore storage restrictions
+    }
+    return 'week';
+  });
   const [adding, setAdding] = useState(false);
   const [newLabel, setNewLabel] = useState('');
   const [newDetail, setNewDetail] = useState('');
@@ -134,8 +163,16 @@ export function HabitChecklistPanel() {
   const allDoneToday = habits.length > 0 && stats.doneToday === habits.length;
   const hasUnmarkedToday = habits.some((h) => !dayLog[h.id]);
 
+  const handleLoadStarterRoutine = () => {
+    addHabitsBatch(STARTER_ROUTINE);
+  };
+
   return (
-    <section aria-label="Daily habits matrix" className="pr-panel p-5 sm:p-6 space-y-4">
+    <section
+      id="daily-habits"
+      aria-label="Daily habits matrix"
+      className="pr-panel p-5 sm:p-6 space-y-4 scroll-mt-20"
+    >
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h2 className="pr-heading-sm text-base font-bold text-ink">
@@ -173,7 +210,37 @@ export function HabitChecklistPanel() {
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-1.5">
+        <div className="flex flex-wrap items-center gap-2">
+          <div
+            className="inline-flex items-center gap-0.5 rounded-full bg-surface-muted/85 p-0.5"
+            role="group"
+            aria-label="Habit view mode"
+          >
+            {(
+              [
+                { id: 'week', label: 'Week' },
+                { id: 'month', label: 'Month' },
+              ] as const
+            ).map((opt) => {
+              const active = viewMode === opt.id;
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => setViewMode(opt.id)}
+                  className={`pr-pill px-3 py-1 text-[11px] transition-all cursor-pointer ${
+                    active
+                      ? 'bg-surface font-semibold text-ink shadow-xs'
+                      : 'font-medium text-ink-muted hover:text-ink'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              );
+            })}
+          </div>
+
           {habits.length > 0 && isRecharge && hasUnmarkedToday && (
             <button
               type="button"
@@ -247,17 +314,45 @@ export function HabitChecklistPanel() {
         </form>
       )}
 
-      {habits.length === 0 ? (
+      {habits.length === 0 && viewMode === 'week' ? (
         <div className="flex flex-wrap items-center justify-between gap-3 border-t border-line/70 pt-4 text-xs text-ink-muted">
-          <span>No habits configured yet. Add one manually or paste a full plan.</span>
-          <button
-            type="button"
-            onClick={() => setPlanImportOpen(true)}
-            className="pr-pill border border-line bg-surface px-3.5 py-1.5 text-xs font-semibold text-ink hover:bg-surface-muted cursor-pointer whitespace-nowrap"
-          >
-            Import Plan
-          </button>
+          <span>No habits configured yet. Add one manually, start with a balanced set, or paste a plan.</span>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={handleLoadStarterRoutine}
+              className="pr-pill inline-flex items-center gap-1.5 bg-primary px-3.5 py-1.5 text-xs font-semibold text-primary-ink hover:bg-primary-hover cursor-pointer whitespace-nowrap"
+            >
+              <Sparkles className="h-3 w-3" aria-hidden="true" />
+              <span>Load 8-Habit Routine</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setPlanImportOpen(true)}
+              className="pr-pill border border-line bg-surface px-3.5 py-1.5 text-xs font-semibold text-ink hover:bg-surface-muted cursor-pointer whitespace-nowrap"
+            >
+              Import Plan
+            </button>
+          </div>
         </div>
+      ) : viewMode === 'month' ? (
+        <MonthlyHabitMatrix
+          habits={habits}
+          habitLogs={habitLogs}
+          rechargeDates={rechargeDates}
+          selectedDate={selectedDate}
+          monthNotes={state.monthNotes}
+          onSelectDate={setSelectedDate}
+          onCycleMark={cycleHabitMark}
+          onSetMark={setHabitMark}
+          onToggleRecharge={toggleRechargeDate}
+          onUpdateHabit={updateHabit}
+          onMoveHabit={moveHabit}
+          onDeleteHabit={deleteHabit}
+          onChangeMonthNote={setMonthNote}
+          onAddStarterRoutine={handleLoadStarterRoutine}
+          customActiveBoxes={state.planMeta?.activeHabitBoxes}
+        />
       ) : (
         <>
           {/* Mobile: Day scroller + large tappable habit rows (no horizontal table scroll) */}

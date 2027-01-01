@@ -108,9 +108,20 @@ export function NotebookLMTab({
 
   const [viewMode, setViewMode] = useState<NotebookViewMode>('studio');
   const [dockTab, setDockTab] = useState<StudioDockTab>('guide');
+  const [mobilePane, setMobilePane] = useState<'sources' | 'chat' | 'dock'>('chat');
 
   // Durable custom notebook sources (zero backend required)
   const [customNotes, setCustomNotes] = useState<LocalCustomNote[]>(() => loadLocalCustomNotes());
+
+  useEffect(() => {
+    const syncNotes = () => setCustomNotes(loadLocalCustomNotes());
+    window.addEventListener('pr-local-data-cleared', syncNotes);
+    window.addEventListener('storage', syncNotes);
+    return () => {
+      window.removeEventListener('pr-local-data-cleared', syncNotes);
+      window.removeEventListener('storage', syncNotes);
+    };
+  }, []);
   const [addingNote, setAddingNote] = useState(false);
   const [newNoteTitle, setNewNoteTitle] = useState('');
   const [newNoteSubject, setNewNoteSubject] = useState(subjects[0]);
@@ -142,7 +153,7 @@ export function NotebookLMTab({
 
   const [nbPasteText, setNbPasteText] = useState('');
   const [nbSubject, setNbSubject] = useState(subjects[0]);
-  const [nbChapter, setNbChapter] = useState('NotebookLM Import');
+  const [nbChapter, setNbChapter] = useState('Imported Notes');
   const [nbParsing, setNbParsing] = useState(false);
   const [nbError, setNbError] = useState<string | null>(null);
   const [nbResult, setNbResult] = useState<ParsedNotebookResult | null>(null);
@@ -532,33 +543,12 @@ export function NotebookLMTab({
     showToast('Extracted locally — zero API key used!', 'success');
   };
 
-  const handleParse = async () => {
+  const handleParse = () => {
     setNbError(null);
     setNbCardsImported(false);
     setNbTasksImported(false);
     setNbParsing(true);
     try {
-      const resp = await fetch('/api/notebooklm/parse', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          text: nbPasteText,
-          defaultSubject: nbSubject,
-          defaultChapter: nbChapter.trim() || 'NotebookLM Import',
-        }),
-      });
-      const ct = resp.headers.get('content-type') || '';
-      const data = ct.includes('application/json') ? await resp.json() : null;
-      if (!resp.ok || !data) {
-        throw new Error(data?.error || 'fallback');
-      }
-      setNbResult({
-        takeaways: Array.isArray(data.takeaways) ? data.takeaways : [],
-        flashcards: Array.isArray(data.flashcards) ? data.flashcards : [],
-        tasks: Array.isArray(data.tasks) ? data.tasks : [],
-      });
-      showToast('NotebookLM content organized for review.', 'success');
-    } catch {
       handleLocalExtract();
     } finally {
       setNbParsing(false);
@@ -573,44 +563,41 @@ export function NotebookLMTab({
           <button
             type="button"
             onClick={() => setViewMode('studio')}
-            className={`pr-btn-radius inline-flex items-center gap-1.5 border px-3 py-1.5 text-xs font-semibold cursor-pointer transition-colors ${
+            className={`pr-pill inline-flex min-h-[36px] items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium cursor-pointer transition-colors ${
               viewMode === 'studio'
-                ? 'border-primary bg-primary text-primary-ink'
-                : 'border-line bg-canvas text-ink-secondary hover:text-ink'
+                ? 'bg-primary text-primary-ink font-semibold'
+                : 'border border-line bg-surface text-ink-secondary hover:border-line-strong hover:text-ink'
             }`}
           >
-            <BookOpen className="h-3.5 w-3.5" />
-            <span>In-App Notebook Studio</span>
-            <span className="rounded-full bg-surface/20 px-1.5 py-0.5 text-[9px] uppercase tracking-wide">
-              Free
-            </span>
+            <BookOpen className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>Notes Studio</span>
           </button>
           <button
             type="button"
             onClick={() => setViewMode('sync')}
-            className={`pr-btn-radius inline-flex items-center gap-1.5 border px-3 py-1.5 text-xs font-semibold cursor-pointer transition-colors ${
+            className={`pr-pill inline-flex min-h-[36px] items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium cursor-pointer transition-colors ${
               viewMode === 'sync'
-                ? 'border-primary bg-primary text-primary-ink'
-                : 'border-line bg-canvas text-ink-secondary hover:text-ink'
+                ? 'bg-primary text-primary-ink font-semibold'
+                : 'border border-line bg-surface text-ink-secondary hover:border-line-strong hover:text-ink'
             }`}
           >
-            <ExternalLink className="h-3.5 w-3.5" />
-            <span>Google NotebookLM &amp; OpenJarvis Sync</span>
+            <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>Export &amp; Import</span>
           </button>
         </div>
 
-        <div className="flex items-center gap-2 text-[11px] text-ink-muted">
+        <div className="flex flex-wrap items-center gap-2.5 text-xs text-ink-muted">
           <span className="tabular-nums">
-            <strong className="text-ink">{activeSources.length}</strong>/{allSources.length} sources ·{' '}
-            <strong className="text-ink">{totalWords}</strong> words
+            <strong className="font-medium text-ink">{activeSources.length}</strong>/{allSources.length} sources ·{' '}
+            <strong className="font-medium text-ink">{totalWords}</strong> words
           </span>
           {onOpenOpenJarvis && (
             <button
               type="button"
               onClick={onOpenOpenJarvis}
-              className="pr-btn-radius inline-flex items-center gap-1 border border-line bg-surface px-2.5 py-1 text-[11px] font-medium text-primary hover:border-primary cursor-pointer"
+              className="pr-pill inline-flex min-h-[32px] items-center gap-1 border border-line bg-surface px-2.5 py-1 text-[11px] font-medium text-ink hover:border-line-strong cursor-pointer"
             >
-              <Cpu className="h-3 w-3" /> Send to OpenJarvis
+              <Cpu className="h-3 w-3 text-ink-secondary" aria-hidden="true" /> Local AI
             </button>
           )}
         </div>
@@ -618,8 +605,32 @@ export function NotebookLMTab({
 
       {viewMode === 'studio' ? (
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
+          {/* Mobile pane switcher so users reach Q&A immediately without scrolling past sources */}
+          <div className="grid grid-cols-3 gap-1 rounded-xl border border-line bg-surface p-1 lg:hidden">
+            {(
+              [
+                { id: 'sources', label: `Sources (${allSources.length})` },
+                { id: 'chat', label: 'Ask' },
+                { id: 'dock', label: 'Tools' },
+              ] as const
+            ).map((pane) => (
+              <button
+                key={pane.id}
+                type="button"
+                onClick={() => setMobilePane(pane.id)}
+                className={`min-h-[36px] rounded-lg px-2 text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                  mobilePane === pane.id
+                    ? 'bg-primary text-primary-ink font-semibold'
+                    : 'text-ink-secondary hover:text-ink'
+                }`}
+              >
+                {pane.label}
+              </button>
+            ))}
+          </div>
+
           {/* Pane 1: Sources Rail */}
-          <aside className="pr-panel p-4 space-y-3 lg:col-span-3">
+          <aside className={`${mobilePane === 'sources' ? 'block' : 'hidden'} lg:block pr-panel p-4 space-y-3 lg:col-span-3`}>
             <div className="flex items-center justify-between gap-2">
               <h2 className="pr-heading-sm text-sm font-bold text-ink">
                 Sources ({allSources.length})
@@ -753,7 +764,7 @@ export function NotebookLMTab({
           </aside>
 
           {/* Pane 2: Grounded Q&A Chat */}
-          <div className="pr-panel flex min-h-[540px] flex-col p-4 lg:col-span-5">
+          <div className={`${mobilePane === 'chat' ? 'flex' : 'hidden'} lg:flex pr-panel min-h-[480px] lg:min-h-[540px] flex-col p-4 lg:col-span-5`}>
             <div className="flex items-start justify-between gap-2 border-b border-line pb-2.5">
               <div>
                 <h2 className="pr-heading-sm text-sm font-bold text-ink">
@@ -870,7 +881,7 @@ export function NotebookLMTab({
           </div>
 
           {/* Pane 3: Studio Output Dock */}
-          <aside className="pr-panel p-4 flex flex-col gap-3 lg:col-span-4 max-h-[600px]">
+          <aside className={`${mobilePane === 'dock' ? 'flex' : 'hidden'} lg:flex pr-panel p-4 flex-col gap-3 lg:col-span-4 max-h-[600px]`}>
             <div className="flex items-center gap-1 overflow-x-auto border-b border-line pb-2.5">
               {(
                 [
@@ -1244,7 +1255,7 @@ export function NotebookLMTab({
                   2. Import Back from NotebookLM
                 </h2>
                 <p className="text-xs text-ink-secondary">
-                  Paste notes or load a <code className="font-mono">.md</code> / <code className="font-mono">.txt</code> file. Extract locally for free, or use Gemini API when connected.
+                  Paste notes or load a <code className="font-mono">.md</code> / <code className="font-mono">.txt</code> file. Everything is extracted privately on your device.
                 </p>
               </div>
               <div>
@@ -1307,21 +1318,12 @@ export function NotebookLMTab({
             <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
-                onClick={handleLocalExtract}
-                disabled={nbPasteText.trim().length < 20}
+                onClick={handleParse}
+                disabled={nbParsing || nbPasteText.trim().length < 20}
                 className="pr-btn-radius inline-flex items-center gap-1.5 border border-primary bg-primary px-4 py-2 text-xs font-semibold text-primary-ink disabled:opacity-50 cursor-pointer"
               >
                 <Sparkles className="h-3.5 w-3.5" />
-                <span>Extract Locally (Free)</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => void handleParse()}
-                disabled={nbParsing || nbPasteText.trim().length < 20}
-                className="pr-btn-radius inline-flex items-center gap-1.5 border border-line bg-surface px-4 py-2 text-xs font-medium text-ink hover:border-primary disabled:opacity-50 cursor-pointer"
-              >
-                {nbParsing ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Sparkles className="h-3.5 w-3.5 text-primary" />}
-                <span>{nbParsing ? 'Extracting…' : 'Extract with Gemini (API)'}</span>
+                <span>Extract Locally</span>
               </button>
             </div>
 

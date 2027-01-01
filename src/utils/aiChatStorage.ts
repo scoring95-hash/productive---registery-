@@ -9,7 +9,7 @@ export interface AiChatMessage {
   id: string;
   role: 'user' | 'assistant';
   content: string;
-  provider?: 'local-coach' | 'browser-edge' | 'openjarvis' | 'server-gemini';
+  provider?: 'local-coach' | 'browser-edge' | 'openjarvis';
   model?: string;
   actions?: AiProposedAction[];
   sources?: AiCitation[];
@@ -32,7 +32,7 @@ export const WELCOME_MESSAGE: AiChatMessage = {
   role: 'assistant',
   provider: 'local-coach',
   content:
-    'Welcome to your **AI Studio** inside Productive Registry. Choose **Local Coach** (instant, offline, free), **OpenJarvis** (your own free local LLM via Ollama), or **Gemini** (server API) — every workspace action waits for your confirmation first.',
+    'Ask a question, plan your day, quiz yourself, or log a session. Every change waits for your confirmation first.',
 };
 
 export function createNewThread(title = 'New conversation'): AiChatThread {

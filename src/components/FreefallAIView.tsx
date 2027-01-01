@@ -1,4 +1,4 @@
-import React, { useCallback, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import {
   BookOpen,
   Bot,
@@ -8,6 +8,8 @@ import {
   Youtube,
 } from 'lucide-react';
 import { useStudy } from '../context/StudyContext';
+import { getActiveAiInfo } from '../utils/localCatchUp';
+import { subscribeWebEdge } from '../utils/webEdgeAI';
 import { AiAssistantTab } from './ai/AiAssistantTab';
 import { YouTubeStudioTab } from './ai/YouTubeStudioTab';
 import { NotebookLMTab } from './ai/NotebookLMTab';
@@ -19,6 +21,19 @@ export function FreefallAIView() {
   const { state, setPlanImportOpen } = useStudy();
   const [mode, setMode] = useState<HubMode>('chat');
   const [briefingSignal, setBriefingSignal] = useState(0);
+  const [activeAi, setActiveAi] = useState(() => getActiveAiInfo());
+
+  useEffect(() => {
+    const sync = () => setActiveAi(getActiveAiInfo());
+    const unsub = subscribeWebEdge(sync);
+    window.addEventListener('pr-openjarvis-config-updated', sync);
+    window.addEventListener('storage', sync);
+    return () => {
+      unsub();
+      window.removeEventListener('pr-openjarvis-config-updated', sync);
+      window.removeEventListener('storage', sync);
+    };
+  }, []);
 
   const ws = state.settings.workspace;
   const aiLabel = ws.navLabels.ai || 'AI';
@@ -41,35 +56,43 @@ export function FreefallAIView() {
   }> = [
     { id: 'chat', label: 'Assistant', icon: Bot },
     { id: 'youtube', label: 'YouTube', icon: Youtube, count: youtubeCount },
-    { id: 'notebooklm', label: 'NotebookLM', icon: BookOpen },
+    { id: 'notebooklm', label: 'Notes', icon: BookOpen },
     { id: 'openjarvis', label: 'Local AI', icon: Cpu },
   ];
 
   return (
-    <div className="space-y-4">
-      <section className="pr-panel p-4 sm:p-5 space-y-3.5">
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div>
-            <h1 className="pr-heading text-lg font-bold text-ink sm:text-xl">
+    <div className="space-y-6 animate-soft-in">
+      <div className="space-y-4">
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+          <div className="min-w-0">
+            <h1 className="pr-heading text-[26px] font-bold tracking-[-0.03em] text-ink sm:text-[32px]">
               {aiLabel}
             </h1>
-            <p className="mt-0.5 text-xs text-ink-secondary">
-              Chat with AI, learn from YouTube videos, organize your notes, or run private AI on your device.
+            <p className="mt-1 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-sm text-ink-secondary">
+              <span>Chat, plan your day, turn videos into notes, or run private AI on this device.</span>
+              <button
+                type="button"
+                onClick={() => setMode('openjarvis')}
+                className="inline-flex items-center gap-1.5 text-xs font-medium text-ink underline-offset-4 hover:underline cursor-pointer whitespace-nowrap"
+              >
+                <Cpu className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
+                <span>Using {activeAi.shortLabel}</span>
+              </button>
             </p>
           </div>
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
             <button
               type="button"
               onClick={() => setPlanImportOpen(true)}
-              className="pr-pill inline-flex items-center gap-1.5 border border-line bg-surface px-3.5 py-1.5 text-xs font-medium text-ink hover:bg-surface-muted cursor-pointer"
+              className="pr-pill inline-flex min-h-[36px] items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium text-ink-secondary transition-colors hover:bg-surface-muted/80 hover:text-ink cursor-pointer"
             >
-              <Upload className="h-3.5 w-3.5 text-ink-secondary" aria-hidden="true" />
+              <Upload className="h-3.5 w-3.5" aria-hidden="true" />
               <span>Import Plan</span>
             </button>
             <button
               type="button"
               onClick={handleDailyBriefing}
-              className="pr-pill inline-flex items-center gap-1.5 bg-primary px-3.5 py-1.5 text-xs font-semibold text-primary-ink hover:opacity-90 cursor-pointer"
+              className="pr-pill inline-flex min-h-[36px] items-center gap-1.5 bg-primary px-4.5 py-1.5 text-xs font-semibold text-primary-ink shadow-xs transition-colors hover:bg-primary-hover cursor-pointer"
             >
               <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
               <span>Daily Briefing</span>
@@ -79,7 +102,7 @@ export function FreefallAIView() {
 
         <nav
           aria-label="AI workspace tabs"
-          className="pr-scroll-x flex items-center gap-1.5 border-t border-line pt-3 pb-0.5"
+          className="pr-scroll-x inline-flex max-w-full items-center gap-1 rounded-full bg-surface-muted/85 p-1"
         >
           {tabs.map(({ id, label, icon: Icon, count }) => {
             const active = mode === id;
@@ -89,16 +112,19 @@ export function FreefallAIView() {
                 type="button"
                 onClick={() => setMode(id)}
                 aria-current={active ? 'page' : undefined}
-                className={`pr-btn-radius shrink-0 inline-flex min-h-[38px] items-center gap-1.5 border px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap cursor-pointer sm:min-h-0 ${
+                className={`pr-pill shrink-0 inline-flex min-h-[34px] items-center gap-1.5 px-4 py-1.5 text-xs transition-all whitespace-nowrap cursor-pointer ${
                   active
-                    ? 'border-primary bg-primary-soft text-ink font-semibold'
-                    : 'border-line bg-surface text-ink-secondary hover:bg-surface-muted/60 hover:text-ink'
+                    ? 'bg-surface text-ink font-semibold shadow-sm'
+                    : 'text-ink-secondary font-medium hover:text-ink'
                 }`}
               >
-                <Icon className="h-3.5 w-3.5" aria-hidden="true" />
+                <Icon
+                  className={`h-3.5 w-3.5 ${active ? 'text-primary' : 'text-ink-muted'}`}
+                  aria-hidden="true"
+                />
                 <span>{label}</span>
                 {typeof count === 'number' && count > 0 && (
-                  <span className="ml-0.5 font-mono text-[10px] text-ink-muted tabular-nums">
+                  <span className="ml-0.5 font-mono text-[11px] tabular-nums text-ink-muted">
                     {count}
                   </span>
                 )}
@@ -106,7 +132,7 @@ export function FreefallAIView() {
             );
           })}
         </nav>
-      </section>
+      </div>
 
       {mode === 'chat' && (
         <AiAssistantTab

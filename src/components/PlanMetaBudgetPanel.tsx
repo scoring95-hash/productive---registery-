@@ -186,7 +186,7 @@ export function PlanMetaBudgetPanel({ compact = false, onDone }: PlanMetaBudgetP
       {/* Plan Header */}
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
         <label className="space-y-1 text-xs">
-          <span className="font-medium text-ink-secondary">Cycle / Month label</span>
+          <span className="font-medium text-ink-secondary">Month or plan label</span>
           <input
             type="text"
             value={monthLabel}

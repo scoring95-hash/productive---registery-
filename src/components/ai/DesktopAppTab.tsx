@@ -5,10 +5,8 @@ import {
   CheckCircle2,
   ChevronDown,
   Copy,
-  Cpu,
   Download,
   ExternalLink,
-  Laptop,
   Loader2,
   PlugZap,
   Send,
@@ -39,36 +37,19 @@ const OJ_INSTALL_WIN =
   'irm https://open-jarvis.github.io/OpenJarvis/install.ps1 | iex';
 const LITERT_SERVE_CMD = 'pip install litert-lm && litert-lm serve';
 const OJ_COMMANDS = [
-  { label: 'Verify setup & local models', cmd: 'jarvis doctor' },
-  { label: 'Launch OpenJarvis Desktop GUI', cmd: 'jarvis gui' },
-  { label: 'Start local OpenAI-compatible server', cmd: 'jarvis serve' },
-  { label: 'Generate fresh morning digest', cmd: 'jarvis digest --fresh' },
-  { label: 'Connect Google Drive context', cmd: 'jarvis connect gdrive' },
-  { label: 'Install arXiv research skill', cmd: 'jarvis skill install hermes:arxiv' },
+  { label: 'Check setup and local models', cmd: 'jarvis doctor' },
+  { label: 'Launch desktop window', cmd: 'jarvis gui' },
+  { label: 'Start local server', cmd: 'jarvis serve' },
+  { label: 'Create a fresh morning digest', cmd: 'jarvis digest --fresh' },
 ];
-const OJ_PRESETS = [
-  {
-    name: 'morning-digest-minimal',
-    role: 'Daily study & tasks briefing on low RAM laptops',
-  },
-  {
-    name: 'deep-research',
-    role: 'Multi-step reading synthesis across notes & papers',
-  },
-  {
-    name: 'code-assistant',
-    role: 'Local coding & debugging partner with zero API bill',
-  },
-  {
-    name: 'chat-simple',
-    role: 'Fast everyday Q&A using a lightweight Ollama model',
-  },
-];
-
 const FREEFALL_INSTALL_CMD =
   'curl -fsSL https://walidboulanouar.github.io/freefall/install.sh | sh';
-const FREEFALL_SOURCE_CMD =
-  'git clone https://github.com/walidboulanouar/freefall && cd freefall && make app';
+
+const SERVER_PRESETS = [
+  { id: 'openjarvis', label: 'OpenJarvis', url: DEFAULT_OPENJARVIS_URL },
+  { id: 'ollama', label: 'Ollama', url: DEFAULT_OLLAMA_URL },
+  { id: 'litert', label: 'LiteRT-LM', url: DEFAULT_LITERT_LM_URL },
+];
 
 export function DesktopAppTab({
   onOpenAssistant,
@@ -91,16 +72,16 @@ export function DesktopAppTab({
   const [probe, setProbe] = useState<OpenJarvisProbeResult | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
-  // Unified 3-Way Context Fusion controls
+  // Study pack export toggles (inside Advanced)
   const [incRoadmap, setIncRoadmap] = useState(true);
   const [incErrors, setIncErrors] = useState(true);
   const [incYouTube, setIncYouTube] = useState(true);
   const [incNotes, setIncNotes] = useState(true);
   const [incSessions, setIncSessions] = useState(true);
 
-  // Inline Live Tester
+  // Quick test prompt
   const [testPrompt, setTestPrompt] = useState(
-    'Create a calm 3-step plan from my attached YouTube notes, pending roadmap, and errors.'
+    'Give me a calm 3-step plan from my pending topics and recent notes.'
   );
   const [testBusy, setTestBusy] = useState(false);
   const [testReply, setTestReply] = useState<string | null>(null);
@@ -139,9 +120,9 @@ export function DesktopAppTab({
           : result.models[0] || selectedModel;
       setSelectedModel(nextModel);
       persistConfig(baseUrl, nextModel, isDefaultProvider);
-      showToast(`Connected to ${result.service} in ${result.latencyMs} ms!`, 'success');
+      showToast(`Connected to ${result.service}.`, 'success');
     } else {
-      showToast('Could not connect yet — check setup tips below.', 'warning');
+      showToast('Server not found yet. Open Setup & Developer Options below for help.', 'warning');
     }
     setTesting(false);
   };
@@ -151,8 +132,8 @@ export function DesktopAppTab({
     persistConfig(baseUrl, selectedModel, checked);
     showToast(
       checked
-        ? 'Assistant & Ctrl/Cmd+J now route to local OpenJarvis.'
-        : 'Switched default back to Local Coach (Zero API Key).',
+        ? 'Local Server is now active across Assistant, Overview, and Ask AI.'
+        : 'Switched back to Local Coach (instant & offline).',
       'info'
     );
   };
@@ -163,7 +144,7 @@ export function DesktopAppTab({
         appName: ws.appName,
         profileTag: ws.profileTag,
         selectedDate,
-        scopeLabel: 'Unified YouTube + NotebookLM + OpenJarvis',
+        scopeLabel: 'Combined Notes & Progress',
         chapters: state.chapters,
         errorLog: state.errorLog,
         errorLogTitle: ws.errorLogTitle,
@@ -179,7 +160,7 @@ export function DesktopAppTab({
         includeYouTube: incYouTube,
         includeSessions: incSessions,
         includeLocalNotes: incNotes,
-        heading: 'Unified Knowledge Pack (YouTube + NotebookLM + OpenJarvis)',
+        heading: 'Combined Study Pack',
       }),
     [
       activeLog.pwLectures,
@@ -201,7 +182,6 @@ export function DesktopAppTab({
     () => unifiedMarkdown.split(/\s+/).filter(Boolean).length,
     [unifiedMarkdown]
   );
-  const estTokens = Math.round(wordCount * 1.33);
   const cliAskCommand = useMemo(
     () => buildShellSafeJarvisAskCommand(testPrompt),
     [testPrompt]
@@ -215,13 +195,13 @@ export function DesktopAppTab({
       const res = await sendOpenJarvisChat({
         baseUrl,
         model: selectedModel,
-        systemPrompt: `You are OpenJarvis, a local-first personal AI merged with Productive Registry (YouTube + NotebookLM). Be concise, structured, and actionable.\n\n${unifiedMarkdown.slice(0, 9000)}`,
+        systemPrompt: `You are a concise, private local assistant helping inside Productive Registry.\n\n${unifiedMarkdown.slice(0, 9000)}`,
         messages: [{ role: 'user', content: testPrompt }],
       });
       setTestReply(res.reply);
-      showToast(`Answered locally by ${res.modelUsed}.`, 'success');
+      showToast(`Answered by ${res.modelUsed}.`, 'success');
     } catch (err) {
-      setTestError(err instanceof Error ? err.message : 'Local run failed.');
+      setTestError(err instanceof Error ? err.message : 'Could not reach your local server.');
     } finally {
       setTestBusy(false);
     }
@@ -229,239 +209,169 @@ export function DesktopAppTab({
 
   return (
     <section className="space-y-4">
-      {/* On-Device Tablet Browser AI (Zero PC / Zero Python / Free) */}
+      {/* Option 1: On-Device AI (inside this browser, no separate app needed) */}
       <WebEdgePanel onOpenAssistant={onOpenAssistant} />
 
-      {/* Friendly 3-Step Quick Start Banner for PC/Laptop */}
+      {/* Option 2: Connect a Computer (Optional) */}
       <div className="pr-panel p-4 sm:p-5 space-y-4">
-        <div className="flex flex-wrap items-start justify-between gap-2">
-          <div>
-            <p className="text-[10px] font-semibold uppercase tracking-[0.08em] text-recovery">
-              Optional PC / Laptop Server · 100% Free
-            </p>
+        <div className="flex flex-wrap items-start justify-between gap-2.5">
+          <div className="min-w-0">
             <h2 className="pr-heading text-base font-bold text-ink sm:text-lg">
-              OpenJarvis / Ollama / LiteRT-LM Server
+              Connect a Computer (Optional)
             </h2>
-            <p className="mt-0.5 text-xs text-ink-secondary">
-              Have a laptop or PC? Run OpenJarvis, Ollama, or Google AI Edge LiteRT-LM there and connect from any browser.
+            <p className="mt-0.5 text-xs text-ink-secondary leading-relaxed">
+              Running OpenJarvis, Ollama, or LiteRT-LM on a laptop or desktop? Connect it here for faster private answers.
             </p>
           </div>
-          <a
-            href="https://github.com/open-jarvis/OpenJarvis"
-            target="_blank"
-            rel="noreferrer"
-            className="pr-btn-radius inline-flex items-center gap-1.5 border border-line bg-surface px-3 py-1.5 text-xs font-medium text-ink hover:border-primary"
-          >
-            <span>OpenJarvis GitHub</span>
-            <ExternalLink className="h-3.5 w-3.5" />
-          </a>
+          {probe && (
+            <span
+              className={`inline-flex items-center gap-1.5 text-xs font-medium ${
+                probe.ok ? 'text-recovery' : 'text-alert'
+              }`}
+            >
+              <Activity className="h-3.5 w-3.5" aria-hidden="true" />
+              {probe.ok ? `Connected · ${probe.latencyMs}ms` : 'Not running yet'}
+            </span>
+          )}
         </div>
 
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-3 text-xs">
-          {[
-            {
-              step: '1',
-              title: 'Install once on your PC',
-              body: 'Copy the single command for Mac, Linux, or Windows below.',
-            },
-            {
-              step: '2',
-              title: 'Start the free local server',
-              body: 'Run jarvis serve — everything stays private on your own computer.',
-            },
-            {
-              step: '3',
-              title: 'Click Test Connection',
-              body: 'Then switch on "Use in Assistant & Ctrl+J" to chat right here.',
-            },
-          ].map((s) => (
-            <div key={s.step} className="pr-card bg-canvas p-3 flex items-start gap-2.5">
-              <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-primary-soft text-[11px] font-bold text-primary">
-                {s.step}
-              </span>
-              <div>
-                <p className="font-semibold text-ink">{s.title}</p>
-                <p className="mt-0.5 text-ink-secondary leading-relaxed">{s.body}</p>
-              </div>
-            </div>
-          ))}
-        </div>
-      </div>
-
-      {/* Primary Two-Card Calm Workspace: Connect + Install */}
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
-        <div className="pr-panel p-4 sm:p-5 space-y-4 lg:col-span-7">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <h3 className="pr-heading-sm text-sm font-bold text-ink flex items-center gap-1.5">
-                <PlugZap className="h-4 w-4 text-primary" />
-                Connect to Your Computer
-              </h3>
-              <p className="text-[11px] text-ink-secondary">
-                {addressSpace === 'loopback'
-                  ? 'Looking on this computer (private & fast).'
-                  : addressSpace === 'local'
-                    ? 'Looking on your local Wi-Fi network.'
-                    : 'Using a custom server address.'}
-              </p>
-            </div>
-            {probe && (
-              <span
-                className={`pr-pill inline-flex items-center gap-1 border px-2.5 py-0.5 text-[11px] font-semibold ${
-                  probe.ok
-                    ? 'border-recovery/40 bg-recovery/10 text-recovery'
-                    : 'border-alert/40 bg-alert-soft text-alert'
+        {/* Preset segmented switcher */}
+        <div className="pr-scroll-x inline-flex max-w-full items-center gap-0.5 rounded-full bg-surface-muted/80 p-1">
+          {SERVER_PRESETS.map((preset) => {
+            const active = baseUrl === preset.url;
+            return (
+              <button
+                key={preset.id}
+                type="button"
+                onClick={() => {
+                  setBaseUrl(preset.url);
+                  persistConfig(preset.url, selectedModel, isDefaultProvider);
+                }}
+                className={`pr-pill shrink-0 min-h-[32px] px-3.5 py-1.5 text-xs transition-all cursor-pointer whitespace-nowrap ${
+                  active
+                    ? 'bg-surface text-ink font-semibold shadow-sm'
+                    : 'text-ink-secondary font-medium hover:text-ink'
                 }`}
               >
-                <Activity className="h-3 w-3" />
-                {probe.ok ? `Connected · ${probe.latencyMs}ms` : 'Not running yet'}
-              </span>
+                {preset.label}
+              </button>
+            );
+          })}
+        </div>
+
+        {/* URL + Test button */}
+        <div className="flex flex-col gap-2 sm:flex-row">
+          <input
+            value={baseUrl}
+            onChange={(e) => setBaseUrl(e.target.value)}
+            onBlur={() => persistConfig(baseUrl, selectedModel, isDefaultProvider)}
+            placeholder="http://127.0.0.1:8000"
+            aria-label="Local AI server address"
+            className="pr-control min-h-[40px] flex-1 px-3 py-2 font-mono text-xs"
+          />
+          <button
+            type="button"
+            onClick={() => void handleTestConnection()}
+            disabled={testing}
+            className="pr-btn-radius inline-flex min-h-[40px] items-center justify-center gap-1.5 border border-primary bg-primary px-4 py-2 text-xs font-semibold text-primary-ink disabled:opacity-50 cursor-pointer whitespace-nowrap"
+          >
+            {testing ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+            ) : (
+              <PlugZap className="h-3.5 w-3.5" aria-hidden="true" />
+            )}
+            <span>{testing ? 'Checking…' : 'Test Connection'}</span>
+          </button>
+        </div>
+
+        <p className="text-[11px] text-ink-muted">
+          {addressSpace === 'loopback'
+            ? 'Checking this device directly — nothing leaves your computer.'
+            : addressSpace === 'local'
+              ? 'Checking a device on your local Wi-Fi network.'
+              : 'Using a custom server address.'}
+        </p>
+
+        {/* Model + Default switch */}
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <label className="space-y-1 text-xs text-ink-secondary">
+            <span>Model</span>
+            {probe?.ok && probe.models.length > 0 ? (
+              <select
+                value={selectedModel}
+                onChange={(e) => {
+                  setSelectedModel(e.target.value);
+                  persistConfig(baseUrl, e.target.value, isDefaultProvider);
+                }}
+                className="pr-control min-h-[40px] w-full px-3 py-2 font-mono text-xs"
+              >
+                {probe.models.map((m) => (
+                  <option key={m} value={m}>
+                    {m}
+                  </option>
+                ))}
+              </select>
+            ) : (
+              <input
+                value={selectedModel}
+                onChange={(e) => {
+                  setSelectedModel(e.target.value);
+                  persistConfig(baseUrl, e.target.value, isDefaultProvider);
+                }}
+                placeholder="Auto-picked once connected"
+                className="pr-control min-h-[40px] w-full px-3 py-2 text-xs"
+              />
+            )}
+          </label>
+
+          <div className="flex flex-col justify-end">
+            <label className="pr-card flex min-h-[40px] items-center gap-2.5 bg-canvas px-3 py-2 cursor-pointer text-xs">
+              <input
+                type="checkbox"
+                checked={isDefaultProvider}
+                onChange={(e) => handleToggleDefault(e.target.checked)}
+                className="h-4 w-4 accent-[var(--accent-primary)]"
+              />
+              <span className="font-medium text-ink">Use everywhere (Assistant, Overview &amp; Ask AI)</span>
+            </label>
+          </div>
+        </div>
+
+        {probe && !probe.ok && probe.error && (
+          <div className="pr-card border-alert/35 bg-alert-soft/60 p-3 text-xs text-alert space-y-1">
+            <p className="font-semibold">Couldn&apos;t find a running server at that address.</p>
+            <p className="leading-relaxed">{probe.error}</p>
+            <p className="text-[11px] opacity-90">
+              You can keep using <strong className="underline">Local Coach</strong> and <strong className="underline">Notes Studio</strong> right now with zero setup.
+            </p>
+          </div>
+        )}
+
+        {probe?.ok && (
+          <div className="pr-card border-recovery/40 bg-recovery/5 p-3 text-xs flex flex-wrap items-center justify-between gap-2">
+            <span className="inline-flex items-center gap-1.5 font-medium text-recovery">
+              <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
+              Connected to {probe.service} · {probe.models.length} model{probe.models.length === 1 ? '' : 's'} ready.
+            </span>
+            {onOpenAssistant && (
+              <button
+                type="button"
+                onClick={onOpenAssistant}
+                className="text-primary font-semibold hover:underline cursor-pointer"
+              >
+                Open Assistant →
+              </button>
             )}
           </div>
+        )}
 
-          <div className="flex flex-wrap gap-1.5">
-            <button
-              type="button"
-              onClick={() => {
-                setBaseUrl(DEFAULT_OPENJARVIS_URL);
-                persistConfig(DEFAULT_OPENJARVIS_URL, selectedModel, isDefaultProvider);
-              }}
-              className={`pr-pill border px-2.5 py-1 text-[11px] font-medium cursor-pointer ${
-                baseUrl === DEFAULT_OPENJARVIS_URL
-                  ? 'border-primary bg-primary text-primary-ink'
-                  : 'border-line bg-canvas text-ink-secondary'
-              }`}
-            >
-              OpenJarvis (Recommended)
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setBaseUrl(DEFAULT_OLLAMA_URL);
-                persistConfig(DEFAULT_OLLAMA_URL, selectedModel, isDefaultProvider);
-              }}
-              className={`pr-pill border px-2.5 py-1 text-[11px] font-medium cursor-pointer ${
-                baseUrl === DEFAULT_OLLAMA_URL
-                  ? 'border-primary bg-primary text-primary-ink'
-                  : 'border-line bg-canvas text-ink-secondary'
-              }`}
-            >
-              Ollama App
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setBaseUrl(DEFAULT_LITERT_LM_URL);
-                persistConfig(DEFAULT_LITERT_LM_URL, selectedModel, isDefaultProvider);
-              }}
-              className={`pr-pill border px-2.5 py-1 text-[11px] font-medium cursor-pointer ${
-                baseUrl === DEFAULT_LITERT_LM_URL
-                  ? 'border-primary bg-primary text-primary-ink'
-                  : 'border-line bg-canvas text-ink-secondary'
-              }`}
-            >
-              Google AI Edge (LiteRT-LM)
-            </button>
-          </div>
-
-          <div className="flex flex-col gap-2 sm:flex-row">
-            <input
-              value={baseUrl}
-              onChange={(e) => setBaseUrl(e.target.value)}
-              onBlur={() => persistConfig(baseUrl, selectedModel, isDefaultProvider)}
-              placeholder="http://127.0.0.1:8000"
-              aria-label="OpenJarvis or Ollama URL"
-              className="pr-control flex-1 px-3 py-2 font-mono text-xs"
-            />
-            <button
-              type="button"
-              onClick={() => void handleTestConnection()}
-              disabled={testing}
-              className="pr-btn-radius inline-flex items-center justify-center gap-1.5 border border-primary bg-primary px-4 py-2 text-xs font-semibold text-primary-ink disabled:opacity-50 cursor-pointer whitespace-nowrap"
-            >
-              {testing ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-              ) : (
-                <PlugZap className="h-3.5 w-3.5" />
-              )}
-              <span>{testing ? 'Checking…' : 'Test Connection'}</span>
-            </button>
-          </div>
-
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <label className="space-y-1 text-xs text-ink-secondary">
-              <span>AI Model</span>
-              {probe?.ok && probe.models.length > 0 ? (
-                <select
-                  value={selectedModel}
-                  onChange={(e) => {
-                    setSelectedModel(e.target.value);
-                    persistConfig(baseUrl, e.target.value, isDefaultProvider);
-                  }}
-                  className="pr-control w-full px-3 py-2 font-mono text-xs"
-                >
-                  {probe.models.map((m) => (
-                    <option key={m} value={m}>
-                      {m}
-                    </option>
-                  ))}
-                </select>
-              ) : (
-                <input
-                  value={selectedModel}
-                  onChange={(e) => {
-                    setSelectedModel(e.target.value);
-                    persistConfig(baseUrl, e.target.value, isDefaultProvider);
-                  }}
-                  placeholder="Auto-pick when connected"
-                  className="pr-control w-full px-3 py-2 text-xs"
-                />
-              )}
-            </label>
-
-            <div className="flex flex-col justify-end">
-              <label className="pr-card flex items-center gap-2.5 bg-canvas px-3 py-2 cursor-pointer text-xs">
-                <input
-                  type="checkbox"
-                  checked={isDefaultProvider}
-                  onChange={(e) => handleToggleDefault(e.target.checked)}
-                  className="accent-[var(--accent-primary)]"
-                />
-                <span className="font-medium text-ink">Use in Assistant &amp; Ctrl+J</span>
-              </label>
-            </div>
-          </div>
-
-          {probe && !probe.ok && probe.error && (
-            <div className="pr-card border-alert/35 bg-alert-soft/60 p-3 text-xs text-alert space-y-1.5">
-              <p className="font-semibold">OpenJarvis isn&apos;t running yet — no problem!</p>
-              <p className="leading-relaxed">{probe.error}</p>
-              <p className="text-[11px] opacity-90">
-                Meanwhile, <strong className="underline">Local Coach</strong> and <strong className="underline">NotebookLM Studio</strong> already work right now for free without installing anything.
-              </p>
-            </div>
-          )}
-
-          {probe?.ok && (
-            <div className="pr-card border-recovery/40 bg-recovery/5 p-3 text-xs flex flex-wrap items-center justify-between gap-2">
-              <span className="inline-flex items-center gap-1.5 font-medium text-recovery">
-                <CheckCircle2 className="h-4 w-4" />
-                Ready! {probe.service} found {probe.models.length} local model{probe.models.length === 1 ? '' : 's'}.
-              </span>
-              {onOpenAssistant && (
-                <button
-                  type="button"
-                  onClick={onOpenAssistant}
-                  className="text-primary font-semibold hover:underline cursor-pointer"
-                >
-                  Start Chatting →
-                </button>
-              )}
-            </div>
-          )}
-
-          <div className="space-y-2 border-t border-line pt-3">
-            <p className="text-xs font-semibold text-ink">Try a Quick Question</p>
+        {/* Quick test only when connected or toggled */}
+        <details className="border-t border-line pt-3 group" open={Boolean(probe?.ok || testReply || testError)}>
+          <summary className="inline-flex cursor-pointer list-none items-center gap-1.5 text-xs font-semibold text-ink">
+            <span>Try a test question</span>
+            <ChevronDown className="h-3.5 w-3.5 text-ink-muted transition-transform group-open:rotate-180" aria-hidden="true" />
+          </summary>
+          <div className="mt-2.5 space-y-2">
             <textarea
               rows={2}
               value={testPrompt}
@@ -473,20 +383,24 @@ export function DesktopAppTab({
                 type="button"
                 onClick={() => void handleLiveRun()}
                 disabled={testBusy || !testPrompt.trim()}
-                className="pr-btn-radius inline-flex items-center gap-1.5 border border-primary bg-primary-soft px-3 py-1.5 text-xs font-semibold text-primary hover:bg-primary hover:text-primary-ink disabled:opacity-50 cursor-pointer"
+                className="pr-btn-radius inline-flex min-h-[36px] items-center gap-1.5 border border-primary bg-primary px-3.5 py-1.5 text-xs font-semibold text-primary-ink disabled:opacity-50 cursor-pointer"
               >
-                {testBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Send className="h-3.5 w-3.5" />}
-                <span>Ask OpenJarvis</span>
+                {testBusy ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                ) : (
+                  <Send className="h-3.5 w-3.5" aria-hidden="true" />
+                )}
+                <span>Send test</span>
               </button>
               <button
                 type="button"
                 onClick={() =>
                   void copyText('oj-ask-cmd', cliAskCommand, 'Copied terminal command.')
                 }
-                className="pr-btn-radius inline-flex items-center gap-1.5 border border-line bg-surface px-3 py-1.5 text-xs font-medium text-ink cursor-pointer"
+                className="pr-btn-radius inline-flex min-h-[36px] items-center gap-1.5 border border-line bg-surface px-3 py-1.5 text-xs font-medium text-ink cursor-pointer"
               >
-                <Terminal className="h-3.5 w-3.5" />
-                <span>{copiedKey === 'oj-ask-cmd' ? 'Copied!' : 'Copy Command'}</span>
+                <Terminal className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>{copiedKey === 'oj-ask-cmd' ? 'Copied' : 'Copy command'}</span>
               </button>
             </div>
             {testError && (
@@ -500,322 +414,205 @@ export function DesktopAppTab({
               </div>
             )}
           </div>
-        </div>
+        </details>
 
-        {/* Simple One-Command Installer Card */}
-        <div className="pr-panel p-4 sm:p-5 space-y-3.5 lg:col-span-5">
-          <h3 className="pr-heading-sm text-sm font-bold text-ink">
-            One-Command Setup
-          </h3>
-          <p className="text-xs text-ink-secondary">
-            Pick your computer below, paste into Terminal (or PowerShell), and you&apos;re set up for free.
-          </p>
-
-          <div className="space-y-2">
-            <div className="flex items-center justify-between">
-              <p className="text-xs font-semibold text-ink">Mac / Linux / WSL</p>
-              <button
-                type="button"
-                onClick={() =>
-                  void copyText('oj-mac', OJ_INSTALL_MAC_LINUX, 'Mac/Linux command copied.')
-                }
-                className="inline-flex items-center gap-1 text-[11px] font-medium text-primary cursor-pointer"
-              >
-                <Copy className="h-3 w-3" /> {copiedKey === 'oj-mac' ? 'Copied' : 'Copy'}
-              </button>
-            </div>
-            <pre className="pr-control overflow-x-auto px-3 py-2 font-mono text-[11px] text-ink">
-              {OJ_INSTALL_MAC_LINUX}
-            </pre>
-          </div>
-
-          <div className="space-y-2">
-            <div className="flex items-center justify-between">
-              <p className="text-xs font-semibold text-ink">Windows (PowerShell)</p>
-              <button
-                type="button"
-                onClick={() =>
-                  void copyText('oj-win', OJ_INSTALL_WIN, 'Windows command copied.')
-                }
-                className="inline-flex items-center gap-1 text-[11px] font-medium text-primary cursor-pointer"
-              >
-                <Copy className="h-3 w-3" /> {copiedKey === 'oj-win' ? 'Copied' : 'Copy'}
-              </button>
-            </div>
-            <pre className="pr-control overflow-x-auto px-3 py-2 font-mono text-[11px] text-ink">
-              {OJ_INSTALL_WIN}
-            </pre>
-          </div>
-
-          <div className="space-y-2">
-            <div className="flex items-center justify-between">
-              <p className="text-xs font-semibold text-ink">Google AI Edge Gallery Models (LiteRT-LM)</p>
-              <button
-                type="button"
-                onClick={() =>
-                  void copyText('litert-cmd', LITERT_SERVE_CMD, 'LiteRT-LM command copied.')
-                }
-                className="inline-flex items-center gap-1 text-[11px] font-medium text-primary cursor-pointer"
-              >
-                <Copy className="h-3 w-3" /> {copiedKey === 'litert-cmd' ? 'Copied' : 'Copy'}
-              </button>
-            </div>
-            <pre className="pr-control overflow-x-auto px-3 py-2 font-mono text-[11px] text-ink">
-              {LITERT_SERVE_CMD}
-            </pre>
-            <p className="text-[10px] leading-snug text-ink-muted">
-              Runs the same <code className="font-mono">.litertlm</code> / Gemma models used by AI Edge Gallery locally on port <code className="font-mono">9379</code>.
-            </p>
-          </div>
-
-          <div className="pr-card bg-canvas p-3 space-y-1 text-xs">
-            <p className="font-semibold text-ink flex items-center gap-1.5">
-              <ShieldCheck className="h-3.5 w-3.5 text-recovery" />
-              What costs money?
-            </p>
-            <p className="text-ink-secondary leading-relaxed">
-              <strong className="text-ink">Nothing.</strong> YouTube Focus, Local NotebookLM, Local Coach, and OpenJarvis with Ollama are all 100% free &amp; open-source.
-            </p>
-          </div>
-        </div>
-      </div>
-
-      {/* Collapsible Power-User Tools: 3-Way Context Pack */}
-      <details className="pr-panel p-4 group">
-        <summary className="flex cursor-pointer list-none items-center justify-between gap-2 text-xs font-semibold text-ink">
-          <span className="inline-flex items-center gap-2">
-            <Cpu className="h-4 w-4 text-primary" />
-            Export Combined Study Pack (YouTube + NotebookLM + Roadmap · ~{Math.max(1, Math.round(wordCount / 220))} min read)
+        <p className="flex items-start gap-2 border-t border-line pt-3 text-xs text-ink-secondary">
+          <ShieldCheck className="mt-0.5 h-3.5 w-3.5 shrink-0 text-recovery" aria-hidden="true" />
+          <span>
+            Everything here is free. Built-in <strong className="text-ink">Local Coach</strong>,{' '}
+            <strong className="text-ink">Notes Studio</strong>, and on-device models work with no account and no API fees.
           </span>
-          <ChevronDown className="h-4 w-4 text-ink-muted transition-transform group-open:rotate-180" />
-        </summary>
-        <div className="mt-3.5 space-y-3 border-t border-line pt-3.5">
-          <div className="flex flex-wrap gap-1.5 text-xs">
-            {[
-              { label: 'Roadmap', val: incRoadmap, set: setIncRoadmap },
-              { label: ws.errorLogTitle, val: incErrors, set: setIncErrors },
-              { label: `YouTube (${youtubeSources.length})`, val: incYouTube, set: setIncYouTube },
-              { label: `Notes (${localNotes.length})`, val: incNotes, set: setIncNotes },
-              { label: 'Today', val: incSessions, set: setIncSessions },
-            ].map((opt) => (
-              <label
-                key={opt.label}
-                className={`pr-pill inline-flex items-center gap-1.5 border px-2.5 py-1 text-[11px] cursor-pointer ${
-                  opt.val
-                    ? 'border-primary bg-primary-soft/45 text-ink font-medium'
-                    : 'border-line bg-canvas text-ink-muted'
-                }`}
-              >
-                <input
-                  type="checkbox"
-                  checked={opt.val}
-                  onChange={(e) => opt.set(e.target.checked)}
-                  className="accent-[var(--accent-primary)]"
-                />
-                <span>{opt.label}</span>
-              </label>
-            ))}
-          </div>
-          <pre className="pr-control max-h-56 overflow-y-auto whitespace-pre-wrap p-3 font-sans text-xs leading-relaxed text-ink-secondary pr-scroll-subtle">
-            {unifiedMarkdown}
-          </pre>
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={() =>
-                void copyText('oj-pack', unifiedMarkdown, 'Unified study pack copied.')
-              }
-              className="pr-btn-radius inline-flex items-center gap-1.5 border border-primary bg-primary px-3.5 py-2 text-xs font-semibold text-primary-ink cursor-pointer"
-            >
-              <Copy className="h-3.5 w-3.5" />
-              <span>{copiedKey === 'oj-pack' ? 'Copied' : 'Copy Bundle'}</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                downloadTextFile(
-                  `openjarvis-context-${selectedDate}.md`,
-                  unifiedMarkdown,
-                  'text/markdown'
-                );
-                showToast('Downloaded .md study pack.', 'success');
-              }}
-              className="pr-btn-radius inline-flex items-center gap-1.5 border border-line bg-surface px-3.5 py-2 text-xs font-medium text-ink cursor-pointer"
-            >
-              <Download className="h-3.5 w-3.5" /> Download .md
-            </button>
-            <span className="ml-auto font-mono text-[10px] text-ink-muted tabular-nums">
-              {wordCount} words · ~{estTokens} tokens
-            </span>
-          </div>
-        </div>
-      </details>
-
-      {/* Collapsible Power-User Tools: CLI Commands & Presets */}
-      <details className="pr-panel p-4 group">
-        <summary className="flex cursor-pointer list-none items-center justify-between gap-2 text-xs font-semibold text-ink">
-          <span className="inline-flex items-center gap-2">
-            <Terminal className="h-4 w-4 text-ink-secondary" />
-            Advanced: OpenJarvis CLI Commands &amp; Presets
-          </span>
-          <ChevronDown className="h-4 w-4 text-ink-muted transition-transform group-open:rotate-180" />
-        </summary>
-        <div className="mt-3.5 grid grid-cols-1 gap-4 border-t border-line pt-3.5 lg:grid-cols-12">
-          <div className="space-y-2 lg:col-span-7">
-            {OJ_COMMANDS.map((item, i) => (
-              <div
-                key={item.cmd}
-                className="pr-card bg-canvas px-3 py-2 flex items-center justify-between gap-2"
-              >
-                <div className="min-w-0">
-                  <p className="font-mono text-[11px] font-semibold text-ink truncate">
-                    {item.cmd}
-                  </p>
-                  <p className="text-[10px] text-ink-muted">{item.label}</p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => void copyText(`cli-${i}`, item.cmd, 'Command copied.')}
-                  aria-label={`Copy ${item.cmd}`}
-                  className="shrink-0 text-primary cursor-pointer"
-                >
-                  {copiedKey === `cli-${i}` ? (
-                    <Check className="h-3.5 w-3.5 text-recovery" />
-                  ) : (
-                    <Copy className="h-3.5 w-3.5" />
-                  )}
-                </button>
-              </div>
-            ))}
-          </div>
-          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-1 lg:col-span-5 content-start">
-            {OJ_PRESETS.map((p) => (
-              <div key={p.name} className="pr-card bg-canvas p-2.5 text-xs">
-                <p className="font-mono font-semibold text-primary text-[11px]">{p.name}</p>
-                <p className="mt-0.5 text-ink-secondary">{p.role}</p>
-              </div>
-            ))}
-          </div>
-        </div>
-      </details>
-
-      {/* Collapsible Optional Companion: Freefall Desktop Voice Agent */}
-      <details className="pr-panel p-4 group">
-        <summary className="flex cursor-pointer list-none items-center justify-between gap-2 text-xs font-semibold text-ink">
-          <span className="inline-flex items-center gap-2">
-            <Laptop className="h-4 w-4 text-ink-secondary" />
-            Optional: Freefall Desktop Voice Agent (walidboulanouar/freefall)
-          </span>
-          <ChevronDown className="h-4 w-4 text-ink-muted transition-transform group-open:rotate-180" />
-        </summary>
-        <div className="mt-3 space-y-3 border-t border-line pt-3 text-xs text-ink-secondary">
-          <p>
-            Optional open-source voice agent (Mac Apple Silicon, early Windows/Linux previews) that can control browser apps like YouTube and Google NotebookLM by voice.
-          </p>
-          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-            <pre className="pr-control overflow-x-auto px-3 py-2 font-mono text-[11px] text-ink">
-              {FREEFALL_INSTALL_CMD}
-            </pre>
-            <pre className="pr-control overflow-x-auto px-3 py-2 font-mono text-[11px] text-ink">
-              {FREEFALL_SOURCE_CMD}
-            </pre>
-          </div>
-        </div>
-      </details>
-
-      {/* Curated Free Open-Source Repos Found via GitHub */}
-      <details className="pr-panel p-4 group">
-        <summary className="flex cursor-pointer list-none items-center justify-between gap-2 text-xs font-semibold text-ink">
-          <span className="inline-flex items-center gap-2">
-            <ExternalLink className="h-4 w-4 text-primary" />
-            Free Open-Source Ecosystem Repos (Upgrade Anytime at $0)
-          </span>
-          <ChevronDown className="h-4 w-4 text-ink-muted transition-transform group-open:rotate-180" />
-        </summary>
-        <div className="mt-3 grid grid-cols-1 gap-2.5 border-t border-line pt-3 sm:grid-cols-2 lg:grid-cols-3 text-xs">
-          {[
-            { name: 'lfnovo/open-notebook', stars: '43.3k', license: 'MIT', role: 'Full self-hosted NotebookLM alternative with podcasts & PDFs.', url: 'https://github.com/lfnovo/open-notebook' },
-            { name: 'khoj-ai/khoj', stars: '38.5k', license: 'AGPL-3.0', role: 'Private AI second brain, agents & scheduled deep research.', url: 'https://github.com/khoj-ai/khoj' },
-            { name: 'open-jarvis/OpenJarvis', stars: '24.3k', license: 'Apache 2.0', role: 'Local-first personal AI assistant with Ollama & Desktop GUI.', url: 'https://github.com/open-jarvis/OpenJarvis' },
-            { name: 'mlc-ai/web-llm', stars: '19.5k', license: 'Apache 2.0', role: 'Run open LLMs directly inside your browser via WebGPU.', url: 'https://github.com/mlc-ai/web-llm' },
-            { name: 'MODSetter/SurfSense', stars: '17.6k', license: 'Apache 2.0', role: 'Air-gapped private NotebookLM alternative for local documents.', url: 'https://github.com/MODSetter/SurfSense' },
-            { name: 'jdepoix/youtube-transcript-api', stars: '8.8k', license: 'MIT', role: 'Fetch YouTube captions/transcripts free with zero API key.', url: 'https://github.com/jdepoix/youtube-transcript-api' },
-          ].map((repo) => (
-            <a
-              key={repo.name}
-              href={repo.url}
-              target="_blank"
-              rel="noreferrer"
-              className="pr-card bg-canvas p-3 space-y-1 hover:border-primary transition-colors block"
-            >
-              <div className="flex items-center justify-between gap-2">
-                <p className="font-mono text-[11px] font-semibold text-primary truncate">{repo.name}</p>
-                <span className="shrink-0 text-[10px] font-mono text-ink-muted">★ {repo.stars}</span>
-              </div>
-              <p className="text-ink-secondary leading-relaxed">{repo.role}</p>
-              <p className="text-[10px] text-ink-muted">{repo.license}</p>
-            </a>
-          ))}
-        </div>
-      </details>
-
-      {/* Remote MCP Server URL Card (Google AI Edge Gallery, Claude, Cursor, Antigravity) */}
-      <div className="pr-panel p-4 sm:p-5 space-y-3">
-        <div className="flex flex-wrap items-start justify-between gap-2">
-          <div>
-            <p className="text-[10px] font-semibold uppercase tracking-[0.08em] text-primary">
-              Remote MCP Server · Streamable HTTP · Free
-            </p>
-            <h3 className="pr-heading-sm text-sm font-bold text-ink">
-              Connect Productive Registry to External AI Apps
-            </h3>
-            <p className="mt-0.5 text-xs text-ink-secondary">
-              Paste this URL into Google AI Edge Gallery (Android MCP), Claude, Cursor, or Antigravity to use planning, 24-hour budget, Grill Me quiz, flashcard, and YouTube tools.
-            </p>
-          </div>
-          <a
-            href="/.well-known/mcp.json"
-            target="_blank"
-            rel="noreferrer"
-            className="pr-btn-radius inline-flex items-center gap-1 border border-line bg-surface px-2.5 py-1.5 text-[11px] font-medium text-ink hover:border-primary"
-          >
-            <span>mcp.json</span>
-            <ExternalLink className="h-3 w-3" aria-hidden="true" />
-          </a>
-        </div>
-
-        <div className="flex flex-col gap-2 sm:flex-row">
-          <input
-            type="text"
-            readOnly
-            aria-label="MCP Server URL"
-            value="https://productive-registry.cloud.run/mcp"
-            className="pr-control flex-1 px-3 py-2 font-mono text-xs text-ink"
-          />
-          <button
-            type="button"
-            onClick={() =>
-              void copyText(
-                'mcp-url',
-                'https://productive-registry.cloud.run/mcp',
-                'MCP URL copied!'
-              )
-            }
-            className="pr-btn-radius inline-flex items-center justify-center gap-1.5 border border-primary bg-primary px-4 py-2 text-xs font-semibold text-primary-ink cursor-pointer whitespace-nowrap"
-          >
-            {copiedKey === 'mcp-url' ? (
-              <Check className="h-3.5 w-3.5" aria-hidden="true" />
-            ) : (
-              <Copy className="h-3.5 w-3.5" aria-hidden="true" />
-            )}
-            <span>{copiedKey === 'mcp-url' ? 'Copied' : 'Copy MCP URL'}</span>
-          </button>
-        </div>
-
-        <p className="text-[11px] text-ink-muted">
-          Privacy note: personal logs stay in your browser <code className="font-mono">localStorage</code>. Export a backup JSON in Customize and pass it to <code className="font-mono">analyze_workspace_snapshot</code> if you want an external AI to review your own progress.
         </p>
       </div>
+
+      {/* Single quiet collapsible section for installs, exports & developer tools */}
+      <details className="pr-panel p-4 sm:p-5 group">
+        <summary className="flex cursor-pointer list-none items-center justify-between gap-2 text-sm font-semibold text-ink">
+          <span>Advanced &amp; Setup Guides</span>
+          <ChevronDown className="h-4 w-4 text-ink-muted transition-transform group-open:rotate-180" aria-hidden="true" />
+        </summary>
+
+        <div className="mt-4 space-y-5 border-t border-line pt-4 text-xs">
+          {/* Install commands */}
+          <div className="space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="font-semibold text-ink">Install a local server on your computer</h3>
+              <a
+                href="https://github.com/open-jarvis/OpenJarvis"
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex items-center gap-1 text-primary hover:underline"
+              >
+                OpenJarvis guide <ExternalLink className="h-3 w-3" aria-hidden="true" />
+              </a>
+            </div>
+            <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
+              {[
+                { key: 'oj-mac', label: 'Mac / Linux / WSL', cmd: OJ_INSTALL_MAC_LINUX },
+                { key: 'oj-win', label: 'Windows (PowerShell)', cmd: OJ_INSTALL_WIN },
+                { key: 'litert-cmd', label: 'LiteRT-LM Server', cmd: LITERT_SERVE_CMD },
+              ].map((item) => (
+                <div key={item.key} className="space-y-1.5">
+                  <div className="flex items-center justify-between">
+                    <span className="font-medium text-ink">{item.label}</span>
+                    <button
+                      type="button"
+                      onClick={() => void copyText(item.key, item.cmd, 'Command copied.')}
+                      className="inline-flex items-center gap-1 text-[11px] font-medium text-primary cursor-pointer"
+                    >
+                      <Copy className="h-3 w-3" aria-hidden="true" />
+                      {copiedKey === item.key ? 'Copied' : 'Copy'}
+                    </button>
+                  </div>
+                  <pre className="pr-control overflow-x-auto px-3 py-2 font-mono text-[11px] text-ink">
+                    {item.cmd}
+                  </pre>
+                </div>
+              ))}
+            </div>
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4">
+              {OJ_COMMANDS.map((item, i) => (
+                <button
+                  key={item.cmd}
+                  type="button"
+                  onClick={() => void copyText(`cli-${i}`, item.cmd, 'Command copied.')}
+                  className="pr-card bg-canvas px-3 py-2 text-left hover:border-line-strong cursor-pointer"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <code className="truncate font-mono text-[11px] font-semibold text-ink">
+                      {item.cmd}
+                    </code>
+                    {copiedKey === `cli-${i}` ? (
+                      <Check className="h-3 w-3 shrink-0 text-recovery" aria-hidden="true" />
+                    ) : (
+                      <Copy className="h-3 w-3 shrink-0 text-ink-muted" aria-hidden="true" />
+                    )}
+                  </div>
+                  <p className="mt-0.5 text-[11px] text-ink-muted">{item.label}</p>
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* Combined Study Pack export */}
+          <div className="space-y-2.5 border-t border-line pt-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="font-semibold text-ink">Export combined study pack (.md)</h3>
+              <span className="font-mono text-[11px] text-ink-muted tabular-nums">
+                {wordCount} words · ~{Math.max(1, Math.round(wordCount / 220))} min read
+              </span>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              {[
+                { label: 'Roadmap', val: incRoadmap, set: setIncRoadmap },
+                { label: ws.errorLogTitle, val: incErrors, set: setIncErrors },
+                { label: `YouTube (${youtubeSources.length})`, val: incYouTube, set: setIncYouTube },
+                { label: `Notes (${localNotes.length})`, val: incNotes, set: setIncNotes },
+                { label: 'Today', val: incSessions, set: setIncSessions },
+              ].map((opt) => (
+                <label
+                  key={opt.label}
+                  className="inline-flex min-h-[34px] items-center gap-1.5 text-ink-secondary cursor-pointer"
+                >
+                  <input
+                    type="checkbox"
+                    checked={opt.val}
+                    onChange={(e) => opt.set(e.target.checked)}
+                    className="accent-[var(--accent-primary)]"
+                  />
+                  <span>{opt.label}</span>
+                </label>
+              ))}
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() =>
+                  void copyText('oj-pack', unifiedMarkdown, 'Study pack copied.')
+                }
+                className="pr-btn-radius inline-flex min-h-[36px] items-center gap-1.5 border border-primary bg-primary px-3.5 py-1.5 text-xs font-semibold text-primary-ink cursor-pointer"
+              >
+                <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>{copiedKey === 'oj-pack' ? 'Copied' : 'Copy text'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  downloadTextFile(
+                    `study-pack-${selectedDate}.md`,
+                    unifiedMarkdown,
+                    'text/markdown'
+                  );
+                  showToast('Downloaded study pack.', 'success');
+                }}
+                className="pr-btn-radius inline-flex min-h-[36px] items-center gap-1.5 border border-line bg-surface px-3.5 py-1.5 text-xs font-medium text-ink cursor-pointer"
+              >
+                <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Download .md</span>
+              </button>
+            </div>
+          </div>
+
+          {/* Optional MCP & desktop tools */}
+          <div className="space-y-2.5 border-t border-line pt-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="font-semibold text-ink">External AI apps (MCP link)</h3>
+                <p className="text-[11px] text-ink-muted">
+                  Connect tools like Claude, Cursor, or Google AI Edge Gallery to this workspace&apos;s planning helpers.
+                </p>
+              </div>
+              <a
+                href="/.well-known/mcp.json"
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex items-center gap-1 text-[11px] text-primary hover:underline"
+              >
+                mcp.json <ExternalLink className="h-3 w-3" aria-hidden="true" />
+              </a>
+            </div>
+            <div className="flex flex-col gap-2 sm:flex-row">
+              <input
+                type="text"
+                readOnly
+                aria-label="MCP Server URL"
+                value="http://127.0.0.1:3000/mcp"
+                className="pr-control min-h-[38px] flex-1 px-3 py-2 font-mono text-xs text-ink"
+              />
+              <button
+                type="button"
+                onClick={() =>
+                  void copyText(
+                    'mcp-url',
+                    'http://127.0.0.1:3000/mcp',
+                    'Local link copied.'
+                  )
+                }
+                className="pr-btn-radius inline-flex min-h-[38px] items-center justify-center gap-1.5 border border-line bg-surface px-3.5 py-1.5 text-xs font-medium text-ink cursor-pointer whitespace-nowrap"
+              >
+                {copiedKey === 'mcp-url' ? (
+                  <Check className="h-3.5 w-3.5 text-recovery" aria-hidden="true" />
+                ) : (
+                  <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+                )}
+                <span>{copiedKey === 'mcp-url' ? 'Copied' : 'Copy link'}</span>
+              </button>
+            </div>
+            <p className="text-[11px] text-ink-muted">
+              Optional voice companion install:{' '}
+              <button
+                type="button"
+                onClick={() =>
+                  void copyText('freefall-cmd', FREEFALL_INSTALL_CMD, 'Install command copied.')
+                }
+                className="font-mono text-primary hover:underline cursor-pointer"
+              >
+                {copiedKey === 'freefall-cmd' ? 'Copied!' : 'Copy Freefall command'}
+              </button>
+            </p>
+          </div>
+        </div>
+      </details>
     </section>
   );
 }

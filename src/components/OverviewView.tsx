@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
+  ArrowRight,
   ArrowUpRight,
   Check,
   ChevronDown,
@@ -14,7 +15,7 @@ import {
   Upload,
   X,
 } from 'lucide-react';
-import { CatchUpSnapshot, GoalHorizon } from '../types/study';
+import { GoalHorizon } from '../types/study';
 import { useStudy } from '../context/StudyContext';
 import { WORKSPACE_BLUEPRINTS } from '../data/blueprints';
 import {
@@ -23,6 +24,8 @@ import {
   recordProfileUsage,
   setQuickStartDismissed,
 } from '../utils/profilePrefs';
+import { getActiveAiInfo, runUnifiedCatchUp } from '../utils/localCatchUp';
+import { subscribeWebEdge } from '../utils/webEdgeAI';
 import { PlanMetaBudgetPanel } from './PlanMetaBudgetPanel';
 import {
   computeDayTotals,
@@ -84,9 +87,11 @@ export function OverviewView() {
     startTimer,
     updateBlock,
     updateChapter,
+    updateSettings,
     addGoal,
     toggleGoal,
     deleteGoal,
+    addScheduledTask,
     setLastCatchUp,
     applyBlueprint,
     showToast,
@@ -96,15 +101,69 @@ export function OverviewView() {
   const [hoveredKey, setHoveredKey] = useState<string | null>(null);
   const [goalHorizon, setGoalHorizon] = useState<GoalHorizon>('daily');
   const [newGoalTitle, setNewGoalTitle] = useState('');
+  const [hideDoneGoals, setHideDoneGoals] = useState(false);
+  const goalInputRef = useRef<HTMLInputElement | null>(null);
   const [catchUpBusy, setCatchUpBusy] = useState(false);
   const [catchUpError, setCatchUpError] = useState<string | null>(null);
   const [editingPlanBudget, setEditingPlanBudget] = useState(false);
   const [quickStartHidden, setQuickStartHidden] = useState<boolean>(() => isQuickStartDismissed());
+  const [quickStartUndoVisible, setQuickStartUndoVisible] = useState(false);
+  const quickStartUndoTimerRef = useRef<number | null>(null);
   const [trackMenuOpen, setTrackMenuOpen] = useState(false);
   const [quickProfileIds, setQuickProfileIds] = useState<string[]>(() =>
     getQuickProfileIds(WORKSPACE_BLUEPRINTS.map((b) => b.id), 3)
   );
+  const [activeAi, setActiveAi] = useState(() => getActiveAiInfo());
   const trackMenuRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (quickStartUndoTimerRef.current !== null) {
+        window.clearTimeout(quickStartUndoTimerRef.current);
+      }
+    };
+  }, []);
+
+  const handleDismissQuickStart = () => {
+    setQuickStartDismissed(true);
+    setQuickStartHidden(true);
+    setQuickStartUndoVisible(true);
+    setTrackMenuOpen(false);
+    if (quickStartUndoTimerRef.current !== null) {
+      window.clearTimeout(quickStartUndoTimerRef.current);
+    }
+    quickStartUndoTimerRef.current = window.setTimeout(() => {
+      setQuickStartUndoVisible(false);
+      quickStartUndoTimerRef.current = null;
+    }, 10000);
+  };
+
+  const handleUndoQuickStart = () => {
+    if (quickStartUndoTimerRef.current !== null) {
+      window.clearTimeout(quickStartUndoTimerRef.current);
+      quickStartUndoTimerRef.current = null;
+    }
+    setQuickStartDismissed(false);
+    setQuickStartHidden(false);
+    setQuickStartUndoVisible(false);
+  };
+
+  useEffect(() => {
+    const syncAi = () => setActiveAi(getActiveAiInfo());
+    const syncQuickStart = () => setQuickStartHidden(isQuickStartDismissed());
+    const unsubEdge = subscribeWebEdge(syncAi);
+    window.addEventListener('pr-openjarvis-config-updated', syncAi);
+    window.addEventListener('pr-quick-start-updated', syncQuickStart);
+    window.addEventListener('storage', syncAi);
+    window.addEventListener('storage', syncQuickStart);
+    return () => {
+      unsubEdge();
+      window.removeEventListener('pr-openjarvis-config-updated', syncAi);
+      window.removeEventListener('pr-quick-start-updated', syncQuickStart);
+      window.removeEventListener('storage', syncAi);
+      window.removeEventListener('storage', syncQuickStart);
+    };
+  }, []);
 
   useEffect(() => {
     if (!trackMenuOpen) return;
@@ -510,6 +569,47 @@ export function OverviewView() {
   const ringC = 2 * Math.PI * ringR;
   const ringOffset = ringC - (activeSummary.pct / 100) * ringC;
 
+  const phaseOverview = useMemo(() => {
+    const bridge = state.chapters.filter((c) => c.classLevel === 11 && c.isBridge);
+    const bridgeDone = bridge.filter((c) => c.status === 'Done').length;
+    const main = state.chapters.filter((c) => c.classLevel === 12);
+    const mainDone = main.filter((c) => c.status === 'Done').length;
+    const ms = state.phase3Milestones;
+    const msDone = ms.filter((m) => m.done).length;
+
+    return state.settings.phaseCards.map((card) => {
+      const done =
+        card.phase === 1 ? bridgeDone : card.phase === 2 ? mainDone : msDone;
+      const total =
+        card.phase === 1 ? bridge.length : card.phase === 2 ? main.length : ms.length;
+      const pct = total > 0 ? Math.round((done / total) * 100) : 0;
+      const countText =
+        card.phase === 1
+          ? `${done}/${total} ${ws.bridgeTagLabel.toLowerCase()}`
+          : card.phase === 2
+            ? `${done}/${total} ${ws.groupBLabel.toLowerCase()}`
+            : `${done}/${total} milestones`;
+      return {
+        ...card,
+        done,
+        total,
+        pct,
+        countText,
+        isActive: state.settings.activePhase === card.phase,
+      };
+    });
+  }, [
+    state.settings.phaseCards,
+    state.settings.activePhase,
+    state.chapters,
+    state.phase3Milestones,
+    ws.bridgeTagLabel,
+    ws.groupBLabel,
+  ]);
+
+  const activePhaseCard =
+    phaseOverview.find((p) => p.isActive) || phaseOverview[0] || null;
+
   // Remaining items table rows
   const remainingRows = useMemo<RemainingRow[]>(() => {
     if (timeframe === 'roadmap') {
@@ -633,6 +733,22 @@ export function OverviewView() {
     activeGoalsBucket.total > 0
       ? Math.round((activeGoalsBucket.done / activeGoalsBucket.total) * 100)
       : 0;
+  const visibleGoals = useMemo(
+    () =>
+      hideDoneGoals
+        ? activeGoalsBucket.list.filter((g) => !g.done)
+        : activeGoalsBucket.list,
+    [activeGoalsBucket.list, hideDoneGoals]
+  );
+  const todayScheduledTitles = useMemo(() => {
+    const set = new Set<string>();
+    for (const task of scheduledTasks) {
+      if (task.date === selectedDate) {
+        set.add(task.title.trim().toLowerCase());
+      }
+    }
+    return set;
+  }, [scheduledTasks, selectedDate]);
 
   const handleAddGoal = (e: React.FormEvent) => {
     e.preventDefault();
@@ -644,6 +760,36 @@ export function OverviewView() {
       done: false,
     });
     setNewGoalTitle('');
+  };
+
+  const handleSendGoalToToday = (title: string, subject?: string) => {
+    const key = title.trim().toLowerCase();
+    if (todayScheduledTitles.has(key)) {
+      setActiveTab('today');
+      return;
+    }
+    addScheduledTask({
+      date: selectedDate,
+      slot: subject?.trim() || 'Goal',
+      title: title.trim(),
+      done: false,
+    });
+    showToast('Added to Today.', 'success');
+  };
+
+  const handleClearDoneGoals = () => {
+    const doneList = activeGoalsBucket.list.filter((g) => g.done);
+    if (doneList.length === 0) return;
+    doneList.forEach((g) => deleteGoal(g.id));
+    showToast(
+      `Cleared ${doneList.length} completed goal${doneList.length === 1 ? '' : 's'}.`,
+      'info'
+    );
+  };
+
+  const handleFocusAddGoal = () => {
+    goalInputRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    window.setTimeout(() => goalInputRef.current?.focus(), 180);
   };
 
   const handleRunCatchUp = async () => {
@@ -776,31 +922,12 @@ export function OverviewView() {
     };
 
     try {
-      const resp = await fetch('/api/ai/catchup', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ snapshot: snapshotPayload }),
-      });
-      const ct = resp.headers.get('content-type') || '';
-      const data = ct.includes('application/json') ? await resp.json() : null;
-      if (!resp.ok || !data) {
-        throw new Error(data?.error || 'Could not generate catch-up briefing right now.');
-      }
-
-      const nextSnapshot: CatchUpSnapshot = {
-        generatedAt: new Date().toISOString(),
-        paceStatus: data.paceStatus || 'on_track',
-        paceLabel: data.paceLabel || 'On Track',
-        paceScore: typeof data.paceScore === 'number' ? data.paceScore : 50,
-        headline: data.headline || 'Catch-up check complete.',
-        whereYouAreNow: data.whereYouAreNow || '',
-        paceReason: data.paceReason || '',
-        nextMoves: Array.isArray(data.nextMoves) ? data.nextMoves : [],
-        riskAlerts: Array.isArray(data.riskAlerts) ? data.riskAlerts : [],
-        metrics,
-      };
+      const nextSnapshot = await runUnifiedCatchUp(snapshotPayload);
       setLastCatchUp(nextSnapshot);
-      showToast(`Pace check ready: ${nextSnapshot.paceLabel}`, 'success');
+      showToast(
+        `Pace check ready (${nextSnapshot.engineLabel || activeAi.shortLabel}): ${nextSnapshot.paceLabel}`,
+        'success'
+      );
     } catch (err) {
       setCatchUpError(err instanceof Error ? err.message : 'Catch-up check failed.');
     } finally {
@@ -809,19 +936,44 @@ export function OverviewView() {
   };
 
   return (
-    <div className="space-y-5 animate-soft-in">
-      {/* Top Heading + Timeframe Pills + One-Click AI Actions */}
-      <section className="flex flex-col gap-3 lg:flex-row lg:items-end lg:justify-between">
+    <div className="space-y-6 animate-soft-in">
+      {/* Top Heading + Segmented View Switcher + Primary Actions */}
+      <section className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
         <div>
-          <h1 className="pr-heading text-2xl font-bold tracking-tight text-ink sm:text-[28px]">
+          <h1 className="pr-heading text-[26px] font-bold tracking-[-0.03em] text-ink sm:text-[32px]">
             {ws.navLabels.overview || 'Overview'}
           </h1>
-          <p className="mt-0.5 text-xs text-ink-muted">
-            {formatReadableDate(selectedDate)}
-            {ws.profileTag ? ` · ${ws.profileTag}` : ''}
+          <p className="mt-0.5 flex flex-wrap items-center gap-x-1.5 text-xs text-ink-muted">
+            <span>
+              {formatReadableDate(selectedDate)}
+              {ws.profileTag ? ` · ${ws.profileTag}` : ''}
+            </span>
             {isRechargeToday && (
-              <span className="font-semibold text-boards"> · Recharge day ○</span>
+              <span className="font-semibold text-boards">· Recharge day ○</span>
             )}
+            {quickStartHidden && !quickStartUndoVisible && (
+              <button
+                type="button"
+                onClick={handleUndoQuickStart}
+                className="font-medium text-ink-secondary underline-offset-4 hover:text-ink hover:underline cursor-pointer"
+              >
+                · Show setup
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => {
+                try {
+                  window.sessionStorage.setItem('pr-customize-section', 'files');
+                } catch {
+                  // Ignore storage restrictions
+                }
+                setActiveTab('customize');
+              }}
+              className="font-medium text-ink-secondary underline-offset-4 hover:text-ink hover:underline cursor-pointer"
+            >
+              · Month files
+            </button>
           </p>
           {(planMeta?.monthLabel || planMeta?.goal || planMeta?.motto) && (
             <p className="mt-1 text-xs text-ink-secondary">
@@ -836,9 +988,9 @@ export function OverviewView() {
           )}
         </div>
 
-        <div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row sm:flex-wrap sm:items-center">
+        <div className="flex w-full flex-col gap-2.5 sm:w-auto sm:flex-row sm:flex-wrap sm:items-center">
           <div
-            className="grid grid-cols-3 gap-1 sm:flex sm:items-center"
+            className="grid grid-cols-3 gap-0.5 rounded-full bg-surface-muted/85 p-1 sm:flex sm:items-center"
             role="group"
             aria-label="Progress view"
           >
@@ -859,10 +1011,10 @@ export function OverviewView() {
                     setTimeframe(opt.id);
                     setHoveredKey(null);
                   }}
-                  className={`pr-pill min-h-[38px] px-3 py-1.5 text-center text-xs font-medium transition-colors whitespace-nowrap cursor-pointer sm:min-h-0 sm:px-3.5 ${
+                  className={`pr-pill min-h-[34px] px-3 py-1 text-center text-xs transition-all duration-150 whitespace-nowrap cursor-pointer sm:min-h-[30px] sm:px-3.5 ${
                     active
-                      ? 'bg-primary font-semibold text-primary-ink'
-                      : 'border border-line bg-surface text-ink-secondary hover:border-line-strong hover:text-ink'
+                      ? 'bg-surface font-semibold text-ink shadow-xs'
+                      : 'font-medium text-ink-muted hover:text-ink'
                   }`}
                 >
                   {opt.label}
@@ -871,21 +1023,13 @@ export function OverviewView() {
             })}
           </div>
 
-          <div className="grid grid-cols-2 gap-2 sm:flex sm:items-center sm:gap-1.5 sm:pl-2 sm:border-l sm:border-line/80">
-            <button
-              type="button"
-              onClick={() => setPlanImportOpen(true)}
-              className="pr-pill inline-flex min-h-[38px] items-center justify-center gap-1.5 border border-line bg-surface px-3.5 py-1.5 text-xs font-medium text-ink transition-colors hover:border-line-strong hover:bg-surface-muted whitespace-nowrap cursor-pointer sm:min-h-0"
-            >
-              <Upload className="h-3.5 w-3.5 text-ink-secondary" aria-hidden="true" />
-              <span>Import Plan</span>
-            </button>
-
+          <div className="flex items-center gap-2">
             <button
               type="button"
               disabled={catchUpBusy}
               onClick={() => void handleRunCatchUp()}
-              className="pr-pill inline-flex min-h-[38px] items-center justify-center gap-1.5 bg-primary px-4 py-1.5 text-xs font-semibold text-primary-ink transition-opacity hover:opacity-90 disabled:opacity-60 whitespace-nowrap cursor-pointer sm:min-h-0"
+              title={`Check your pace using ${activeAi.label}`}
+              className="pr-pill inline-flex min-h-[36px] flex-1 sm:flex-none items-center justify-center gap-1.5 bg-primary px-4.5 py-1.5 text-xs font-semibold text-primary-ink shadow-xs transition-all hover:bg-primary-hover active:scale-[0.985] disabled:opacity-60 whitespace-nowrap cursor-pointer"
             >
               {catchUpBusy ? (
                 <>
@@ -903,188 +1047,219 @@ export function OverviewView() {
         </div>
       </section>
 
-      {/* Adaptive Quick Start (shows user's most-used tracks or universal defaults, dismissible) */}
-      {!quickStartHidden &&
-        state.chapters.length === 0 &&
-        goals.length === 0 &&
-        !planMeta &&
-        dayTotals.totalStudyMin === 0 && (
-          <section
-            aria-label="Quick start"
-            className="pr-panel relative flex flex-col gap-3.5 p-4 sm:p-5 lg:flex-row lg:items-center lg:justify-between"
-          >
-            <div className="space-y-1 pr-8 lg:pr-0">
-              <h2 className="pr-heading-sm text-sm font-bold text-ink">
-                Set up your workspace
-              </h2>
-              <p className="text-xs text-ink-secondary">
-                Pick what you’re using this for, choose any track, or import your own plan. Everything stays blank and private.
-              </p>
+      {/* Inline Undo Bar immediately after removing Quick Start */}
+      {quickStartUndoVisible && quickStartHidden && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="pr-card flex flex-wrap items-center justify-between gap-2 bg-surface px-4 py-2.5 text-xs animate-soft-in"
+        >
+          <span className="text-ink-secondary">Setup card removed.</span>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={handleUndoQuickStart}
+              className="pr-btn-radius inline-flex min-h-[30px] items-center gap-1 border border-line bg-canvas px-3 py-1 text-xs font-semibold text-ink transition-colors hover:border-line-strong hover:bg-surface-muted cursor-pointer"
+            >
+              <RefreshCw className="h-3 w-3" aria-hidden="true" />
+              <span>Undo</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setQuickStartUndoVisible(false)}
+              aria-label="Close undo bar"
+              className="inline-flex h-7 w-7 items-center justify-center rounded-full text-ink-muted hover:bg-surface-muted hover:text-ink cursor-pointer"
+            >
+              <X className="h-3.5 w-3.5" aria-hidden="true" />
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Calm Compact Setup Strip (removable & undoable, zero duplicate primary buttons) */}
+      {!quickStartHidden && (
+        <section
+          aria-label="Quick start"
+          className="pr-panel px-4 py-3.5 sm:px-5 sm:py-4"
+        >
+          <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between md:gap-6">
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-2 min-w-0">
+              <span className="text-xs font-semibold text-ink whitespace-nowrap">
+                Start with a track
+              </span>
+              <div className="flex flex-wrap items-center gap-1">
+                {quickProfiles.map((bp) => (
+                  <button
+                    key={bp.id}
+                    type="button"
+                    onClick={() => handleQuickApplyProfile(bp.id)}
+                    title={bp.name}
+                    className="pr-pill min-h-[30px] bg-surface-muted/75 px-3 py-1 text-xs font-medium text-ink transition-colors hover:bg-surface-muted cursor-pointer whitespace-nowrap"
+                  >
+                    {quickShortNames[bp.id] || bp.name}
+                  </button>
+                ))}
+
+                <div ref={trackMenuRef} className="relative">
+                  <button
+                    type="button"
+                    aria-haspopup="menu"
+                    aria-expanded={trackMenuOpen}
+                    onClick={() => setTrackMenuOpen((v) => !v)}
+                    className="pr-pill inline-flex min-h-[30px] items-center gap-1 px-2.5 py-1 text-xs font-medium text-ink-secondary transition-colors hover:bg-surface-muted/70 hover:text-ink cursor-pointer"
+                  >
+                    <span>More</span>
+                    <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
+                  </button>
+
+                  {trackMenuOpen && (
+                    <div
+                      role="menu"
+                      aria-label="Choose a starter track"
+                      className="pr-panel absolute left-0 top-full z-30 mt-2 max-h-72 w-64 overflow-y-auto p-2 shadow-xl animate-soft-in"
+                    >
+                      {groupedBlueprints.map(([category, items]) => (
+                        <div key={category} className="py-1 first:pt-0 last:pb-0">
+                          <p className="px-2.5 py-1 text-[11px] font-medium text-ink-muted">
+                            {category}
+                          </p>
+                          {items.map((bp) => (
+                            <button
+                              key={bp.id}
+                              type="button"
+                              role="menuitem"
+                              onClick={() => handleQuickApplyProfile(bp.id)}
+                              className="flex w-full flex-col rounded-xl px-2.5 py-2 text-left transition-colors hover:bg-surface-muted cursor-pointer"
+                            >
+                              <span className="text-xs font-semibold text-ink">{bp.name}</span>
+                              <span className="text-[11px] text-ink-muted">{bp.tagline}</span>
+                            </button>
+                          ))}
+                        </div>
+                      ))}
+                      <div className="mt-1 border-t border-line pt-1">
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={() => {
+                            setTrackMenuOpen(false);
+                            setActiveTab('customize');
+                          }}
+                          className="flex w-full items-center justify-between rounded-xl px-2.5 py-2 text-xs font-medium text-ink-secondary hover:bg-surface-muted hover:text-ink cursor-pointer"
+                        >
+                          <span>Manage in Customize</span>
+                          <ArrowUpRight className="h-3.5 w-3.5" aria-hidden="true" />
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              </div>
             </div>
 
-            <div className="flex flex-wrap items-center gap-2 shrink-0">
-              {quickProfiles.map((bp) => (
-                <button
-                  key={bp.id}
-                  type="button"
-                  onClick={() => handleQuickApplyProfile(bp.id)}
-                  title={bp.name}
-                  className="pr-pill min-h-[38px] border border-line bg-canvas px-3.5 py-1.5 text-xs font-medium text-ink transition-colors hover:border-line-strong hover:bg-surface-muted cursor-pointer sm:min-h-[36px]"
-                >
-                  {quickShortNames[bp.id] || bp.name}
-                </button>
-              ))}
-
-              <div ref={trackMenuRef} className="relative">
-                <button
-                  type="button"
-                  aria-haspopup="menu"
-                  aria-expanded={trackMenuOpen}
-                  onClick={() => setTrackMenuOpen((v) => !v)}
-                  className="pr-pill inline-flex min-h-[38px] items-center gap-1 border border-line bg-surface px-3.5 py-1.5 text-xs font-medium text-ink transition-colors hover:border-line-strong hover:bg-surface-muted cursor-pointer sm:min-h-[36px]"
-                >
-                  <span>More tracks</span>
-                  <ChevronDown className="h-3.5 w-3.5 text-ink-secondary" aria-hidden="true" />
-                </button>
-
-                {trackMenuOpen && (
-                  <div
-                    role="menu"
-                    aria-label="Choose a starter track"
-                    className="pr-panel absolute left-0 top-full z-30 mt-2 max-h-80 w-64 overflow-y-auto p-2 shadow-xl animate-soft-in sm:left-auto sm:right-0"
-                  >
-                    {groupedBlueprints.map(([category, items]) => (
-                      <div key={category} className="py-1 first:pt-0 last:pb-0">
-                        <p className="px-2.5 py-1 text-[11px] font-medium text-ink-muted">
-                          {category}
-                        </p>
-                        {items.map((bp) => (
-                          <button
-                            key={bp.id}
-                            type="button"
-                            role="menuitem"
-                            onClick={() => handleQuickApplyProfile(bp.id)}
-                            className="flex w-full flex-col rounded-xl px-2.5 py-2 text-left transition-colors hover:bg-surface-muted cursor-pointer"
-                          >
-                            <span className="text-xs font-semibold text-ink">{bp.name}</span>
-                            <span className="text-[11px] text-ink-muted">{bp.tagline}</span>
-                          </button>
-                        ))}
-                      </div>
-                    ))}
-                    <div className="mt-1 border-t border-line pt-1">
-                      <button
-                        type="button"
-                        role="menuitem"
-                        onClick={() => {
-                          setTrackMenuOpen(false);
-                          setActiveTab('customize');
-                        }}
-                        className="flex w-full items-center justify-between rounded-xl px-2.5 py-2 text-xs font-medium text-ink-secondary hover:bg-surface-muted hover:text-ink cursor-pointer"
-                      >
-                        <span>Open Customize</span>
-                        <ArrowUpRight className="h-3.5 w-3.5" aria-hidden="true" />
-                      </button>
-                    </div>
-                  </div>
-                )}
-              </div>
-
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-line/60 pt-2.5 md:border-t-0 md:pt-0 shrink-0">
               <button
                 type="button"
                 onClick={() => setPlanImportOpen(true)}
-                className="pr-pill inline-flex min-h-[38px] items-center gap-1.5 bg-primary px-3.5 py-1.5 text-xs font-semibold text-primary-ink transition-opacity hover:opacity-90 cursor-pointer sm:min-h-[36px]"
+                className="inline-flex items-center gap-1.5 text-xs font-medium text-ink-secondary transition-colors hover:text-ink cursor-pointer whitespace-nowrap"
               >
                 <Upload className="h-3.5 w-3.5" aria-hidden="true" />
-                Import Plan
+                <span>Import plan</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveTab('ai')}
+                className="inline-flex items-center gap-1.5 text-xs font-medium text-ink-secondary transition-colors hover:text-ink cursor-pointer whitespace-nowrap"
+              >
+                <Sparkles className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
+                <span>{activeAi.shortLabel}</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleDismissQuickStart}
+                aria-label="Hide setup bar"
+                title="Hide setup bar (you can show it again anytime)"
+                className="inline-flex h-7 w-7 items-center justify-center rounded-full text-ink-muted transition-colors hover:bg-surface-muted hover:text-ink cursor-pointer"
+              >
+                <X className="h-3.5 w-3.5" aria-hidden="true" />
               </button>
             </div>
+          </div>
+        </section>
+      )}
 
-            <button
-              type="button"
-              onClick={() => {
-                setQuickStartDismissed(true);
-                setQuickStartHidden(true);
-              }}
-              aria-label="Dismiss quick start"
-              title="Hide quick start"
-              className="absolute right-3 top-3 inline-flex h-8 w-8 items-center justify-center rounded-full text-ink-muted transition-colors hover:bg-surface-muted hover:text-ink cursor-pointer lg:static lg:ml-1 lg:shrink-0"
-            >
-              <X className="h-4 w-4" aria-hidden="true" />
-            </button>
-          </section>
-        )}
-
-      {/* Row 1: 4 Minimalist KPI Cards (first card = matte charcoal hero card) */}
-      <section aria-label="Key metrics" className="grid grid-cols-2 gap-3 sm:gap-3.5 lg:grid-cols-4 lg:gap-4">
+      {/* Row 1: One Lacquered Focal Hero Card + One Unified 3-Column Hairline Metric Panel */}
+      <section aria-label="Key metrics" className="grid grid-cols-1 gap-4 lg:grid-cols-4">
         <button
           type="button"
           onClick={activeSummary.chartAction}
-          className="pr-panel hud-peos-card px-3.5 py-3.5 text-left cursor-pointer sm:px-5 sm:py-4"
+          className="pr-panel hud-peos-card flex flex-col justify-between px-6 py-5 text-left cursor-pointer"
         >
-          <span className="pr-kpi-label block text-xs font-medium text-ink-muted">
-            Completed
+          <span className="pr-kpi-label block text-xs font-medium">
+            Completed{activePhaseCard ? ` · ${activePhaseCard.eyebrow || `Stage ${activePhaseCard.phase}`}` : ''}
           </span>
-          <span className="pr-kpi-value mt-1 block text-xl font-bold tracking-tight tabular-nums text-ink sm:mt-1.5 sm:text-[28px]">
+          <span className="pr-kpi-value mt-2 block text-[32px] font-bold leading-none tracking-[-0.035em] tabular-nums sm:text-[36px]">
             {activeSummary.doneLabel}
           </span>
-          <p className="pr-kpi-detail mt-1 truncate text-[11px] font-medium text-recovery sm:mt-1.5 sm:text-xs">
+          <p className="pr-kpi-detail mt-2.5 truncate text-xs font-medium">
             ↗ {activeSummary.doneSub}
           </p>
         </button>
 
-        <button
-          type="button"
-          onClick={activeSummary.chartAction}
-          className="pr-panel hud-peos-card px-3.5 py-3.5 text-left cursor-pointer sm:px-5 sm:py-4"
-        >
-          <span className="pr-kpi-label block text-xs font-medium text-ink-muted">
-            Remaining
-          </span>
-          <span className="pr-kpi-value mt-1 block text-xl font-bold tracking-tight tabular-nums text-ink sm:mt-1.5 sm:text-[28px]">
-            {activeSummary.remLabel}
-          </span>
-          <p className="pr-kpi-detail mt-1 truncate text-[11px] font-medium text-ink-secondary sm:mt-1.5 sm:text-xs">
-            {activeSummary.remSub}
-          </p>
-        </button>
+        <div className="pr-panel grid grid-cols-1 divide-y divide-line/65 sm:grid-cols-3 sm:divide-x sm:divide-y-0 lg:col-span-3">
+          <button
+            type="button"
+            onClick={activeSummary.chartAction}
+            className="flex flex-col justify-between px-5 py-4 text-left transition-colors hover:bg-surface-muted/40 first:rounded-t-[var(--radius-panel)] sm:first:rounded-l-[var(--radius-panel)] sm:first:rounded-tr-none cursor-pointer sm:px-6 sm:py-5"
+          >
+            <span className="block text-xs font-medium text-ink-muted">
+              Remaining
+            </span>
+            <span className="mt-2 block text-2xl font-bold leading-none tracking-[-0.03em] tabular-nums text-ink sm:text-[32px]">
+              {activeSummary.remLabel}
+            </span>
+            <p className="mt-2.5 truncate text-[11px] font-medium text-ink-secondary sm:text-xs">
+              {activeSummary.remSub}
+            </p>
+          </button>
 
-        <button
-          type="button"
-          onClick={() => {
-            setSelectedDate(todayKey);
-            setActiveTab('today');
-          }}
-          className="pr-panel hud-peos-card px-3.5 py-3.5 text-left cursor-pointer sm:px-5 sm:py-4"
-        >
-          <span className="pr-kpi-label block text-xs font-medium text-ink-muted">
-            Focus Streak
-          </span>
-          <span className="pr-kpi-value mt-1 block text-xl font-bold tracking-tight tabular-nums text-ink sm:mt-1.5 sm:text-[28px]">
-            {streak} {streak === 1 ? 'day' : 'days'}
-          </span>
-          <p className="pr-kpi-detail mt-1 truncate text-[11px] font-medium text-ink-secondary sm:mt-1.5 sm:text-xs">
-            {last14Hit}/14 days hit recently
-          </p>
-        </button>
+          <button
+            type="button"
+            onClick={() => {
+              setSelectedDate(todayKey);
+              setActiveTab('today');
+            }}
+            className="flex flex-col justify-between px-5 py-4 text-left transition-colors hover:bg-surface-muted/40 cursor-pointer sm:px-6 sm:py-5"
+          >
+            <span className="block text-xs font-medium text-ink-muted">
+              Focus Streak
+            </span>
+            <span className="mt-2 block text-2xl font-bold leading-none tracking-[-0.03em] tabular-nums text-ink sm:text-[32px]">
+              {streak} <span className="text-base font-medium text-ink-muted">{streak === 1 ? 'day' : 'days'}</span>
+            </span>
+            <p className="mt-2.5 truncate text-[11px] font-medium text-ink-secondary sm:text-xs">
+              {last14Hit}/14 days hit recently
+            </p>
+          </button>
 
-        <button
-          type="button"
-          onClick={() => setActiveTab('tests')}
-          className="pr-panel hud-peos-card px-3.5 py-3.5 text-left cursor-pointer sm:px-5 sm:py-4"
-        >
-          <span className="pr-kpi-label block text-xs font-medium text-ink-muted">
-            Open Reviews
-          </span>
-          <span className="pr-kpi-value mt-1 block text-xl font-bold tracking-tight tabular-nums text-ink sm:mt-1.5 sm:text-[28px]">
-            {openErrorsCount}
-          </span>
-          <p className="pr-kpi-detail mt-1 truncate text-[11px] font-medium text-ink-secondary sm:mt-1.5 sm:text-xs">
-            {nextTest
-              ? `Next ${ws.milestoneLabel}: ${nextTest.days === 0 ? 'Today' : `${nextTest.days}d`}`
-              : `${ws.errorLogTitle}`}
-          </p>
-        </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab('tests')}
+            className="flex flex-col justify-between px-5 py-4 text-left transition-colors hover:bg-surface-muted/40 last:rounded-b-[var(--radius-panel)] sm:last:rounded-r-[var(--radius-panel)] sm:last:rounded-bl-none cursor-pointer sm:px-6 sm:py-5"
+          >
+            <span className="block text-xs font-medium text-ink-muted">
+              Open Reviews
+            </span>
+            <span className="mt-2 block text-2xl font-bold leading-none tracking-[-0.03em] tabular-nums text-ink sm:text-[32px]">
+              {openErrorsCount}
+            </span>
+            <p className="mt-2.5 truncate text-[11px] font-medium text-ink-secondary sm:text-xs">
+              {nextTest
+                ? `Next ${ws.milestoneLabel}: ${nextTest.days === 0 ? 'Today' : `${nextTest.days}d`}`
+                : `${ws.errorLogTitle}`}
+            </p>
+          </button>
+        </div>
       </section>
 
       {/* One-Click AI Catch-Up Error Alert */}
@@ -1108,6 +1283,79 @@ export function OverviewView() {
         </div>
       )}
 
+      {/* Phase Overview Strip */}
+      {phaseOverview.length > 0 && (
+        <section
+          aria-label="Phase overview"
+          className="pr-panel grid grid-cols-1 divide-y divide-line/65 sm:grid-cols-3 sm:divide-x sm:divide-y-0 overflow-hidden"
+        >
+          {phaseOverview.map((phase) => (
+            <div
+              key={phase.phase}
+              className={`flex flex-col justify-between gap-3 px-5 py-4 transition-colors sm:px-6 ${
+                phase.isActive ? 'bg-surface-muted/35' : 'hover:bg-surface-muted/20'
+              }`}
+            >
+              <button
+                type="button"
+                aria-pressed={phase.isActive}
+                onClick={() => updateSettings({ activePhase: phase.phase })}
+                className="w-full text-left cursor-pointer space-y-1 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 rounded-lg"
+              >
+                <div className="flex items-center justify-between gap-2 text-[11px] font-medium">
+                  <span className={phase.isActive ? 'text-primary' : 'text-ink-muted'}>
+                    {phase.eyebrow || `Stage ${phase.phase}`}
+                    {phase.isActive ? ' · Active' : ''}
+                  </span>
+                  <span
+                    className={`tabular-nums font-semibold ${
+                      phase.isActive ? 'text-ink' : 'text-ink-secondary'
+                    }`}
+                  >
+                    {phase.pct}%
+                  </span>
+                </div>
+                <p
+                  className={`truncate text-sm tracking-[-0.015em] ${
+                    phase.isActive ? 'font-semibold text-ink' : 'font-medium text-ink-secondary'
+                  }`}
+                >
+                  {phase.title}
+                </p>
+              </button>
+
+              <div className="space-y-2">
+                <div className="pr-progress-track h-1.5 w-full">
+                  <div
+                    style={{
+                      width: `${Math.min(100, Math.max(0, phase.pct))}%`,
+                      backgroundColor: phase.isActive
+                        ? 'var(--accent-primary)'
+                        : 'var(--border-strong)',
+                    }}
+                    className="h-full rounded-full transition-[width] duration-300"
+                  />
+                </div>
+                <div className="flex items-center justify-between gap-2 text-[11px] text-ink-muted">
+                  <span className="truncate tabular-nums">{phase.countText}</span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      updateSettings({ activePhase: phase.phase });
+                      setActiveTab('syllabus');
+                    }}
+                    className="inline-flex shrink-0 items-center gap-0.5 font-medium text-ink-secondary transition-colors hover:text-ink cursor-pointer"
+                  >
+                    <span>Open</span>
+                    <ArrowUpRight className="h-3 w-3" aria-hidden="true" />
+                  </button>
+                </div>
+              </div>
+            </div>
+          ))}
+        </section>
+      )}
+
       {/* One-Click AI Catch-Up & Pace Verdict Card */}
       {lastCatchUp && (
         <section
@@ -1116,24 +1364,26 @@ export function OverviewView() {
         >
           <div className="flex flex-wrap items-start justify-between gap-3 border-b border-line pb-3.5">
             <div className="space-y-1">
-              <div className="flex flex-wrap items-center gap-2">
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs">
                 <span
-                  className={`pr-pill inline-flex items-center gap-1.5 px-3 py-0.5 text-[11px] font-semibold ${
+                  className={`font-semibold ${
                     lastCatchUp.paceStatus === 'ahead' || lastCatchUp.paceStatus === 'on_track'
-                      ? 'bg-primary text-primary-ink'
+                      ? 'text-primary'
                       : lastCatchUp.paceStatus === 'slightly_behind'
-                        ? 'bg-boards-soft text-boards'
-                        : 'bg-alert-soft text-alert'
+                        ? 'text-boards'
+                        : 'text-alert'
                   }`}
                 >
-                  <Sparkles className="h-3 w-3" aria-hidden="true" />
-                  <span>{lastCatchUp.paceLabel}</span>
+                  {lastCatchUp.paceLabel}
                 </span>
-                <span className="font-mono text-xs font-semibold tabular-nums text-ink">
-                  Pace {lastCatchUp.paceScore}/100
+                <span aria-hidden="true" className="text-ink-muted">·</span>
+                <span className="font-mono font-medium tabular-nums text-ink-secondary">
+                  {lastCatchUp.paceScore}/100
                 </span>
-                <span className="text-[11px] text-ink-muted">
-                  Updated {new Date(lastCatchUp.generatedAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}
+                <span aria-hidden="true" className="text-ink-muted">·</span>
+                <span className="text-ink-muted">
+                  {new Date(lastCatchUp.generatedAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}
+                  {lastCatchUp.engineLabel ? ` · ${lastCatchUp.engineLabel}` : ''}
                 </span>
               </div>
               <h2 className="pr-heading-sm text-base font-bold text-ink">
@@ -1141,7 +1391,15 @@ export function OverviewView() {
               </h2>
             </div>
 
-            <div className="flex items-center gap-1.5 shrink-0">
+            <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                onClick={() => setActiveTab('ai')}
+                className="pr-pill inline-flex items-center gap-1 border border-line bg-surface px-3 py-1.5 text-[11px] font-medium text-ink-secondary hover:bg-surface-muted hover:text-ink cursor-pointer"
+              >
+                <span>Open {ws.navLabels.ai || 'AI'}</span>
+                <ArrowUpRight className="h-3 w-3" aria-hidden="true" />
+              </button>
               <button
                 type="button"
                 disabled={catchUpBusy}
@@ -1162,51 +1420,51 @@ export function OverviewView() {
             </div>
           </div>
 
-          <div className="grid grid-cols-1 gap-5 lg:grid-cols-[1.25fr_1fr]">
-            <div className="space-y-3">
+          <div className="grid grid-cols-1 gap-6 lg:grid-cols-[1.25fr_1fr]">
+            <div className="space-y-4">
               <div>
-                <p className="text-[11px] font-semibold uppercase tracking-[0.06em] text-ink-muted">
+                <p className="text-xs font-semibold text-ink">
                   Where you are now
                 </p>
-                <p className="mt-1 text-xs leading-relaxed text-ink">
+                <p className="mt-1 text-sm leading-relaxed text-ink-secondary">
                   {lastCatchUp.whereYouAreNow}
                 </p>
               </div>
               <div>
-                <p className="text-[11px] font-semibold uppercase tracking-[0.06em] text-ink-muted">
-                  Am I on the right pace?
+                <p className="text-xs font-semibold text-ink">
+                  Your pace
                 </p>
-                <p className="mt-1 text-xs leading-relaxed text-ink-secondary">
+                <p className="mt-1 text-sm leading-relaxed text-ink-secondary">
                   {lastCatchUp.paceReason}
                 </p>
               </div>
               {lastCatchUp.riskAlerts.length > 0 && (
-                <div className="flex flex-wrap gap-1.5 pt-1">
+                <ul className="space-y-1.5 border-t border-line pt-3">
                   {lastCatchUp.riskAlerts.map((alertText, i) => (
-                    <span
+                    <li
                       key={i}
-                      className="pr-pill inline-flex items-center gap-1.5 bg-boards-soft px-3 py-1 text-[11px] font-medium text-boards"
+                      className="flex items-start gap-2 text-xs text-boards"
                     >
-                      <AlertCircle className="h-3 w-3 shrink-0" aria-hidden="true" />
+                      <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                       <span>{alertText}</span>
-                    </span>
+                    </li>
                   ))}
-                </div>
+                </ul>
               )}
             </div>
 
             {lastCatchUp.nextMoves.length > 0 && (
-              <div className="rounded-2xl bg-surface-muted/55 p-4 space-y-2">
-                <p className="text-[11px] font-semibold uppercase tracking-[0.06em] text-ink-muted">
-                  Best next moves
+              <div className="rounded-2xl bg-surface-muted/60 p-5 space-y-3">
+                <p className="text-xs font-semibold text-ink">
+                  Best next steps
                 </p>
-                <ol className="space-y-2">
+                <ol className="space-y-2.5">
                   {lastCatchUp.nextMoves.map((move, idx) => (
                     <li key={idx} className="flex items-start gap-2.5 text-xs text-ink">
                       <span className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-primary text-[10px] font-bold text-primary-ink tabular-nums">
                         {idx + 1}
                       </span>
-                      <span className="leading-snug pt-0.5">{move}</span>
+                      <span className="leading-relaxed pt-0.5">{move}</span>
                     </li>
                   ))}
                 </ol>
@@ -1279,74 +1537,99 @@ export function OverviewView() {
                 <span>0</span>
               </div>
 
-              {/* Stacked Rounded Bars (horizontally scrollable on narrow screens when crowded) */}
-              <div className="pr-scroll-x flex flex-1 items-end justify-around gap-2 sm:gap-4 h-full">
-                {activeSummary.bars.map((bar) => {
-                  const total = bar.done + bar.remaining;
-                  const totalHeightPct = Math.max(8, (total / maxTotal) * 100);
-                  const doneSharePct = total > 0 ? Math.min(100, (bar.done / total) * 100) : 0;
-                  const remSharePct = Math.max(0, 100 - doneSharePct);
-                  const isHovered = hoveredKey === bar.key;
+              {/* Stacked Rounded Bars with hairline guide grid (horizontally scrollable on narrow screens) */}
+              <div className="relative flex-1 h-full">
+                {/* Quiet horizontal hairline reference grid */}
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none absolute inset-x-0 top-0 h-[188px] flex flex-col justify-between pb-6"
+                >
+                  <div className="w-full border-t border-dashed border-line/60" />
+                  <div className="w-full border-t border-dashed border-line/60" />
+                  <div className="w-full border-t border-line/80" />
+                </div>
 
-                  return (
-                    <button
-                      key={bar.key}
-                      type="button"
-                      onMouseEnter={() => setHoveredKey(bar.key)}
-                      onMouseLeave={() => setHoveredKey(null)}
-                      onFocus={() => setHoveredKey(bar.key)}
-                      onBlur={() => setHoveredKey(null)}
-                      onClick={() => {
-                        if (timeframe === 'week') {
-                          setSelectedDate(bar.key);
-                          setActiveTab('today');
-                        } else if (timeframe === 'today') {
-                          setActiveTab('today');
-                        } else {
-                          setActiveTab('syllabus');
-                        }
-                      }}
-                      className="group flex flex-1 min-w-[36px] max-w-[54px] flex-col items-center justify-end gap-2 h-full cursor-pointer"
-                      aria-label={`${bar.hint || bar.label}: ${fmtVal(bar.done, bar.unit)} done, ${fmtVal(bar.remaining, bar.unit)} remaining`}
-                    >
-                      <div className="relative flex w-full flex-col justify-end h-[188px]">
-                        <div
-                          style={{ height: `${totalHeightPct}%` }}
-                          className={`relative w-full overflow-hidden rounded-[12px] transition-transform duration-150 ${
-                            isHovered ? 'scale-[1.04]' : ''
-                          }`}
-                        >
-                          {/* Remaining background track */}
+                <div className="pr-scroll-x relative flex items-end justify-around gap-2 sm:gap-4 h-full">
+                  {activeSummary.bars.map((bar) => {
+                    const total = bar.done + bar.remaining;
+                    const totalHeightPct = Math.max(8, (total / maxTotal) * 100);
+                    const doneSharePct = total > 0 ? Math.min(100, (bar.done / total) * 100) : 0;
+                    const remSharePct = Math.max(0, 100 - doneSharePct);
+                    const isHovered = hoveredKey === bar.key;
+
+                    return (
+                      <button
+                        key={bar.key}
+                        type="button"
+                        onMouseEnter={() => setHoveredKey(bar.key)}
+                        onMouseLeave={() => setHoveredKey(null)}
+                        onFocus={() => setHoveredKey(bar.key)}
+                        onBlur={() => setHoveredKey(null)}
+                        onClick={() => {
+                          if (timeframe === 'week') {
+                            setSelectedDate(bar.key);
+                            setActiveTab('today');
+                          } else if (timeframe === 'today') {
+                            setActiveTab('today');
+                          } else {
+                            setActiveTab('syllabus');
+                          }
+                        }}
+                        className="group flex flex-1 min-w-[36px] max-w-[54px] flex-col items-center justify-end gap-2 h-full cursor-pointer"
+                        aria-label={`${bar.hint || bar.label}: ${fmtVal(bar.done, bar.unit)} done, ${fmtVal(bar.remaining, bar.unit)} remaining`}
+                      >
+                        <div className="relative flex w-full flex-col justify-end h-[188px]">
                           <div
-                            className="absolute inset-0"
-                            style={{ backgroundColor: 'var(--bg-surface-muted)' }}
-                          />
-                          {/* Done fill anchored to bottom */}
-                          {doneSharePct > 0 && (
+                            style={{ height: `${totalHeightPct}%` }}
+                            className={`relative w-full overflow-hidden rounded-[12px] transition-all duration-200 ${
+                              isHovered ? 'scale-[1.045]' : ''
+                            }`}
+                          >
+                            {/* Remaining background track */}
                             <div
+                              className="absolute inset-0"
                               style={{
-                                height: `${doneSharePct}%`,
-                                backgroundColor: isHovered
-                                  ? 'var(--accent-primary-hover)'
-                                  : 'var(--accent-primary)',
+                                backgroundColor: 'var(--bg-surface-muted)',
+                                opacity: isHovered ? 0.95 : 0.78,
                               }}
-                              className={`absolute bottom-0 left-0 right-0 transition-all duration-300 ${
-                                remSharePct > 6 ? 'rounded-t-[6px]' : ''
-                              }`}
                             />
+                            {/* Done satin gradient fill anchored to bottom */}
+                            {doneSharePct > 0 && (
+                              <div
+                                style={{
+                                  height: `${doneSharePct}%`,
+                                  backgroundImage: isHovered
+                                    ? 'linear-gradient(180deg, var(--accent-primary-hover) 0%, color-mix(in srgb, var(--accent-primary) 88%, var(--accent-boards)) 100%)'
+                                    : 'linear-gradient(180deg, var(--accent-primary) 0%, color-mix(in srgb, var(--accent-primary) 78%, var(--bg-canvas)) 100%)',
+                                  boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.22)',
+                                }}
+                                className={`absolute bottom-0 left-0 right-0 transition-all duration-300 ${
+                                  remSharePct > 6 ? 'rounded-t-[6px]' : ''
+                                }`}
+                              />
+                            )}
+                          </div>
+                          {/* Crisp floating numeric readout on hover */}
+                          {isHovered && (
+                            <span
+                              style={{ bottom: `calc(${totalHeightPct}% + 6px)` }}
+                              className="pointer-events-none absolute left-1/2 -translate-x-1/2 whitespace-nowrap rounded-md bg-ink px-1.5 py-0.5 font-mono text-[10px] font-semibold tabular-nums text-surface shadow-sm animate-soft-in"
+                            >
+                              {fmtVal(bar.done, bar.unit)}
+                            </span>
                           )}
                         </div>
-                      </div>
-                      <span
-                        className={`text-[10.5px] sm:text-[11px] truncate max-w-full transition-colors ${
-                          isHovered ? 'font-semibold text-ink' : 'font-medium text-ink-muted'
-                        }`}
-                      >
-                        {bar.label}
-                      </span>
-                    </button>
-                  );
-                })}
+                        <span
+                          className={`text-[10.5px] sm:text-[11px] truncate max-w-full transition-colors ${
+                            isHovered ? 'font-semibold text-ink' : 'font-medium text-ink-muted'
+                          }`}
+                        >
+                          {bar.label}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
             </div>
           )}
@@ -1363,45 +1646,62 @@ export function OverviewView() {
                 {activeSummary.ringDoneText} · {activeSummary.ringRemText}
               </p>
             </div>
-            <span className="text-xs font-medium text-recovery">
+            <span className="text-xs font-semibold tabular-nums text-recovery">
               {activeSummary.pct}%
             </span>
           </div>
 
           <div className="flex items-center justify-center py-1">
             <div
-              className="relative inline-flex h-[156px] w-[156px] items-center justify-center"
+              className="relative inline-flex h-[164px] w-[164px] items-center justify-center"
               role="img"
               aria-label={`Overall completion: ${activeSummary.pct} percent`}
             >
-              <svg className="h-[156px] w-[156px] -rotate-90" viewBox="0 0 156 156">
+              <svg className="h-[164px] w-[164px] -rotate-90" viewBox="0 0 156 156">
+                <defs>
+                  <linearGradient id="prDonutGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+                    <stop offset="0%" stopColor="var(--accent-primary)" />
+                    <stop offset="100%" stopColor="var(--accent-boards)" />
+                  </linearGradient>
+                </defs>
+                {/* Whisper-thin concentric decorative watch-dial inner track */}
+                <circle
+                  cx="78"
+                  cy="78"
+                  r={ringR - 14}
+                  fill="none"
+                  stroke="var(--border-subtle)"
+                  strokeWidth="1"
+                  strokeDasharray="2 5"
+                  opacity="0.7"
+                />
                 <circle
                   cx="78"
                   cy="78"
                   r={ringR}
                   fill="none"
                   stroke="var(--bg-surface-muted)"
-                  strokeWidth="14"
+                  strokeWidth="11"
                 />
                 <circle
                   cx="78"
                   cy="78"
                   r={ringR}
                   fill="none"
-                  stroke="var(--accent-primary)"
-                  strokeWidth="14"
+                  stroke="url(#prDonutGrad)"
+                  strokeWidth="11"
                   strokeLinecap="round"
                   strokeDasharray={ringC}
                   strokeDashoffset={ringOffset}
-                  className="transition-[stroke-dashoffset] duration-300"
+                  className="transition-[stroke-dashoffset] duration-500 ease-out"
                 />
               </svg>
               <div className="absolute flex flex-col items-center justify-center text-center">
-                <span className="text-3xl font-bold tracking-tight tabular-nums text-ink">
-                  {activeSummary.pct}%
+                <span className="text-[32px] font-bold leading-none tracking-[-0.04em] tabular-nums text-ink">
+                  {activeSummary.pct}<span className="text-lg font-medium text-ink-muted">%</span>
                 </span>
-                <span className="mt-0.5 text-[11px] font-medium text-ink-muted">
-                  Done
+                <span className="mt-1 text-[11px] font-medium text-ink-muted">
+                  Complete
                 </span>
               </div>
             </div>
@@ -1547,14 +1847,14 @@ export function OverviewView() {
                         setActiveTab('today');
                       }}
                       title={`${formatReadableDate(day.key)}: ${day.done}/${habitStats.totalHabits}${day.isRest ? ' (Recharge day)' : ''}`}
-                      className={`flex min-h-[44px] flex-col items-center justify-center gap-0.5 rounded-xl border py-1.5 text-[10px] transition-colors cursor-pointer sm:min-h-0 ${
+                      className={`flex min-h-[44px] flex-col items-center justify-center gap-0.5 rounded-xl py-1.5 text-[10px] transition-all cursor-pointer sm:min-h-0 ${
                         day.inGreen
-                          ? 'border-primary bg-primary text-primary-ink'
+                          ? 'bg-primary text-primary-ink shadow-xs'
                           : day.isRest
-                            ? 'border-boards/40 bg-boards-soft text-boards'
+                            ? 'bg-boards-soft text-boards'
                             : isSel
-                              ? 'border-line-strong bg-surface-muted text-ink'
-                              : 'border-line bg-canvas/50 text-ink-muted hover:border-line-strong hover:text-ink'
+                              ? 'bg-surface-muted text-ink ring-1 ring-line-strong'
+                              : 'bg-surface-muted/45 text-ink-muted hover:bg-surface-muted hover:text-ink'
                       }`}
                     >
                       <span className="font-medium leading-none">{day.label}</span>
@@ -1576,14 +1876,35 @@ export function OverviewView() {
                       : `Target ${habitStats.greenZoneMin}+`}
                   </span>
                 </p>
-                <button
-                  type="button"
-                  onClick={() => setActiveTab('today')}
-                  className="pr-pill inline-flex items-center gap-1 border border-line bg-surface px-3 py-1 text-[11px] font-medium text-ink hover:bg-surface-muted cursor-pointer"
-                >
-                  <span>Log Habits</span>
-                  <ArrowUpRight className="h-3 w-3" aria-hidden="true" />
-                </button>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      try {
+                        window.sessionStorage.setItem('pr-habit-view', 'month');
+                      } catch {
+                        // Ignore storage restrictions
+                      }
+                      setActiveTab('today');
+                      window.setTimeout(() => {
+                        document
+                          .getElementById('daily-habits')
+                          ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                      }, 120);
+                    }}
+                    className="pr-pill px-2.5 py-1 text-[11px] font-medium text-ink-secondary hover:bg-surface-muted hover:text-ink cursor-pointer"
+                  >
+                    Month sheet
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('today')}
+                    className="pr-pill inline-flex items-center gap-1 border border-line bg-surface px-3 py-1 text-[11px] font-medium text-ink hover:bg-surface-muted cursor-pointer"
+                  >
+                    <span>Log Habits</span>
+                    <ArrowUpRight className="h-3 w-3" aria-hidden="true" />
+                  </button>
+                </div>
               </div>
             </article>
           )}
@@ -1603,12 +1924,37 @@ export function OverviewView() {
             <h2 className="pr-heading-sm text-base font-bold text-ink">
               Goals Progress
             </h2>
-            <p className="mt-0.5 text-xs text-ink-muted tabular-nums">
-              {activeGoalsBucket.done} of {activeGoalsBucket.total} completed ({activeGoalsPct}%)
-            </p>
+            <div className="mt-0.5 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-ink-muted tabular-nums">
+              <span>
+                {activeGoalsBucket.done} of {activeGoalsBucket.total} completed ({activeGoalsPct}%)
+              </span>
+              {activeGoalsBucket.done > 0 && (
+                <>
+                  <span aria-hidden="true" className="text-line-strong">·</span>
+                  <button
+                    type="button"
+                    onClick={() => setHideDoneGoals((v) => !v)}
+                    className="font-medium text-ink-secondary hover:text-ink underline-offset-2 hover:underline cursor-pointer"
+                  >
+                    {hideDoneGoals ? 'Show done' : 'Hide done'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleClearDoneGoals}
+                    className="font-medium text-ink-muted hover:text-alert underline-offset-2 hover:underline cursor-pointer"
+                  >
+                    Clear done
+                  </button>
+                </>
+              )}
+            </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-1.5">
+          <div
+            className="inline-flex flex-wrap items-center gap-0.5 rounded-full bg-surface-muted/85 p-0.5"
+            role="group"
+            aria-label="Goal horizon"
+          >
             {(
               [
                 { id: 'daily', label: 'Daily' },
@@ -1622,17 +1968,18 @@ export function OverviewView() {
                 <button
                   key={h.id}
                   type="button"
+                  aria-pressed={active}
                   onClick={() => setGoalHorizon(h.id)}
-                  className={`pr-pill inline-flex items-center gap-1.5 px-3 py-1 text-xs font-medium transition-colors cursor-pointer ${
+                  className={`pr-pill inline-flex items-center gap-1.5 px-3 py-1 text-xs transition-all cursor-pointer ${
                     active
-                      ? 'bg-primary font-semibold text-primary-ink'
-                      : 'border border-line bg-surface text-ink-secondary hover:text-ink'
+                      ? 'bg-surface font-semibold text-ink shadow-xs'
+                      : 'font-medium text-ink-muted hover:text-ink'
                   }`}
                 >
                   <span>{h.label}</span>
                   <span
                     className={`font-mono text-[10px] tabular-nums ${
-                      active ? 'opacity-85' : 'text-ink-muted'
+                      active ? 'text-ink-secondary' : 'text-ink-muted/80'
                     }`}
                   >
                     {counts.done}/{counts.total}
@@ -1652,6 +1999,7 @@ export function OverviewView() {
 
         <form onSubmit={handleAddGoal} className="flex items-center gap-2">
           <input
+            ref={goalInputRef}
             type="text"
             value={newGoalTitle}
             onChange={(e) => setNewGoalTitle(e.target.value)}
@@ -1680,68 +2028,121 @@ export function OverviewView() {
               <span>Import with AI</span>
             </button>
           </div>
+        ) : visibleGoals.length === 0 ? (
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl bg-surface-muted/45 px-4 py-3.5 text-xs text-ink-muted">
+            <span>All {goalHorizon} goals are completed.</span>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setHideDoneGoals(false)}
+                className="font-medium text-ink-secondary hover:text-ink underline-offset-2 hover:underline cursor-pointer"
+              >
+                Show done
+              </button>
+              <button
+                type="button"
+                onClick={handleClearDoneGoals}
+                className="font-medium text-ink-muted hover:text-alert underline-offset-2 hover:underline cursor-pointer"
+              >
+                Clear done
+              </button>
+            </div>
+          </div>
         ) : (
           <ul className="divide-y divide-line/60">
-            {activeGoalsBucket.list.slice(0, 8).map((goal) => (
-              <li
-                key={goal.id}
-                className="group flex items-center justify-between gap-3 py-2.5 text-xs"
-              >
-                <button
-                  type="button"
-                  onClick={() => toggleGoal(goal.id)}
-                  className="flex min-w-0 flex-1 items-center gap-3 text-left cursor-pointer"
+            {visibleGoals.map((goal) => {
+              const inToday = todayScheduledTitles.has(goal.title.trim().toLowerCase());
+              return (
+                <li
+                  key={goal.id}
+                  className="group flex items-center justify-between gap-3 py-2.5 text-xs"
                 >
-                  <span
-                    className={`inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-md border transition-colors ${
-                      goal.done
-                        ? 'border-primary bg-primary text-primary-ink'
-                        : 'border-line-strong bg-surface group-hover:border-primary'
-                    }`}
-                  >
-                    {goal.done && <Check className="h-3 w-3" strokeWidth={3} />}
-                  </span>
-                  <span
-                    className={`truncate font-medium ${
-                      goal.done ? 'line-through text-ink-muted' : 'text-ink'
-                    }`}
-                  >
-                    {goal.title}
-                  </span>
-                </button>
-                <div className="flex items-center gap-2 shrink-0">
-                  {goal.subject && (
-                    <span className="pr-pill hidden sm:inline-flex bg-surface-muted px-2 py-0.5 text-[10px] font-medium text-ink-secondary">
-                      {goal.subject}
-                    </span>
-                  )}
-                  {goal.dueDate && (
-                    <span className="font-mono text-[10px] text-ink-muted tabular-nums hidden md:inline">
-                      {goal.dueDate}
-                    </span>
-                  )}
                   <button
                     type="button"
-                    onClick={() => deleteGoal(goal.id)}
-                    aria-label={`Delete goal ${goal.title}`}
-                    className="opacity-50 hover:opacity-100 hover:text-alert p-1 cursor-pointer transition-opacity"
+                    onClick={() => toggleGoal(goal.id)}
+                    className="flex min-w-0 flex-1 items-center gap-3 text-left cursor-pointer"
                   >
-                    <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span
+                      className={`inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-md border transition-colors ${
+                        goal.done
+                          ? 'border-primary bg-primary text-primary-ink'
+                          : 'border-line-strong bg-surface group-hover:border-primary'
+                      }`}
+                    >
+                      {goal.done && <Check className="h-3 w-3" strokeWidth={3} />}
+                    </span>
+                    <span
+                      className={`truncate font-medium ${
+                        goal.done ? 'line-through text-ink-muted' : 'text-ink'
+                      }`}
+                    >
+                      {goal.title}
+                    </span>
                   </button>
-                </div>
-              </li>
-            ))}
+                  <div className="flex items-center gap-2 shrink-0">
+                    {goal.subject && (
+                      <span className="hidden sm:inline text-[11px] font-medium text-ink-muted">
+                        {goal.subject}
+                      </span>
+                    )}
+                    {goal.dueDate && (
+                      <span className="font-mono text-[10px] text-ink-muted tabular-nums hidden md:inline">
+                        {goal.dueDate}
+                      </span>
+                    )}
+                    {!goal.done && (
+                      <button
+                        type="button"
+                        onClick={() => handleSendGoalToToday(goal.title, goal.subject)}
+                        title={
+                          inToday
+                            ? 'Already scheduled in Today — open Today'
+                            : 'Send this goal to Today’s task list'
+                        }
+                        className={`pr-pill inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                          inToday
+                            ? 'text-ink-muted hover:text-ink bg-surface-muted/70'
+                            : 'text-ink-secondary hover:text-primary-ink hover:bg-primary bg-surface-muted'
+                        }`}
+                      >
+                        {inToday ? (
+                          <span>In Today</span>
+                        ) : (
+                          <>
+                            <ArrowRight className="h-3 w-3" aria-hidden="true" />
+                            <span>Today</span>
+                          </>
+                        )}
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => deleteGoal(goal.id)}
+                      aria-label={`Delete goal ${goal.title}`}
+                      className="opacity-50 hover:opacity-100 hover:text-alert p-1 cursor-pointer transition-opacity"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                    </button>
+                  </div>
+                </li>
+              );
+            })}
           </ul>
         )}
       </section>
 
-      {/* Row 3: Clean Remaining Items List (mirrors bottom table in Skillset inspo) */}
+      {/* Row 3: Clean Remaining Items List */}
       <section className="pr-panel p-5 sm:p-6">
         <div className="flex items-center justify-between gap-2 pb-3 border-b border-line">
-          <div>
+          <div className="flex flex-wrap items-baseline gap-2">
             <h2 className="pr-heading-sm text-base font-bold text-ink">
-              Remaining Up Next
+              Up Next
             </h2>
+            {remainingRows.length > 0 && (
+              <span className="text-xs font-medium text-ink-muted tabular-nums">
+                · {remainingRows.length} open
+              </span>
+            )}
           </div>
           <button
             type="button"
@@ -1757,8 +2158,26 @@ export function OverviewView() {
           <div className="py-8 text-center">
             <p className="text-sm font-semibold text-ink">All caught up</p>
             <p className="mt-1 text-xs text-ink-muted">
-              Nothing remaining in this view right now.
+              Queue your next step or jump straight into Today.
             </p>
+            <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
+              <button
+                type="button"
+                onClick={handleFocusAddGoal}
+                className="pr-pill inline-flex items-center gap-1 bg-surface-muted px-3.5 py-1.5 text-xs font-medium text-ink hover:bg-surface border border-line cursor-pointer"
+              >
+                <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Add a goal</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveTab('today')}
+                className="pr-pill inline-flex items-center gap-1 bg-primary px-3.5 py-1.5 text-xs font-semibold text-primary-ink hover:opacity-90 cursor-pointer"
+              >
+                <span>Open Today</span>
+                <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+              </button>
+            </div>
           </div>
         ) : (
           <>

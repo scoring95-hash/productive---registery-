@@ -3,13 +3,18 @@ import {
   Brain,
   CalendarCheck,
   ClipboardCheck,
+  Eye,
+  EyeOff,
   LayoutGrid,
+  Lock,
   Map,
   Moon,
   MoreHorizontal,
   Pause,
   Play,
   Plus,
+  Search,
+  ShieldCheck,
   SlidersHorizontal,
   Sparkles,
   Sun,
@@ -24,6 +29,13 @@ import {
   getBlockLog,
   getExecutionBlocks,
 } from '../utils/storage';
+import { getActiveAiInfo } from '../utils/localCatchUp';
+import { subscribeWebEdge } from '../utils/webEdgeAI';
+import {
+  getPrivacyPrefs,
+  hasAppPasscode,
+  updatePrivacyPrefs,
+} from '../utils/privacyCrypto';
 
 const PRIMARY_TABS: NavTab[] = ['overview', 'today', 'syllabus', 'tests', 'grill', 'ai'];
 const MOBILE_PRIMARY_TABS: NavTab[] = ['overview', 'today', 'syllabus', 'tests'];
@@ -53,6 +65,7 @@ export function SidebarNav() {
     activeTab,
     setActiveTab,
     setSelectedDate,
+    setTheme,
     toggleTheme,
     timer,
     timerElapsedSec,
@@ -61,7 +74,8 @@ export function SidebarNav() {
   } = useStudy();
 
   const ws = state.settings.workspace;
-  const dark = isDarkTheme(normalizeThemeId(state.settings.theme));
+  const activeThemeId = normalizeThemeId(state.settings.theme);
+  const dark = isDarkTheme(activeThemeId);
   const allBlocks = getExecutionBlocks(state.settings);
   const timerSlotTitle = timer
     ? (allBlocks.find((b) => b.id === timer.slot)?.title || timer.slot)
@@ -80,19 +94,35 @@ export function SidebarNav() {
   const getLabel = (id: NavTab) =>
     ws.navLabels[id] || (id === 'overview' ? 'Overview' : id === 'ai' ? 'AI' : id);
 
+  const appDisplayName = ws.appName || 'Productive Registry';
+  const monogram = appDisplayName
+    .split(/\s+/)
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((w) => w[0]?.toUpperCase() || '')
+    .join('') || 'PR';
+
   return (
     <aside
       aria-label="Workspace navigation"
-      className="hidden lg:flex lg:w-[228px] lg:shrink-0 lg:flex-col lg:justify-between sticky top-0 h-screen border-r border-line bg-surface px-4 py-6"
+      className="hidden lg:flex lg:w-[248px] lg:shrink-0 lg:flex-col lg:justify-between sticky top-0 h-screen border-r border-line/70 bg-surface/90 px-5 py-7 backdrop-blur-xl"
     >
-      <div className="space-y-6">
-        {/* Clean Minimal Wordmark */}
+      <div className="space-y-8">
+        {/* Bespoke Monogram & Minimal Wordmark */}
         <button
           type="button"
           onClick={() => setActiveTab('overview')}
-          className="pr-brand block w-full px-2.5 text-left text-[19px] font-extrabold tracking-tight text-ink cursor-pointer"
+          className="group flex w-full items-center gap-3 px-1.5 text-left transition-opacity hover:opacity-90 cursor-pointer"
         >
-          <span className="block truncate">{ws.appName || 'Productive Registry'}</span>
+          <span
+            aria-hidden="true"
+            className="pr-monogram inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl text-[11px] font-bold tracking-[0.04em] transition-transform duration-200 group-hover:scale-[1.04]"
+          >
+            {monogram}
+          </span>
+          <span className="pr-brand block min-w-0 truncate text-[16px] font-bold tracking-[-0.025em] text-ink">
+            {appDisplayName}
+          </span>
         </button>
 
         {/* Quiet Stacked Primary Navigation */}
@@ -106,15 +136,15 @@ export function SidebarNav() {
                 type="button"
                 aria-current={active ? 'page' : undefined}
                 onClick={() => setActiveTab(id)}
-                className={`flex w-full items-center gap-3 rounded-xl px-2.5 py-2.5 text-[13.5px] transition-colors whitespace-nowrap cursor-pointer ${
+                className={`flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-[13.5px] transition-all duration-150 whitespace-nowrap cursor-pointer ${
                   active
-                    ? 'bg-surface-muted font-semibold text-ink'
-                    : 'font-medium text-ink-muted hover:bg-surface-muted/60 hover:text-ink'
+                    ? 'bg-surface font-semibold text-ink shadow-xs ring-1 ring-line/70'
+                    : 'font-medium text-ink-muted hover:bg-surface-muted/65 hover:text-ink'
                 }`}
               >
                 <Icon
-                  className={`h-[18px] w-[18px] shrink-0 ${
-                    active ? 'text-ink' : 'text-ink-muted'
+                  className={`h-[17px] w-[17px] shrink-0 transition-colors ${
+                    active ? 'text-primary' : 'text-ink-muted/85'
                   }`}
                   aria-hidden="true"
                 />
@@ -126,67 +156,128 @@ export function SidebarNav() {
       </div>
 
       <div className="space-y-5">
-        {/* Compact Matte Charcoal Action Card (wired to live timer or Quick Log) */}
-        <div className="pr-hero-card p-4 text-center space-y-2.5">
-          {timer ? (
-            <>
-              <p className="text-[11px] font-medium pr-hero-card-muted truncate">
-                {timerSlotTitle || 'Active Timer'}
-              </p>
-              <p className="font-mono text-xl font-bold tabular-nums tracking-tight">
-                {formatSecondsTimer(timerElapsedSec)}
-              </p>
-              <div className="flex items-center justify-center gap-1.5 pt-0.5">
-                <button
-                  type="button"
-                  onClick={() => (timer.running ? pauseTimer() : startTimer(timer.slot))}
-                  className="pr-hero-card-btn inline-flex flex-1 items-center justify-center gap-1 px-3 py-1.5 text-xs font-semibold cursor-pointer"
-                >
-                  {timer.running ? (
-                    <>
-                      <Pause className="h-3 w-3" aria-hidden="true" /> Pause
-                    </>
-                  ) : (
-                    <>
-                      <Play className="h-3 w-3" aria-hidden="true" /> Resume
-                    </>
-                  )}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setSelectedDate(timer.dateKey);
-                    setActiveTab('today');
-                  }}
-                  className="pr-hero-card-btn-subtle inline-flex items-center justify-center px-2.5 py-1.5 text-xs font-medium cursor-pointer"
-                >
-                  Open
-                </button>
-              </div>
-            </>
-          ) : (
-            <>
-              <p className="text-[11px] font-medium pr-hero-card-muted">Up Next</p>
-              <p className="text-[13.5px] font-semibold truncate" title={nextBlock?.title}>
-                {nextBlockShort}
-              </p>
+        {/* Quiet Focus Strip when idle; elevated lacquered Hero Card only while timer runs */}
+        {timer ? (
+          <div className="pr-hero-card p-4 text-center space-y-2.5">
+            <p className="text-[11px] font-medium pr-hero-card-muted truncate">
+              {timerSlotTitle || 'Active Timer'}
+            </p>
+            <p className="font-mono text-2xl font-bold tabular-nums tracking-tight">
+              {formatSecondsTimer(timerElapsedSec)}
+            </p>
+            <div className="flex items-center justify-center gap-1.5 pt-0.5">
               <button
                 type="button"
-                disabled={!nextBlock}
-                onClick={() => {
-                  if (nextBlock) startTimer(nextBlock.id);
-                }}
-                className="pr-hero-card-btn mt-0.5 inline-flex w-full items-center justify-center gap-1.5 px-3.5 py-2 text-xs font-semibold cursor-pointer disabled:opacity-50"
+                onClick={() => (timer.running ? pauseTimer() : startTimer(timer.slot))}
+                className="pr-hero-card-btn inline-flex flex-1 items-center justify-center gap-1 px-3 py-1.5 text-xs font-semibold cursor-pointer"
               >
-                <Play className="h-3 w-3" aria-hidden="true" />
-                <span>Start Focus</span>
+                {timer.running ? (
+                  <>
+                    <Pause className="h-3 w-3" aria-hidden="true" /> Pause
+                  </>
+                ) : (
+                  <>
+                    <Play className="h-3 w-3" aria-hidden="true" /> Resume
+                  </>
+                )}
               </button>
-            </>
-          )}
-        </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectedDate(timer.dateKey);
+                  setActiveTab('today');
+                }}
+                className="pr-hero-card-btn-subtle inline-flex items-center justify-center px-2.5 py-1.5 text-xs font-medium cursor-pointer"
+              >
+                Open
+              </button>
+            </div>
+          </div>
+        ) : (
+          <div className="rounded-2xl bg-surface-muted/65 px-3.5 py-3 space-y-2">
+            <div className="min-w-0">
+              <p className="text-[11px] font-medium text-ink-muted">Up next</p>
+              <p className="truncate text-[13px] font-semibold text-ink" title={nextBlock?.title}>
+                {nextBlockShort}
+              </p>
+            </div>
+            <button
+              type="button"
+              disabled={!nextBlock}
+              onClick={() => {
+                if (nextBlock) startTimer(nextBlock.id);
+              }}
+              className="pr-pill inline-flex w-full items-center justify-center gap-1.5 bg-surface px-3 py-2 text-xs font-semibold text-ink shadow-xs transition-all hover:bg-primary hover:text-primary-ink cursor-pointer disabled:opacity-50"
+            >
+              <Play className="h-3 w-3" aria-hidden="true" />
+              <span>Start focus</span>
+            </button>
+          </div>
+        )}
 
         {/* Bottom Utility Links */}
-        <div className="space-y-1 border-t border-line pt-3">
+        <div className="space-y-1 border-t border-line/70 pt-3">
+          <div className="flex items-center justify-between gap-2 px-2.5 py-1.5">
+            <span className="text-[11px] font-medium text-ink-muted">Theme</span>
+            <div className="flex items-center gap-1.5" role="group" aria-label="Quick theme switcher">
+              {THEMES.map((t) => {
+                const isActive = t.id === activeThemeId;
+                return (
+                  <button
+                    key={t.id}
+                    type="button"
+                    aria-label={`Switch to ${t.name}`}
+                    aria-pressed={isActive}
+                    title={t.name}
+                    onClick={() => setTheme(t.id)}
+                    style={{
+                      backgroundColor:
+                        t.id === 'night'
+                          ? '#18140F'
+                          : t.id === 'magenta'
+                            ? '#101826'
+                            : t.id === 'lime'
+                              ? '#101E17'
+                              : t.id === 'calm'
+                                ? '#9E7432'
+                                : t.swatches[1],
+                      boxShadow:
+                        t.id === 'night'
+                          ? 'inset 0 0 0 2px #E2BD75'
+                          : t.id === 'magenta'
+                            ? 'inset 0 0 0 2px #C9D8F0'
+                            : t.id === 'lime'
+                              ? 'inset 0 0 0 2px #D8BA74'
+                              : undefined,
+                    }}
+                    className={`h-4 w-4 rounded-full transition-all duration-150 cursor-pointer hover:scale-115 ${
+                      isActive
+                        ? 'scale-110 ring-2 ring-primary ring-offset-2 ring-offset-surface'
+                        : 'ring-1 ring-black/15 dark:ring-white/20 opacity-90 hover:opacity-100'
+                    }`}
+                  />
+                );
+              })}
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => {
+              try {
+                window.sessionStorage.setItem('pr-customize-section', 'privacy');
+              } catch {
+                // Ignore restricted storage
+              }
+              setActiveTab('customize');
+              window.dispatchEvent(new Event('pr-customize-navigate'));
+            }}
+            className="flex w-full items-center gap-3 rounded-xl px-2.5 py-2 text-[13px] font-medium text-ink-muted transition-colors hover:bg-surface-muted/60 hover:text-ink cursor-pointer"
+          >
+            <ShieldCheck className="h-[17px] w-[17px] shrink-0" aria-hidden="true" />
+            <span className="truncate">Privacy &amp; Security</span>
+          </button>
+
           <button
             type="button"
             aria-current={activeTab === 'customize' ? 'page' : undefined}
@@ -211,7 +302,7 @@ export function SidebarNav() {
                         t.id === normalizeThemeId(state.settings.lastLightTheme || 'calm')
                     )?.name || 'Minimal Studio'
                   }`
-                : 'Shift directly to Soft Charcoal dark mode'
+                : 'Shift directly to Obsidian Gold dark mode'
             }
             className="flex w-full items-center gap-3 rounded-xl px-2.5 py-2 text-[13px] font-medium text-ink-muted transition-colors hover:bg-surface-muted/60 hover:text-ink cursor-pointer"
           >
@@ -244,6 +335,31 @@ export function TopBar({ onOpenQuickAi }: { onOpenQuickAi?: () => void }) {
   } = useStudy();
 
   const [moreOpen, setMoreOpen] = useState(false);
+  const [activeAi, setActiveAi] = useState(() => getActiveAiInfo());
+  const [lockEnabled, setLockEnabled] = useState(() => hasAppPasscode());
+  const [discreet, setDiscreet] = useState(() => getPrivacyPrefs().discreetMode);
+
+  useEffect(() => {
+    const sync = () => setActiveAi(getActiveAiInfo());
+    const syncLock = () => setLockEnabled(hasAppPasscode());
+    const syncPrefs = () => setDiscreet(getPrivacyPrefs().discreetMode);
+    const unsub = subscribeWebEdge(sync);
+    window.addEventListener('pr-openjarvis-config-updated', sync);
+    window.addEventListener('pr-privacy-lock-updated', syncLock);
+    window.addEventListener('pr-privacy-prefs-updated', syncPrefs);
+    window.addEventListener('storage', sync);
+    window.addEventListener('storage', syncLock);
+    window.addEventListener('storage', syncPrefs);
+    return () => {
+      unsub();
+      window.removeEventListener('pr-openjarvis-config-updated', sync);
+      window.removeEventListener('pr-privacy-lock-updated', syncLock);
+      window.removeEventListener('pr-privacy-prefs-updated', syncPrefs);
+      window.removeEventListener('storage', sync);
+      window.removeEventListener('storage', syncLock);
+      window.removeEventListener('storage', syncPrefs);
+    };
+  }, []);
 
   useEffect(() => {
     if (!moreOpen) return;
@@ -274,17 +390,17 @@ export function TopBar({ onOpenQuickAi }: { onOpenQuickAi?: () => void }) {
 
   return (
     <>
-      <header className="hud-header pr-safe-top sticky top-0 z-30 border-b border-line lg:static lg:border-b-0">
+      <header className="hud-header pr-safe-top sticky top-0 z-30 border-b border-line/70 lg:static lg:border-b-0">
         {/* Desktop: clean minimal top bar */}
-        <div className="hidden lg:flex h-15 max-w-[1380px] mx-auto items-center justify-between gap-4 px-7">
-          <span className="text-xs font-medium text-ink-muted truncate">
+        <div className="hidden lg:flex h-16 max-w-[1340px] mx-auto items-center justify-between gap-4 px-10">
+          <span className="text-[13px] font-medium text-ink-muted truncate">
             {activeLabel}
             {ws.profileTag ? ` · ${ws.profileTag}` : ''}
           </span>
 
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-2.5 shrink-0">
             {timer && (
-              <div className="pr-pill inline-flex items-center gap-1.5 border border-line bg-surface px-3 py-1.5 text-xs font-mono text-ink">
+              <div className="pr-pill inline-flex items-center gap-1.5 border border-line bg-surface px-3.5 py-1.5 text-xs font-mono text-ink shadow-xs">
                 <button
                   type="button"
                   onClick={() => {
@@ -311,15 +427,58 @@ export function TopBar({ onOpenQuickAi }: { onOpenQuickAi?: () => void }) {
               </div>
             )}
 
+            <button
+              type="button"
+              onClick={() => window.dispatchEvent(new Event('pr-open-command-palette'))}
+              aria-label="Open command palette"
+              title="Search & jump anywhere (⌘K)"
+              className="pr-pill inline-flex h-9 items-center gap-2 border border-line/80 bg-surface/80 px-3 text-xs text-ink-muted transition-colors hover:border-line-strong hover:text-ink cursor-pointer"
+            >
+              <Search className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <span className="hidden xl:inline whitespace-nowrap">Search…</span>
+              <span className="font-mono text-[10px] opacity-80">⌘K</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => updatePrivacyPrefs({ discreetMode: !discreet })}
+              aria-pressed={discreet}
+              aria-label={discreet ? 'Turn off discreet mode' : 'Turn on discreet mode'}
+              title={discreet ? 'Discreet mode on — click to show (Alt+P)' : 'Discreet mode — blur screen (Alt+P)'}
+              className={`pr-pill inline-flex h-9 w-9 items-center justify-center transition-colors cursor-pointer ${
+                discreet
+                  ? 'bg-primary-soft text-primary'
+                  : 'text-ink-secondary hover:bg-surface-muted/80 hover:text-ink'
+              }`}
+            >
+              {discreet ? (
+                <EyeOff className="h-3.5 w-3.5" aria-hidden="true" />
+              ) : (
+                <Eye className="h-3.5 w-3.5" aria-hidden="true" />
+              )}
+            </button>
+
+            {lockEnabled && (
+              <button
+                type="button"
+                onClick={() => window.dispatchEvent(new Event('pr-lock-now'))}
+                aria-label="Lock workspace"
+                title="Lock workspace"
+                className="pr-pill inline-flex h-9 w-9 items-center justify-center text-ink-secondary transition-colors hover:bg-surface-muted/80 hover:text-ink cursor-pointer"
+              >
+                <Lock className="h-3.5 w-3.5" aria-hidden="true" />
+              </button>
+            )}
+
             {onOpenQuickAi && (
               <button
                 type="button"
                 onClick={onOpenQuickAi}
-                aria-label={`Ask ${ws.navLabels.ai || 'AI'}`}
-                title={`Ask ${ws.navLabels.ai || 'AI'} (Ctrl/Cmd + J)`}
-                className="pr-pill inline-flex h-9 items-center gap-1.5 border border-line bg-surface px-3.5 text-xs font-medium text-ink transition-colors hover:border-line-strong hover:bg-surface-muted cursor-pointer whitespace-nowrap"
+                aria-label={`Ask ${ws.navLabels.ai || 'AI'} (${activeAi.shortLabel})`}
+                title={`Ask ${activeAi.shortLabel} (Ctrl/Cmd + J)`}
+                className="pr-pill inline-flex h-9 items-center gap-1.5 px-3 text-xs font-medium text-ink-secondary transition-colors hover:bg-surface-muted/80 hover:text-ink cursor-pointer whitespace-nowrap"
               >
-                <Sparkles className="h-3.5 w-3.5 text-ink-secondary" aria-hidden="true" />
+                <Sparkles className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
                 <span>Ask AI</span>
               </button>
             )}
@@ -327,7 +486,7 @@ export function TopBar({ onOpenQuickAi }: { onOpenQuickAi?: () => void }) {
             <button
               type="button"
               onClick={() => openQuickLog('lecture')}
-              className="pr-pill inline-flex h-9 items-center gap-1.5 bg-primary px-4 text-xs font-semibold text-primary-ink transition-opacity hover:opacity-90 whitespace-nowrap cursor-pointer"
+              className="pr-pill inline-flex h-9 items-center gap-1.5 bg-primary px-4 text-xs font-semibold text-primary-ink shadow-xs transition-all hover:bg-primary-hover active:scale-[0.985] whitespace-nowrap cursor-pointer"
             >
               <Plus className="h-3.5 w-3.5" strokeWidth={2.5} aria-hidden="true" />
               <span>Quick Log</span>
@@ -335,14 +494,27 @@ export function TopBar({ onOpenQuickAi }: { onOpenQuickAi?: () => void }) {
           </div>
         </div>
 
-        {/* Mobile & Tablet: ultra-compact single-row sticky top bar (48px) */}
-        <div className="flex h-12 items-center justify-between gap-2 bg-surface/95 px-3.5 backdrop-blur-md lg:hidden">
+        {/* Mobile & Tablet: ultra-compact single-row sticky top bar (56px) */}
+        <div className="flex h-14 items-center justify-between gap-2 bg-surface/85 px-4 backdrop-blur-xl lg:hidden">
           <button
             type="button"
             onClick={() => setActiveTab('overview')}
-            className="pr-brand min-w-0 truncate text-[16px] font-extrabold tracking-tight text-ink cursor-pointer"
+            className="flex min-w-0 items-center gap-2.5 cursor-pointer"
           >
-            {ws.appName || 'Productive Registry'}
+            <span
+              aria-hidden="true"
+              className="pr-monogram inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-[10px] font-bold tracking-[0.04em]"
+            >
+              {(ws.appName || 'Productive Registry')
+                .split(/\s+/)
+                .filter(Boolean)
+                .slice(0, 2)
+                .map((w) => w[0]?.toUpperCase() || '')
+                .join('') || 'PR'}
+            </span>
+            <span className="pr-brand min-w-0 truncate text-[15.5px] font-bold tracking-[-0.025em] text-ink">
+              {ws.appName || 'Productive Registry'}
+            </span>
           </button>
 
           <div className="flex items-center gap-1.5 shrink-0">
@@ -364,6 +536,15 @@ export function TopBar({ onOpenQuickAi }: { onOpenQuickAi?: () => void }) {
                 <span>{formatSecondsTimer(timerElapsedSec)}</span>
               </button>
             )}
+
+            <button
+              type="button"
+              onClick={() => window.dispatchEvent(new Event('pr-open-command-palette'))}
+              aria-label="Search commands"
+              className="pr-pill inline-flex h-9 w-9 items-center justify-center border border-line bg-surface text-ink-secondary active:scale-95 hover:text-ink cursor-pointer"
+            >
+              <Search className="h-4 w-4" aria-hidden="true" />
+            </button>
 
             {onOpenQuickAi && (
               <button
@@ -392,7 +573,7 @@ export function TopBar({ onOpenQuickAi }: { onOpenQuickAi?: () => void }) {
       {/* Mobile & Tablet: Fixed Thumb-Zone Bottom Tab Bar */}
       <nav
         aria-label="Mobile navigation"
-        className="pr-safe-bottom fixed bottom-0 left-0 right-0 z-40 border-t border-line bg-surface/95 backdrop-blur-md lg:hidden"
+        className="pr-safe-bottom fixed bottom-0 left-0 right-0 z-40 border-t border-line/70 bg-surface/85 backdrop-blur-xl lg:hidden"
       >
         <div className="mx-auto grid max-w-xl grid-cols-5 items-stretch px-1">
           {MOBILE_PRIMARY_TABS.map((id) => {
@@ -516,6 +697,12 @@ export function TopBar({ onOpenQuickAi }: { onOpenQuickAi?: () => void }) {
               {MOBILE_MORE_TABS.map((id) => {
                 const Icon = TAB_ICONS[id];
                 const active = activeTab === id;
+                const subtitle =
+                  id === 'ai'
+                    ? 'Assistant, YouTube, Notes & Local AI'
+                    : id === 'customize'
+                      ? 'Themes, tracks & setup card'
+                      : 'Active recall practice';
                 return (
                   <button
                     key={id}
@@ -525,18 +712,23 @@ export function TopBar({ onOpenQuickAi }: { onOpenQuickAi?: () => void }) {
                       setActiveTab(id);
                       setMoreOpen(false);
                     }}
-                    className={`flex min-h-[50px] w-full items-center justify-between px-4 text-left text-sm transition-colors cursor-pointer ${
+                    className={`flex min-h-[56px] w-full items-center justify-between px-4 py-2 text-left transition-colors cursor-pointer ${
                       active
                         ? 'bg-surface-muted font-semibold text-ink'
                         : 'bg-surface font-medium text-ink-secondary hover:bg-surface-muted/60 hover:text-ink'
                     }`}
                   >
-                    <span className="inline-flex items-center gap-3">
+                    <span className="inline-flex items-center gap-3 min-w-0">
                       <Icon className="h-[18px] w-[18px] shrink-0" aria-hidden="true" />
-                      <span>{getLabel(id)}</span>
+                      <span className="min-w-0">
+                        <span className="block text-sm leading-tight">{getLabel(id)}</span>
+                        <span className="block text-[11px] font-normal text-ink-muted truncate">
+                          {subtitle}
+                        </span>
+                      </span>
                     </span>
                     {active && (
-                      <span className="text-[11px] font-medium text-ink-muted">Active</span>
+                      <span className="shrink-0 text-[11px] font-medium text-ink-muted">Active</span>
                     )}
                   </button>
                 );
@@ -552,6 +744,40 @@ export function TopBar({ onOpenQuickAi }: { onOpenQuickAi?: () => void }) {
               >
                 <Upload className="h-[18px] w-[18px] shrink-0" aria-hidden="true" />
                 <span>Import Plan</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  updatePrivacyPrefs({ discreetMode: !discreet });
+                  setMoreOpen(false);
+                }}
+                className="flex min-h-[50px] w-full items-center gap-3 bg-surface px-4 text-left text-sm font-medium text-ink-secondary hover:bg-surface-muted/60 hover:text-ink cursor-pointer"
+              >
+                {discreet ? (
+                  <EyeOff className="h-[18px] w-[18px] shrink-0 text-primary" aria-hidden="true" />
+                ) : (
+                  <Eye className="h-[18px] w-[18px] shrink-0" aria-hidden="true" />
+                )}
+                <span>{discreet ? 'Turn Off Discreet Mode' : 'Discreet Mode (Blur Screen)'}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setMoreOpen(false);
+                  try {
+                    window.sessionStorage.setItem('pr-customize-section', 'privacy');
+                  } catch {
+                    // Ignore restricted storage
+                  }
+                  setActiveTab('customize');
+                  window.dispatchEvent(new Event('pr-customize-navigate'));
+                }}
+                className="flex min-h-[50px] w-full items-center gap-3 bg-surface px-4 text-left text-sm font-medium text-ink-secondary hover:bg-surface-muted/60 hover:text-ink cursor-pointer"
+              >
+                <ShieldCheck className="h-[18px] w-[18px] shrink-0" aria-hidden="true" />
+                <span>Privacy &amp; Security</span>
               </button>
 
               <button

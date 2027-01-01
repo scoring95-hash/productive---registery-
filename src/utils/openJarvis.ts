@@ -1,4 +1,4 @@
-export type AiProviderId = 'local-coach' | 'browser-edge' | 'openjarvis' | 'server-gemini';
+export type AiProviderId = 'local-coach' | 'browser-edge' | 'openjarvis';
 export type LnaSpace = 'loopback' | 'local' | 'public';
 export type LnaPermissionName = 'loopback-network' | 'local-network';
 export type LnaPermissionState = 'granted' | 'prompt' | 'denied';
@@ -32,9 +32,7 @@ export function loadOpenJarvisConfig(): OpenJarvisConfig {
     }
     const parsed = JSON.parse(raw) as Partial<OpenJarvisConfig>;
     const provider: AiProviderId =
-      parsed.provider === 'browser-edge' ||
-      parsed.provider === 'openjarvis' ||
-      parsed.provider === 'server-gemini'
+      parsed.provider === 'browser-edge' || parsed.provider === 'openjarvis'
         ? parsed.provider
         : 'local-coach';
     return {
@@ -179,6 +177,19 @@ export async function probeOpenJarvis(rawBaseUrl: string): Promise<OpenJarvisPro
       space,
       permissionState,
       error: 'Enter a valid URL such as http://127.0.0.1:8000 or http://127.0.0.1:11434.',
+    };
+  }
+
+  if (space === 'public') {
+    return {
+      ok: false,
+      service: 'Local Endpoint',
+      models: [],
+      latencyMs: 0,
+      space,
+      permissionState,
+      error:
+        'For your privacy, only local addresses (127.0.0.1, localhost, or your private LAN) are allowed.',
     };
   }
 

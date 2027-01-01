@@ -107,7 +107,7 @@ export function SimpleMarkdown({
           ? 'text-base font-bold text-ink mt-1'
           : level === 2
             ? 'text-sm font-bold text-ink mt-1'
-            : 'text-xs font-bold uppercase tracking-wide text-primary mt-1';
+            : 'text-[13px] font-semibold text-primary mt-1.5';
       blocks.push(
         <p key={`h-${idx}`} className={cls}>
           {renderInline(hMatch[2])}

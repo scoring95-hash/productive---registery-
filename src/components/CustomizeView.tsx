@@ -26,13 +26,27 @@ import {
   getExecutionBlocks,
   isSundayDate,
 } from '../utils/storage';
-import { THEMES, isDarkTheme, normalizeThemeId } from '../data/themes';
+import {
+  isDarkTheme,
+  loadSurfaceFinish,
+  normalizeThemeId,
+  saveSurfaceFinish,
+  SURFACE_FINISHES,
+  SurfaceFinish,
+  THEMES,
+} from '../data/themes';
 import { BlueprintCategory, WORKSPACE_BLUEPRINTS } from '../data/blueprints';
-import { recordProfileUsage } from '../utils/profilePrefs';
+import {
+  isQuickStartDismissed,
+  recordProfileUsage,
+  setQuickStartDismissed,
+} from '../utils/profilePrefs';
 import { BudgetBar24h } from './BudgetBar24h';
 import { ConfirmDialog } from './ConfirmDialog';
 import { NumberInput } from './NumberInput';
 import { PlanMetaBudgetPanel } from './PlanMetaBudgetPanel';
+import { MonthlyFilesPanel } from './MonthlyFilesPanel';
+import { PrivacySettingsPanel } from './PrivacySettingsPanel';
 
 type CustomizeSection =
   | 'all'
@@ -41,16 +55,20 @@ type CustomizeSection =
   | 'plan'
   | 'schedule'
   | 'labels'
+  | 'files'
+  | 'privacy'
   | 'data';
 
 const SECTION_TABS: { id: CustomizeSection; label: string }[] = [
-  { id: 'all', label: 'All' },
   { id: 'themes', label: 'Themes' },
   { id: 'profiles', label: 'Profiles' },
   { id: 'plan', label: 'Plan & Budget' },
   { id: 'schedule', label: 'Schedule & Blocks' },
   { id: 'labels', label: 'Modules & Labels' },
+  { id: 'files', label: 'Monthly Files' },
+  { id: 'privacy', label: 'Privacy' },
   { id: 'data', label: 'Roadmap & Data' },
+  { id: 'all', label: 'Show All' },
 ];
 
 const STATUS_OPTIONS: ChapterStatus[] = [
@@ -242,11 +260,72 @@ export function CustomizeView() {
     THEMES.find((t) => t.id === activeTheme)?.name || activeTheme;
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
-  const [section, setSection] = useState<CustomizeSection>('all');
+  const [section, setSection] = useState<CustomizeSection>(() => {
+    try {
+      const requested = window.sessionStorage.getItem('pr-customize-section');
+      if (requested) {
+        window.sessionStorage.removeItem('pr-customize-section');
+        if (
+          requested === 'themes' ||
+          requested === 'profiles' ||
+          requested === 'plan' ||
+          requested === 'schedule' ||
+          requested === 'labels' ||
+          requested === 'files' ||
+          requested === 'privacy' ||
+          requested === 'data'
+        ) {
+          return requested;
+        }
+      }
+    } catch {
+      // Ignore storage restrictions
+    }
+    return 'themes';
+  });
   const [confirmResetOpen, setConfirmResetOpen] = useState(false);
   const [pendingBlueprintId, setPendingBlueprintId] = useState<string | null>(null);
   const [blueprintCategory, setBlueprintCategory] = useState<'All' | BlueprintCategory>('All');
   const [importError, setImportError] = useState<string | null>(null);
+  const [showSetupCard, setShowSetupCard] = useState<boolean>(() => !isQuickStartDismissed());
+  const [surfaceFinish, setSurfaceFinish] = useState<SurfaceFinish>(() => loadSurfaceFinish());
+
+  useEffect(() => {
+    const sync = () => setShowSetupCard(!isQuickStartDismissed());
+    const syncFinish = () => setSurfaceFinish(loadSurfaceFinish());
+    const syncSection = () => {
+      try {
+        const requested = window.sessionStorage.getItem('pr-customize-section');
+        if (
+          requested === 'themes' ||
+          requested === 'profiles' ||
+          requested === 'plan' ||
+          requested === 'schedule' ||
+          requested === 'labels' ||
+          requested === 'files' ||
+          requested === 'privacy' ||
+          requested === 'data'
+        ) {
+          window.sessionStorage.removeItem('pr-customize-section');
+          setSection(requested);
+        }
+      } catch {
+        // Ignore restricted storage
+      }
+    };
+    window.addEventListener('pr-quick-start-updated', sync);
+    window.addEventListener('pr-finish-updated', syncFinish);
+    window.addEventListener('pr-customize-navigate', syncSection);
+    window.addEventListener('storage', sync);
+    window.addEventListener('storage', syncFinish);
+    return () => {
+      window.removeEventListener('pr-quick-start-updated', sync);
+      window.removeEventListener('pr-finish-updated', syncFinish);
+      window.removeEventListener('pr-customize-navigate', syncSection);
+      window.removeEventListener('storage', sync);
+      window.removeEventListener('storage', syncFinish);
+    };
+  }, []);
 
   // Add Roadmap Item form
   const [newSubject, setNewSubject] = useState<Subject>(ws.subjects[0] || 'General');
@@ -381,18 +460,18 @@ export function CustomizeView() {
   };
 
   return (
-    <div className="space-y-5 animate-soft-in">
+    <div className="space-y-6 animate-soft-in">
       {/* Header + Quick Section Filter */}
-      <section className="space-y-3.5">
+      <section className="space-y-4">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
           <div>
-            <h1 className="pr-heading text-2xl font-bold tracking-tight text-ink sm:text-[28px]">
+            <h1 className="pr-heading text-[26px] font-bold tracking-[-0.03em] text-ink sm:text-[32px]">
               {ws.navLabels.customize}
             </h1>
-            <p className="mt-0.5 text-xs text-ink-muted">
+            <p className="mt-1 text-xs text-ink-muted">
               {activeThemeName}
               {ws.profileTag ? ` · ${ws.profileTag}` : ''}
-              {` · ${WORKSPACE_BLUEPRINTS.length} starter profiles · Saved on this device`}
+              {` · ${WORKSPACE_BLUEPRINTS.length} starter tracks · Saved on this device`}
             </p>
           </div>
 
@@ -402,18 +481,18 @@ export function CustomizeView() {
             title={
               dark
                 ? `Shift back to ${returnLightName}`
-                : 'Shift directly to Soft Charcoal dark mode'
+                : 'Shift directly to Obsidian Gold dark mode'
             }
-            className="pr-pill inline-flex min-h-[38px] w-fit items-center gap-2 border border-line bg-surface px-3.5 py-1.5 text-xs font-medium text-ink transition-colors hover:border-line-strong hover:bg-surface-muted cursor-pointer"
+            className="pr-pill inline-flex min-h-[38px] w-fit items-center gap-2 border border-line bg-surface px-4 py-1.5 text-xs font-medium text-ink shadow-xs transition-colors hover:border-line-strong hover:bg-surface-muted cursor-pointer"
           >
             {dark ? (
               <>
-                <Sun className="h-3.5 w-3.5 text-ink-secondary" aria-hidden="true" />
+                <Sun className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
                 <span>Back to {returnLightName}</span>
               </>
             ) : (
               <>
-                <Moon className="h-3.5 w-3.5 text-ink-secondary" aria-hidden="true" />
+                <Moon className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
                 <span>Shift to Dark Mode</span>
               </>
             )}
@@ -424,7 +503,7 @@ export function CustomizeView() {
         <div
           role="tablist"
           aria-label="Customization sections"
-          className="pr-scroll-x flex items-center gap-1.5 pb-1"
+          className="pr-scroll-x inline-flex max-w-full items-center gap-0.5 rounded-full bg-surface-muted/85 p-1"
         >
           {SECTION_TABS.map((tab) => {
             const active = section === tab.id;
@@ -435,10 +514,10 @@ export function CustomizeView() {
                 role="tab"
                 aria-selected={active}
                 onClick={() => setSection(tab.id)}
-                className={`pr-pill min-h-[36px] shrink-0 px-3.5 py-1.5 text-xs font-medium whitespace-nowrap transition-colors cursor-pointer ${
+                className={`pr-pill min-h-[34px] shrink-0 px-3.5 py-1.5 text-xs whitespace-nowrap transition-all duration-150 cursor-pointer ${
                   active
-                    ? 'bg-primary font-semibold text-primary-ink'
-                    : 'border border-line bg-surface text-ink-secondary hover:border-line-strong hover:text-ink'
+                    ? 'bg-surface font-semibold text-ink shadow-xs'
+                    : 'font-medium text-ink-muted hover:text-ink'
                 }`}
               >
                 {tab.label}
@@ -450,29 +529,35 @@ export function CustomizeView() {
 
       {/* 1. Theme Gallery */}
       {show('themes') && (
-        <section className="pr-panel p-4 space-y-4 sm:p-6">
+        <section className="pr-panel p-4 space-y-5 sm:p-6">
           <div className="flex flex-wrap items-baseline justify-between gap-2">
             <div>
               <h2 className="pr-heading-sm text-base font-bold text-ink">Themes</h2>
               <p className="mt-0.5 text-xs text-ink-secondary">
-                Choose a theme, or click the active theme again to shift straight to dark mode and back.
+                Three light and three dark palettes tuned for calm, long sessions — click the active theme again to shift between light and dark.
               </p>
             </div>
-            <span className="text-xs font-medium text-ink-muted">
+            <span className="text-xs font-medium text-ink-muted tabular-nums">
               Active: <strong className="font-semibold text-ink">{activeThemeName}</strong>
+              <span aria-hidden="true"> · </span>
+              <span>{dark ? 'Dark' : 'Light'}</span>
             </span>
           </div>
 
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
             {THEMES.map((t) => {
               const selected = t.id === activeTheme;
+              const tileIsDark = isDarkTheme(t.id);
+              const p = t.preview;
               const toggleHint = selected
-                ? t.id === 'night'
+                ? tileIsDark
                   ? `Click for ${returnLightName}`
                   : 'Click for Dark'
                 : t.isDefault
                   ? 'Default'
-                  : null;
+                  : tileIsDark
+                    ? 'Dark'
+                    : 'Light';
               return (
                 <button
                   key={t.id}
@@ -481,51 +566,230 @@ export function CustomizeView() {
                   onClick={() => setTheme(t.id)}
                   title={
                     selected
-                      ? t.id === 'night'
+                      ? tileIsDark
                         ? `Shift back to ${returnLightName}`
-                        : 'Shift directly to Soft Charcoal dark mode'
+                        : 'Shift directly to Obsidian Gold dark mode'
                       : `Switch to ${t.name}`
                   }
-                  className={`pr-card p-4 text-left transition-all duration-150 hover:-translate-y-0.5 active:scale-[0.99] cursor-pointer ${
+                  className={`group flex flex-col overflow-hidden rounded-2xl p-0 text-left transition-all duration-200 hover:-translate-y-0.5 active:scale-[0.99] cursor-pointer ${
                     selected
-                      ? 'border-primary bg-primary-soft/55 shadow-sm'
-                      : 'bg-canvas/75 hover:border-line-strong hover:bg-surface'
+                      ? 'bg-surface ring-2 ring-primary shadow-md'
+                      : 'bg-surface ring-1 ring-line/75 hover:ring-line-strong hover:shadow-md'
                   }`}
                 >
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-1.5">
-                      {t.swatches.map((hex, i) => (
+                  {/* Miniature live workspace preview */}
+                  <div
+                    className="relative h-28 w-full overflow-hidden border-b p-3.5 transition-transform duration-300"
+                    style={{
+                      backgroundColor: p.canvas,
+                      backgroundImage: `radial-gradient(85% 95% at 10% 0%, ${p.ambient} 0%, transparent 72%)`,
+                      borderColor: p.border,
+                    }}
+                    aria-hidden="true"
+                  >
+                    <div className="flex h-full gap-2.5">
+                      {/* Mini sidebar rail */}
+                      <div
+                        className="flex w-8 shrink-0 flex-col items-center gap-1.5 rounded-lg border py-2"
+                        style={{
+                          backgroundColor: p.surface,
+                          borderColor: p.border,
+                        }}
+                      >
                         <span
-                          key={i}
-                          style={{ backgroundColor: hex }}
-                          className="h-4 w-4 rounded-full border border-line-strong/60"
-                          aria-hidden="true"
+                          className="h-2.5 w-2.5 rounded-full"
+                          style={{ backgroundColor: p.primary }}
                         />
-                      ))}
+                        <span
+                          className="h-1 w-4 rounded-full opacity-35"
+                          style={{ backgroundColor: p.ink }}
+                        />
+                        <span
+                          className="h-1 w-4 rounded-full opacity-20"
+                          style={{ backgroundColor: p.ink }}
+                        />
+                        <span
+                          className="mt-auto h-1 w-3 rounded-full"
+                          style={{ backgroundColor: p.accent }}
+                        />
+                      </div>
+
+                      {/* Mini main grid */}
+                      <div className="flex min-w-0 flex-1 flex-col gap-1.5">
+                        {/* Mini header bar */}
+                        <div className="flex items-center justify-between gap-2 px-0.5">
+                          <span
+                            className="h-1.5 w-14 rounded-full opacity-75"
+                            style={{ backgroundColor: p.ink }}
+                          />
+                          <div className="flex items-center gap-1">
+                            <span
+                              className="h-2 w-2 rounded-full"
+                              style={{ backgroundColor: p.primary }}
+                            />
+                            <span
+                              className="h-2 w-2 rounded-full"
+                              style={{ backgroundColor: p.accent }}
+                            />
+                          </div>
+                        </div>
+
+                        {/* Mini KPI row */}
+                        <div className="grid flex-1 grid-cols-3 gap-1.5">
+                          {/* Featured lacquered hero card */}
+                          <div
+                            className="flex flex-col justify-between rounded-lg p-2 shadow-xs"
+                            style={{
+                              backgroundImage: `linear-gradient(155deg, ${p.hero} 0%, ${p.heroEnd} 100%)`,
+                            }}
+                          >
+                            <span
+                              className="h-1 w-5 rounded-full opacity-55"
+                              style={{ backgroundColor: p.heroInk }}
+                            />
+                            <span
+                              className="h-2 w-7 rounded-full opacity-90"
+                              style={{ backgroundColor: p.heroInk }}
+                            />
+                          </div>
+
+                          {/* Mini porcelain cards */}
+                          <div
+                            className="col-span-2 flex flex-col justify-between rounded-lg border p-2"
+                            style={{
+                              backgroundColor: p.surface,
+                              borderColor: p.border,
+                            }}
+                          >
+                            <div className="flex items-center justify-between">
+                              <span
+                                className="h-1 w-9 rounded-full opacity-35"
+                                style={{ backgroundColor: p.ink }}
+                              />
+                              <span
+                                className="h-1.5 w-4 rounded-full"
+                                style={{ backgroundColor: p.accent }}
+                              />
+                            </div>
+                            <div className="space-y-1">
+                              <span
+                                className="block h-1.5 w-full rounded-full opacity-15"
+                                style={{ backgroundColor: p.ink }}
+                              />
+                              <span
+                                className="block h-1.5 w-3/4 rounded-full"
+                                style={{ backgroundColor: p.primary }}
+                              />
+                            </div>
+                          </div>
+                        </div>
+                      </div>
                     </div>
+
+                    {/* Selected check badge pinned softly inside preview */}
                     {selected && (
-                      <span className="inline-flex h-5 w-5 items-center justify-center rounded-full bg-primary text-primary-ink">
+                      <span className="absolute top-2.5 right-2.5 inline-flex h-5 w-5 items-center justify-center rounded-full bg-primary text-primary-ink shadow-sm ring-2 ring-surface">
                         <Check className="h-3 w-3" aria-hidden="true" />
                       </span>
                     )}
                   </div>
-                  <div className="mt-3 flex items-baseline justify-between gap-2">
-                    <p className="text-sm font-semibold text-ink">{t.name}</p>
-                    {toggleHint && (
-                      <span className="text-[11px] font-medium text-ink-muted whitespace-nowrap">
+
+                  {/* Theme details footer */}
+                  <div className="flex flex-1 flex-col gap-1.5 p-4">
+                    <div className="flex items-baseline justify-between gap-2">
+                      <p className="pr-heading text-[15px] font-semibold tracking-[-0.015em] text-ink">
+                        {t.name}
+                      </p>
+                      <span
+                        className={`text-[11px] font-medium whitespace-nowrap ${
+                          selected ? 'text-primary' : 'text-ink-muted'
+                        }`}
+                      >
                         {toggleHint}
                       </span>
-                    )}
+                    </div>
+
+                    <div className="flex items-center gap-2">
+                      <span className="flex items-center -space-x-1" aria-hidden="true">
+                        {t.swatches.map((hex, i) => (
+                          <span
+                            key={i}
+                            style={{ backgroundColor: hex }}
+                            className="h-3.5 w-3.5 rounded-full ring-2 ring-surface shadow-xs"
+                          />
+                        ))}
+                      </span>
+                      <span className="text-[11px] font-medium capitalize text-ink-muted">
+                        {t.mode.replace(/^(main|light|dark)\s*·\s*/i, '')}
+                      </span>
+                    </div>
+
+                    <p className="mt-0.5 text-xs leading-relaxed text-ink-secondary">
+                      {t.description}
+                    </p>
                   </div>
-                  <p className="mt-0.5 text-[11px] font-medium text-ink-muted capitalize">
-                    {t.mode}
-                  </p>
-                  <p className="mt-1 text-xs leading-relaxed text-ink-secondary">
-                    {t.description}
-                  </p>
                 </button>
               );
             })}
+          </div>
+
+          {/* Surface Finish & Active Palette Bar */}
+          <div className="flex flex-col gap-4 border-t border-line/70 pt-5 lg:flex-row lg:items-center lg:justify-between">
+            <div className="space-y-1.5">
+              <p className="text-xs font-semibold text-ink">Surface finish</p>
+              <div
+                className="inline-flex flex-wrap items-center gap-0.5 rounded-full bg-surface-muted/85 p-1"
+                role="group"
+                aria-label="Surface finish"
+              >
+                {SURFACE_FINISHES.map((item) => {
+                  const active = surfaceFinish === item.id;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      aria-pressed={active}
+                      onClick={() => {
+                        setSurfaceFinish(item.id);
+                        saveSurfaceFinish(item.id);
+                      }}
+                      title={item.hint}
+                      className={`pr-pill min-h-[32px] px-3.5 py-1 text-xs transition-all duration-150 cursor-pointer whitespace-nowrap ${
+                        active
+                          ? 'bg-surface font-semibold text-ink shadow-xs'
+                          : 'font-medium text-ink-muted hover:text-ink'
+                      }`}
+                    >
+                      {item.label}
+                    </button>
+                  );
+                })}
+              </div>
+              <p className="text-[11px] text-ink-muted">
+                {SURFACE_FINISHES.find((f) => f.id === surfaceFinish)?.hint}
+              </p>
+            </div>
+
+            {/* Active Palette Swatch Trio */}
+            <div className="flex flex-wrap items-center gap-3">
+              {(
+                [
+                  { label: 'Canvas', bg: 'var(--bg-canvas)' },
+                  { label: 'Surface', bg: 'var(--bg-surface)' },
+                  { label: 'Primary', bg: 'var(--accent-primary)' },
+                  { label: 'Accent', bg: 'var(--accent-boards)' },
+                ] as const
+              ).map((sw) => (
+                <div key={sw.label} className="flex items-center gap-2">
+                  <span
+                    className="h-6 w-6 rounded-lg border border-line-strong/60 shadow-xs"
+                    style={{ backgroundColor: sw.bg }}
+                    aria-hidden="true"
+                  />
+                  <span className="text-[11px] font-medium text-ink-muted">{sw.label}</span>
+                </div>
+              ))}
+            </div>
           </div>
         </section>
       )}
@@ -545,16 +809,16 @@ export function CustomizeView() {
                 Pick a clean template to match your track — JEE, NEET, pure Class 11–12 studies, university, work, or personal goals. All profiles start blank with your theme kept intact.
               </p>
             </div>
-            <div className="pr-scroll-x flex w-full max-w-full items-center gap-1.5 pb-0.5 sm:w-auto sm:shrink-0">
+            <div className="pr-scroll-x inline-flex w-fit max-w-full items-center gap-0.5 rounded-full bg-surface-muted/85 p-1 sm:shrink-0">
               {BLUEPRINT_CATEGORIES.map((cat) => (
                 <button
                   key={cat}
                   type="button"
                   onClick={() => setBlueprintCategory(cat)}
-                  className={`pr-pill min-h-[34px] shrink-0 px-3 py-1 text-xs font-medium whitespace-nowrap transition-colors cursor-pointer ${
+                  className={`pr-pill min-h-[30px] shrink-0 px-3 py-1 text-xs whitespace-nowrap transition-all cursor-pointer ${
                     blueprintCategory === cat
-                      ? 'bg-primary font-semibold text-primary-ink'
-                      : 'border border-line bg-canvas text-ink-secondary hover:border-line-strong hover:text-ink'
+                      ? 'bg-surface font-semibold text-ink shadow-xs'
+                      : 'font-medium text-ink-muted hover:text-ink'
                   }`}
                 >
                   {cat}
@@ -1196,11 +1460,42 @@ export function CustomizeView() {
                 </p>
               </div>
               <span className="text-xs font-medium tabular-nums text-ink-muted">
-                {enabledFeaturesCount} of {FEATURE_ITEMS.length} enabled
+                {enabledFeaturesCount + (showSetupCard ? 1 : 0)} of {FEATURE_ITEMS.length + 1} enabled
               </span>
             </div>
 
             <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
+              <label
+                className={`pr-card flex min-h-[60px] items-start gap-3 p-3.5 text-xs cursor-pointer transition-colors ${
+                  showSetupCard
+                    ? 'border-primary/45 bg-primary-soft/30'
+                    : 'bg-canvas/55 hover:border-line-strong'
+                }`}
+              >
+                <input
+                  type="checkbox"
+                  checked={showSetupCard}
+                  onChange={(e) => {
+                    const enabled = e.target.checked;
+                    setShowSetupCard(enabled);
+                    setQuickStartDismissed(!enabled);
+                    showToast(
+                      enabled
+                        ? 'Overview Setup Card is now visible.'
+                        : 'Overview Setup Card hidden.',
+                      'info'
+                    );
+                  }}
+                  className="mt-0.5 h-4 w-4 shrink-0 accent-primary"
+                />
+                <div>
+                  <p className="font-semibold text-ink">Overview Setup Card</p>
+                  <p className="mt-0.5 text-[11px] leading-relaxed text-ink-secondary">
+                    3-step starter card for tracks, plan import, and local AI pace check.
+                  </p>
+                </div>
+              </label>
+
               {FEATURE_ITEMS.map((item) => {
                 const enabled = ws.features[item.key];
                 return (
@@ -1407,6 +1702,16 @@ export function CustomizeView() {
             </div>
           </section>
         </>
+      )}
+
+      {/* 5b. Private Monthly Files Vault */}
+      {show('files') && <MonthlyFilesPanel />}
+
+      {/* 5c. Privacy & Security */}
+      {show('privacy') && (
+        <PrivacySettingsPanel
+          onLockNow={() => window.dispatchEvent(new Event('pr-lock-now'))}
+        />
       )}
 
       {/* 6. Roadmap Items, Milestones, Countdown Dates & Backups */}

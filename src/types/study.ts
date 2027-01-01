@@ -371,6 +371,7 @@ export interface CatchUpSnapshot {
   nextMoves: string[];
   riskAlerts: string[];
   metrics: CatchUpMetrics;
+  engineLabel?: string;
 }
 
 export type AiActionName =
@@ -445,6 +446,12 @@ export interface ScheduledDayTask {
   isRest?: boolean;
 }
 
+export interface MonthNote {
+  target1?: string;
+  target2?: string;
+  reflection?: string;
+}
+
 export interface StudyOSState {
   version: number;
   settings: StudySettings;
@@ -462,6 +469,7 @@ export interface StudyOSState {
   rechargeDates?: string[];
   habits?: HabitDef[];
   habitLogs?: Record<string, Record<string, HabitMark>>;
+  monthNotes?: Record<string, MonthNote>;
   weeklyPlans?: WeeklyPlanItem[];
   scheduledTasks?: ScheduledDayTask[];
 }

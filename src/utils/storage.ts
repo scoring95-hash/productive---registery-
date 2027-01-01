@@ -16,7 +16,7 @@ import {
   STORAGE_KEY,
   TIMER_STORAGE_KEY,
 } from '../data/defaults';
-import { normalizeThemeId } from '../data/themes';
+import { isDarkTheme, normalizeThemeId } from '../data/themes';
 
 export interface PersistedTimerState {
   dateKey: string;
@@ -467,10 +467,10 @@ export function normalizeState(parsed: StudyOSState): StudyOSState {
         const raw = parsed.settings?.lastLightTheme;
         if (raw) {
           const norm = normalizeThemeId(raw);
-          if (norm !== 'night') return norm;
+          if (!isDarkTheme(norm)) return norm;
         }
         const cur = normalizeThemeId(parsed.settings?.theme);
-        return cur !== 'night' ? cur : 'calm';
+        return !isDarkTheme(cur) ? cur : 'calm';
       })(),
       designPreset: 'simple-mono-v7',
       sleepHours:
@@ -716,6 +716,10 @@ export function normalizeState(parsed: StudyOSState): StudyOSState {
     habitLogs:
       parsed.habitLogs && typeof parsed.habitLogs === 'object'
         ? parsed.habitLogs
+        : {},
+    monthNotes:
+      parsed.monthNotes && typeof parsed.monthNotes === 'object'
+        ? parsed.monthNotes
         : {},
     weeklyPlans: Array.isArray(parsed.weeklyPlans)
       ? parsed.weeklyPlans.filter(

@@ -1,0 +1,864 @@
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  Download,
+  Eye,
+  EyeOff,
+  HardDrive,
+  Lock,
+  ShieldCheck,
+  Trash2,
+  Unlock,
+  Upload,
+  WifiOff,
+} from 'lucide-react';
+import { useStudy } from '../context/StudyContext';
+import {
+  AutoLockMinutes,
+  clearAiChatHistory,
+  clearAppPasscode,
+  clearCachedModelsData,
+  clearLocalNotesData,
+  clearMonthlyVaultFiles,
+  decryptWorkspaceBackup,
+  encryptWorkspaceBackup,
+  EncryptedWorkspaceBackup,
+  getAutoLockMinutes,
+  getLocalDataInventory,
+  getPrivacyPrefs,
+  hasAppPasscode,
+  isEncryptedWorkspaceBackup,
+  isWebCryptoAvailable,
+  LocalDataBucket,
+  MAX_IMPORT_BYTES,
+  PrivacyPrefs,
+  setAppPasscode,
+  setAutoLockMinutes,
+  stripDangerousKeys,
+  updatePrivacyPrefs,
+  verifyAppPasscode,
+  wipeAllLocalData,
+} from '../utils/privacyCrypto';
+import { formatBytes } from '../utils/monthlyArchive';
+import { ConfirmDialog } from './ConfirmDialog';
+
+interface PrivacySettingsPanelProps {
+  onLockNow?: () => void;
+}
+
+const AUTO_LOCK_OPTIONS: Array<{ value: AutoLockMinutes; label: string }> = [
+  { value: 0, label: 'Off' },
+  { value: 5, label: '5 min' },
+  { value: 15, label: '15 min' },
+  { value: 30, label: '30 min' },
+];
+
+export function PrivacySettingsPanel({ onLockNow }: PrivacySettingsPanelProps) {
+  const { state, importJsonState, resetAllData, showToast } = useStudy();
+  const [lockedEnabled, setLockedEnabled] = useState<boolean>(() => hasAppPasscode());
+  const [autoLockMin, setAutoLockMinState] = useState<AutoLockMinutes>(() => getAutoLockMinutes());
+  const [prefs, setPrefs] = useState<PrivacyPrefs>(() => getPrivacyPrefs());
+  const [cryptoOk] = useState<boolean>(() => isWebCryptoAvailable());
+
+  const [formOpen, setFormOpen] = useState(false);
+  const [currentPin, setCurrentPin] = useState('');
+  const [newPin, setNewPin] = useState('');
+  const [confirmPin, setConfirmPin] = useState('');
+  const [formError, setFormError] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+
+  const [removingPin, setRemovingPin] = useState(false);
+  const [removeCurrentPin, setRemoveCurrentPin] = useState('');
+
+  // Full-workspace encrypted backup (lives here in Privacy, NOT inside Monthly Files)
+  const [backupOpen, setBackupOpen] = useState(false);
+  const [backupPassphrase, setBackupPassphrase] = useState('');
+  const [backupBusy, setBackupBusy] = useState(false);
+  const [restoreEnvelope, setRestoreEnvelope] = useState<EncryptedWorkspaceBackup | null>(null);
+  const [restorePassphrase, setRestorePassphrase] = useState('');
+  const [backupError, setBackupError] = useState<string | null>(null);
+  const backupInputRef = useRef<HTMLInputElement | null>(null);
+
+  // Live Local Data Inspector
+  const [buckets, setBuckets] = useState<LocalDataBucket[]>([]);
+  const [loadingBuckets, setLoadingBuckets] = useState(true);
+  const [pendingClearBucket, setPendingClearBucket] = useState<LocalDataBucket | null>(null);
+  const [wipeOpen, setWipeOpen] = useState(false);
+
+  const refreshInventory = useCallback(async () => {
+    try {
+      const list = await getLocalDataInventory();
+      setBuckets(list);
+    } finally {
+      setLoadingBuckets(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void refreshInventory();
+  }, [refreshInventory]);
+
+  useEffect(() => {
+    const sync = () => {
+      setLockedEnabled(hasAppPasscode());
+      setAutoLockMinState(getAutoLockMinutes());
+      setPrefs(getPrivacyPrefs());
+    };
+    const syncData = () => {
+      void refreshInventory();
+    };
+    window.addEventListener('pr-privacy-lock-updated', sync);
+    window.addEventListener('pr-privacy-prefs-updated', sync);
+    window.addEventListener('pr-local-data-cleared', syncData);
+    window.addEventListener('storage', sync);
+    return () => {
+      window.removeEventListener('pr-privacy-lock-updated', sync);
+      window.removeEventListener('pr-privacy-prefs-updated', sync);
+      window.removeEventListener('pr-local-data-cleared', syncData);
+      window.removeEventListener('storage', sync);
+    };
+  }, [refreshInventory]);
+
+  const togglePref = (key: keyof PrivacyPrefs, messageOn: string, messageOff: string) => {
+    const next = updatePrivacyPrefs({ [key]: !prefs[key] });
+    setPrefs(next);
+    showToast(next[key] ? messageOn : messageOff, 'info');
+  };
+
+  const handleSavePasscode = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setFormError(null);
+
+    if (lockedEnabled) {
+      const ok = await verifyAppPasscode(currentPin);
+      if (!ok) {
+        setFormError('Your current passcode does not match.');
+        return;
+      }
+    }
+
+    if (newPin.trim().length < 4) {
+      setFormError('Use at least 4 characters for your passcode.');
+      return;
+    }
+    if (newPin !== confirmPin) {
+      setFormError('New passcodes do not match.');
+      return;
+    }
+
+    setSaving(true);
+    const res = await setAppPasscode(newPin, autoLockMin || 15);
+    setSaving(false);
+    if (!res.ok) {
+      setFormError(res.error || 'Could not save passcode.');
+      return;
+    }
+
+    setCurrentPin('');
+    setNewPin('');
+    setConfirmPin('');
+    setFormOpen(false);
+    showToast(lockedEnabled ? 'Passcode updated.' : 'Workspace lock enabled.', 'success');
+  };
+
+  const handleRemovePasscode = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setFormError(null);
+    const ok = await verifyAppPasscode(removeCurrentPin);
+    if (!ok) {
+      setFormError('Incorrect passcode.');
+      return;
+    }
+    clearAppPasscode();
+    updatePrivacyPrefs({ lockOnHide: false });
+    setRemoveCurrentPin('');
+    setRemovingPin(false);
+    showToast('Workspace lock turned off.', 'info');
+  };
+
+  const handleAutoLockChange = (minutes: AutoLockMinutes) => {
+    setAutoLockMinState(minutes);
+    if (lockedEnabled) {
+      setAutoLockMinutes(minutes);
+      showToast(
+        minutes === 0 ? 'Idle auto-lock turned off.' : `Auto-lock set to ${minutes} minutes.`,
+        'info'
+      );
+    }
+  };
+
+  const handleExportEncryptedBackup = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setBackupError(null);
+    if (backupPassphrase.trim().length < 6) {
+      setBackupError('Use at least 6 characters for your backup passphrase.');
+      return;
+    }
+    setBackupBusy(true);
+    try {
+      const envelope = await encryptWorkspaceBackup(state, backupPassphrase);
+      const blob = new Blob([JSON.stringify(envelope, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      const stamp = new Date().toISOString().slice(0, 10);
+      a.href = url;
+      a.download = `workspace-backup-${stamp}.locked.json`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+      setBackupPassphrase('');
+      setBackupOpen(false);
+      showToast('Saved password-protected workspace backup.', 'success');
+    } catch {
+      setBackupError('Could not protect this backup file.');
+    } finally {
+      setBackupBusy(false);
+    }
+  };
+
+  const handleBackupFileSelected = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setBackupError(null);
+    setRestoreEnvelope(null);
+    if (file.size > MAX_IMPORT_BYTES) {
+      setBackupError('Backup file is too large (maximum 10 MB).');
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      try {
+        const parsed = stripDangerousKeys(JSON.parse(String(reader.result || '')));
+        if (!isEncryptedWorkspaceBackup(parsed)) {
+          setBackupError('Select a password-protected workspace backup (.locked.json).');
+          return;
+        }
+        setRestoreEnvelope(parsed);
+        setRestorePassphrase('');
+      } catch {
+        setBackupError('Could not read that backup file.');
+      }
+    };
+    reader.readAsText(file);
+  };
+
+  const handleUnlockAndRestoreBackup = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!restoreEnvelope) return;
+    setBackupError(null);
+    setBackupBusy(true);
+    try {
+      const decrypted = await decryptWorkspaceBackup<unknown>(restoreEnvelope, restorePassphrase);
+      const result = importJsonState(JSON.stringify(decrypted));
+      if (!result.ok) {
+        setBackupError(result.error || 'Backup file could not be restored.');
+        return;
+      }
+      setRestoreEnvelope(null);
+      setRestorePassphrase('');
+      void refreshInventory();
+      showToast('Protected backup restored.', 'success');
+    } catch {
+      setBackupError('Incorrect passphrase — could not unlock that backup.');
+    } finally {
+      setBackupBusy(false);
+    }
+  };
+
+  const handleClearBucket = async (bucket: LocalDataBucket) => {
+    setPendingClearBucket(null);
+    if (bucket.id === 'workspace') {
+      resetAllData();
+      showToast('Workspace plan and logs reset to clean defaults.', 'info');
+    } else if (bucket.id === 'chats') {
+      clearAiChatHistory();
+      showToast('Assistant conversations cleared from this browser.', 'info');
+    } else if (bucket.id === 'notes') {
+      clearLocalNotesData();
+      showToast('Saved local notebook notes cleared.', 'info');
+    } else if (bucket.id === 'months') {
+      await clearMonthlyVaultFiles();
+      showToast('Saved monthly files removed from browser storage.', 'info');
+    } else if (bucket.id === 'models') {
+      await clearCachedModelsData();
+      showToast('Cached local AI model files cleared.', 'info');
+    }
+    await refreshInventory();
+  };
+
+  const handleWipeAll = async () => {
+    setWipeOpen(false);
+    await wipeAllLocalData();
+    resetAllData();
+    setLockedEnabled(false);
+    setAutoLockMinState(0);
+    setPrefs({ discreetMode: false, strictOffline: false, lockOnHide: false });
+    await refreshInventory();
+    showToast('All local data, notes, chats, monthly files, and passcode erased.', 'info');
+  };
+
+  const totalBytes = buckets.reduce((sum, b) => sum + b.bytes, 0);
+
+  return (
+    <section className="pr-panel p-5 sm:p-6 space-y-7">
+      {/* Header */}
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h2 className="pr-heading-sm flex items-center gap-2 text-base font-bold text-ink">
+            <ShieldCheck className="h-4 w-4 text-primary" aria-hidden="true" />
+            <span>Privacy &amp; Security</span>
+          </h2>
+          <p className="mt-1 max-w-2xl text-xs leading-relaxed text-ink-secondary">
+            Real controls for the entire app: mask your screen in public, lock the workspace automatically, block external connections, inspect stored data, and clear anything you choose.
+          </p>
+        </div>
+
+        {lockedEnabled && onLockNow && (
+          <button
+            type="button"
+            onClick={onLockNow}
+            className="pr-pill inline-flex min-h-[36px] items-center gap-1.5 border border-line bg-surface px-3.5 py-1.5 text-xs font-medium text-ink hover:border-line-strong hover:bg-surface-muted cursor-pointer"
+          >
+            <Lock className="h-3.5 w-3.5 text-ink-secondary" aria-hidden="true" />
+            <span>Lock Now</span>
+          </button>
+        )}
+      </div>
+
+      {/* Live Whole-App Privacy Controls */}
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+        <div className="flex items-start justify-between gap-4 rounded-2xl bg-surface-muted/40 p-4">
+          <div className="space-y-1">
+            <p className="flex items-center gap-1.5 text-xs font-semibold text-ink">
+              {prefs.discreetMode ? (
+                <EyeOff className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
+              ) : (
+                <Eye className="h-3.5 w-3.5 text-ink-secondary" aria-hidden="true" />
+              )}
+              <span>Discreet Mode (Alt+P)</span>
+            </p>
+            <p className="text-[11px] leading-relaxed text-ink-muted">
+              Softly blurs your plans, logs, numbers, and notes across the entire app on shared screens. Hover any area to peek.
+            </p>
+          </div>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={prefs.discreetMode}
+            onClick={() =>
+              togglePref(
+                'discreetMode',
+                'Discreet mode on — screen content blurred.',
+                'Discreet mode off.'
+              )
+            }
+            className={`relative mt-0.5 inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors cursor-pointer ${
+              prefs.discreetMode ? 'bg-primary' : 'bg-line-strong/70'
+            }`}
+          >
+            <span
+              className={`inline-block h-4 w-4 rounded-full bg-white shadow-xs transition-transform ${
+                prefs.discreetMode ? 'translate-x-6' : 'translate-x-1'
+              }`}
+            />
+          </button>
+        </div>
+
+        <div className="flex items-start justify-between gap-4 rounded-2xl bg-surface-muted/40 p-4">
+          <div className="space-y-1">
+            <p className="flex items-center gap-1.5 text-xs font-semibold text-ink">
+              <WifiOff
+                className={`h-3.5 w-3.5 ${prefs.strictOffline ? 'text-primary' : 'text-ink-secondary'}`}
+                aria-hidden="true"
+              />
+              <span>Strict Offline Shield</span>
+            </p>
+            <p className="text-[11px] leading-relaxed text-ink-muted">
+              Stops external YouTube thumbnails, video embeds, and remote model downloads so the app makes zero outside requests.
+            </p>
+          </div>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={prefs.strictOffline}
+            onClick={() =>
+              togglePref(
+                'strictOffline',
+                'Strict Offline Shield on — external requests blocked.',
+                'Strict Offline Shield off.'
+              )
+            }
+            className={`relative mt-0.5 inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors cursor-pointer ${
+              prefs.strictOffline ? 'bg-primary' : 'bg-line-strong/70'
+            }`}
+          >
+            <span
+              className={`inline-block h-4 w-4 rounded-full bg-white shadow-xs transition-transform ${
+                prefs.strictOffline ? 'translate-x-6' : 'translate-x-1'
+              }`}
+            />
+          </button>
+        </div>
+      </div>
+
+      {/* Workspace Passcode Lock */}
+      <div className="space-y-4 border-t border-line/60 pt-5">
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <div>
+            <h3 className="text-xs font-semibold text-ink">Workspace Passcode Lock</h3>
+            <p className="mt-0.5 text-[11px] text-ink-muted">
+              {lockedEnabled
+                ? 'Active — locks your whole app on reload, idle timer, or tab switch. Includes cooldown after 5 wrong tries.'
+                : 'Require a local passcode before anyone can view or edit your workspace on this device.'}
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {cryptoOk && (
+              <button
+                type="button"
+                onClick={() => {
+                  setFormError(null);
+                  setRemovingPin(false);
+                  setFormOpen((v) => !v);
+                }}
+                className="pr-pill inline-flex min-h-[36px] items-center gap-1.5 bg-primary px-4 py-1.5 text-xs font-semibold text-primary-ink hover:bg-primary-hover cursor-pointer"
+              >
+                <Lock className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>{lockedEnabled ? 'Change Passcode' : 'Set Passcode'}</span>
+              </button>
+            )}
+            {lockedEnabled && (
+              <button
+                type="button"
+                onClick={() => {
+                  setFormError(null);
+                  setFormOpen(false);
+                  setRemovingPin((v) => !v);
+                }}
+                className="pr-pill inline-flex min-h-[36px] items-center gap-1.5 border border-line bg-surface px-3.5 py-1.5 text-xs font-medium text-ink-secondary hover:text-ink cursor-pointer"
+              >
+                <Unlock className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Turn Off</span>
+              </button>
+            )}
+          </div>
+        </div>
+
+        {lockedEnabled && (
+          <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
+            <div className="flex flex-wrap items-center gap-3">
+              <span className="text-[11px] font-medium text-ink-secondary">
+                Auto-lock when idle:
+              </span>
+              <div
+                className="inline-flex items-center gap-0.5 rounded-full bg-surface-muted/85 p-0.5"
+                role="group"
+                aria-label="Auto-lock timer"
+              >
+                {AUTO_LOCK_OPTIONS.map((opt) => {
+                  const active = autoLockMin === opt.value;
+                  return (
+                    <button
+                      key={opt.value}
+                      type="button"
+                      aria-pressed={active}
+                      onClick={() => handleAutoLockChange(opt.value)}
+                      className={`pr-pill px-3 py-1 text-[11px] transition-all cursor-pointer ${
+                        active
+                          ? 'bg-surface font-semibold text-ink shadow-xs'
+                          : 'font-medium text-ink-muted hover:text-ink'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <label className="inline-flex items-center gap-2 text-[11px] font-medium text-ink-secondary cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={prefs.lockOnHide}
+                onChange={() =>
+                  togglePref(
+                    'lockOnHide',
+                    'App will lock whenever you switch tabs or minimize.',
+                    'Lock on tab switch turned off.'
+                  )
+                }
+                className="h-3.5 w-3.5 rounded accent-primary cursor-pointer"
+              />
+              <span>Lock immediately when switching tabs</span>
+            </label>
+          </div>
+        )}
+
+        {formOpen && (
+          <form
+            onSubmit={handleSavePasscode}
+            className="grid grid-cols-1 gap-2.5 rounded-2xl bg-surface-muted/45 p-4 sm:grid-cols-4 sm:items-end"
+          >
+            {lockedEnabled && (
+              <div className="space-y-1">
+                <label className="text-[11px] font-medium text-ink-secondary">
+                  Current passcode
+                </label>
+                <input
+                  type="password"
+                  required
+                  value={currentPin}
+                  onChange={(e) => setCurrentPin(e.target.value)}
+                  className="pr-control w-full px-3 py-2 text-xs text-ink"
+                />
+              </div>
+            )}
+            <div className="space-y-1">
+              <label className="text-[11px] font-medium text-ink-secondary">
+                New passcode (min 4)
+              </label>
+              <input
+                type="password"
+                required
+                minLength={4}
+                value={newPin}
+                onChange={(e) => setNewPin(e.target.value)}
+                className="pr-control w-full px-3 py-2 text-xs text-ink"
+              />
+            </div>
+            <div className="space-y-1">
+              <label className="text-[11px] font-medium text-ink-secondary">
+                Confirm passcode
+              </label>
+              <input
+                type="password"
+                required
+                minLength={4}
+                value={confirmPin}
+                onChange={(e) => setConfirmPin(e.target.value)}
+                className="pr-control w-full px-3 py-2 text-xs text-ink"
+              />
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="submit"
+                disabled={saving}
+                className="pr-pill flex-1 min-h-[36px] bg-primary px-3.5 py-2 text-xs font-semibold text-primary-ink hover:bg-primary-hover disabled:opacity-60 cursor-pointer"
+              >
+                {saving ? 'Saving…' : 'Save'}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setFormOpen(false);
+                  setFormError(null);
+                }}
+                className="pr-pill px-2.5 py-2 text-xs font-medium text-ink-muted hover:text-ink cursor-pointer"
+              >
+                Cancel
+              </button>
+            </div>
+          </form>
+        )}
+
+        {removingPin && (
+          <form
+            onSubmit={handleRemovePasscode}
+            className="flex flex-col gap-2.5 rounded-2xl bg-surface-muted/45 p-4 sm:flex-row sm:items-end"
+          >
+            <div className="flex-1 space-y-1">
+              <label className="text-[11px] font-medium text-ink-secondary">
+                Enter current passcode to turn off app lock
+              </label>
+              <input
+                type="password"
+                required
+                value={removeCurrentPin}
+                onChange={(e) => setRemoveCurrentPin(e.target.value)}
+                className="pr-control w-full px-3 py-2 text-xs text-ink"
+              />
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="submit"
+                className="pr-pill min-h-[36px] bg-alert px-4 py-2 text-xs font-semibold text-white cursor-pointer"
+              >
+                Turn Off Lock
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setRemovingPin(false);
+                  setFormError(null);
+                }}
+                className="pr-pill px-2.5 py-2 text-xs font-medium text-ink-muted hover:text-ink cursor-pointer"
+              >
+                Cancel
+              </button>
+            </div>
+          </form>
+        )}
+
+        {formError && (
+          <p role="alert" className="text-xs font-medium text-alert">
+            {formError}
+          </p>
+        )}
+      </div>
+
+      {/* Stored Data Inspector & Selective Clear */}
+      <div className="space-y-3 border-t border-line/60 pt-5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 className="flex items-center gap-1.5 text-xs font-semibold text-ink">
+              <HardDrive className="h-3.5 w-3.5 text-ink-secondary" aria-hidden="true" />
+              <span>Stored Data on This Device</span>
+            </h3>
+            <p className="mt-0.5 text-[11px] text-ink-muted">
+              Inspect exactly what lives in your browser and clear any category individually.
+            </p>
+          </div>
+          <span className="font-mono text-[11px] font-medium text-ink-muted tabular-nums">
+            Total · {formatBytes(totalBytes)}
+          </span>
+        </div>
+
+        {loadingBuckets ? (
+          <p className="text-xs text-ink-muted py-2">Inspecting local storage…</p>
+        ) : (
+          <ul className="divide-y divide-line/60 rounded-2xl bg-surface-muted/35 px-4">
+            {buckets.map((bucket) => (
+              <li
+                key={bucket.id}
+                className="flex flex-col gap-2 py-3 sm:flex-row sm:items-center sm:justify-between"
+              >
+                <div className="min-w-0">
+                  <p className="text-xs font-semibold text-ink">
+                    {bucket.label}
+                    <span className="ml-2 font-mono text-[11px] font-normal text-ink-muted tabular-nums">
+                      {formatBytes(bucket.bytes)}
+                    </span>
+                  </p>
+                  <p className="mt-0.5 text-[11px] text-ink-muted">{bucket.detail}</p>
+                </div>
+                <button
+                  type="button"
+                  disabled={bucket.bytes === 0 && bucket.count === 0}
+                  onClick={() => setPendingClearBucket(bucket)}
+                  className="pr-pill inline-flex shrink-0 items-center justify-center gap-1 px-3 py-1.5 text-[11px] font-medium text-ink-secondary transition-colors hover:bg-alert-soft hover:text-alert disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                >
+                  <Trash2 className="h-3 w-3" aria-hidden="true" />
+                  <span>{bucket.id === 'workspace' ? 'Reset' : 'Clear'}</span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+
+      {/* Password-Protected Full Workspace Backup */}
+      {cryptoOk && (
+        <div className="space-y-3 border-t border-line/60 pt-5">
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <div>
+              <h3 className="text-xs font-semibold text-ink">
+                Protected Full Backup
+              </h3>
+              <p className="mt-0.5 text-[11px] text-ink-muted">
+                Export or restore your entire workspace as one password-protected file stored only where you save it.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setBackupError(null);
+                  setRestoreEnvelope(null);
+                  setBackupOpen((v) => !v);
+                }}
+                className="pr-pill inline-flex min-h-[36px] items-center gap-1.5 border border-line bg-surface px-3.5 py-1.5 text-xs font-medium text-ink hover:border-line-strong hover:bg-surface-muted cursor-pointer"
+              >
+                <Download className="h-3.5 w-3.5 text-ink-secondary" aria-hidden="true" />
+                <span>Save Protected Backup</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setBackupError(null);
+                  setBackupOpen(false);
+                  backupInputRef.current?.click();
+                }}
+                className="pr-pill inline-flex min-h-[36px] items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-ink-secondary hover:bg-surface-muted hover:text-ink cursor-pointer"
+              >
+                <Upload className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Restore Backup</span>
+              </button>
+              <input
+                ref={backupInputRef}
+                type="file"
+                accept=".json,application/json"
+                onChange={handleBackupFileSelected}
+                className="hidden"
+                aria-hidden="true"
+              />
+            </div>
+          </div>
+
+          {backupOpen && (
+            <form
+              onSubmit={handleExportEncryptedBackup}
+              className="flex flex-col gap-2.5 rounded-2xl bg-surface-muted/45 p-4 sm:flex-row sm:items-end"
+            >
+              <div className="flex-1 space-y-1">
+                <label className="text-[11px] font-medium text-ink-secondary">
+                  Backup passphrase (min 6 characters — remember this to restore)
+                </label>
+                <input
+                  type="password"
+                  required
+                  minLength={6}
+                  value={backupPassphrase}
+                  onChange={(e) => setBackupPassphrase(e.target.value)}
+                  placeholder="Choose a strong passphrase"
+                  className="pr-control w-full px-3 py-2 text-xs text-ink"
+                />
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="submit"
+                  disabled={backupBusy}
+                  className="pr-pill min-h-[36px] bg-primary px-4 py-2 text-xs font-semibold text-primary-ink hover:bg-primary-hover disabled:opacity-60 cursor-pointer"
+                >
+                  {backupBusy ? 'Protecting…' : 'Download'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setBackupOpen(false);
+                    setBackupPassphrase('');
+                  }}
+                  className="pr-pill px-2.5 py-2 text-xs font-medium text-ink-muted hover:text-ink cursor-pointer"
+                >
+                  Cancel
+                </button>
+              </div>
+            </form>
+          )}
+
+          {restoreEnvelope && (
+            <form
+              onSubmit={handleUnlockAndRestoreBackup}
+              className="flex flex-col gap-2.5 rounded-2xl bg-surface-muted/45 p-4 sm:flex-row sm:items-end"
+            >
+              <div className="flex-1 space-y-1">
+                <label className="text-[11px] font-medium text-ink-secondary">
+                  Enter passphrase to unlock and restore this backup
+                </label>
+                <input
+                  type="password"
+                  autoFocus
+                  required
+                  value={restorePassphrase}
+                  onChange={(e) => setRestorePassphrase(e.target.value)}
+                  placeholder="Backup passphrase"
+                  className="pr-control w-full px-3 py-2 text-xs text-ink"
+                />
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="submit"
+                  disabled={backupBusy}
+                  className="pr-pill min-h-[36px] bg-primary px-4 py-2 text-xs font-semibold text-primary-ink hover:bg-primary-hover disabled:opacity-60 cursor-pointer"
+                >
+                  {backupBusy ? 'Restoring…' : 'Unlock & Restore'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setRestoreEnvelope(null);
+                    setRestorePassphrase('');
+                  }}
+                  className="pr-pill px-2.5 py-2 text-xs font-medium text-ink-muted hover:text-ink cursor-pointer"
+                >
+                  Cancel
+                </button>
+              </div>
+            </form>
+          )}
+
+          {backupError && (
+            <p role="alert" className="text-xs font-medium text-alert">
+              {backupError}
+            </p>
+          )}
+        </div>
+      )}
+
+      {/* Honest Safeguards Row */}
+      <div className="grid grid-cols-1 divide-y divide-line/60 rounded-2xl bg-surface-muted/35 sm:grid-cols-3 sm:divide-x sm:divide-y-0">
+        <div className="px-4 py-3">
+          <p className="text-xs font-semibold text-ink">No Accounts or Tracking</p>
+          <p className="mt-0.5 text-[11px] leading-relaxed text-ink-muted">
+            Zero cloud sync, zero analytics, and zero external font requests.
+          </p>
+        </div>
+        <div className="px-4 py-3">
+          <p className="text-xs font-semibold text-ink">Private AI Boundary</p>
+          <p className="mt-0.5 text-[11px] leading-relaxed text-ink-muted">
+            Local AI connections only talk to your own device or private home network.
+          </p>
+        </div>
+        <div className="px-4 py-3">
+          <p className="text-xs font-semibold text-ink">Safe Links &amp; Exports</p>
+          <p className="mt-0.5 text-[11px] leading-relaxed text-ink-muted">
+            External links are verified before opening and CSV exports neutralize formulas.
+          </p>
+        </div>
+      </div>
+
+      {/* Erase All Local Data */}
+      <div className="flex flex-col gap-3 border-t border-line/60 pt-5 sm:flex-row sm:items-center sm:justify-between">
+        <div>
+          <h3 className="text-xs font-semibold text-ink">Erase All Local Data</h3>
+          <p className="mt-0.5 text-[11px] text-ink-muted">
+            Permanently clears workspace state, chats, notes, cached models, passcode, and every saved monthly file in this browser.
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={() => setWipeOpen(true)}
+          className="pr-pill inline-flex min-h-[36px] shrink-0 items-center gap-1.5 border border-alert/40 bg-alert-soft/60 px-3.5 py-1.5 text-xs font-semibold text-alert hover:bg-alert-soft cursor-pointer"
+        >
+          <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+          <span>Erase Everything</span>
+        </button>
+      </div>
+
+      <ConfirmDialog
+        open={Boolean(pendingClearBucket)}
+        title={`Clear ${pendingClearBucket?.label || 'this data'}?`}
+        description={
+          pendingClearBucket?.id === 'workspace'
+            ? 'This resets your schedule, chapters, tests, habits, and settings to clean defaults. Other items like saved chats or monthly files remain untouched.'
+            : `This removes ${pendingClearBucket?.label?.toLowerCase() || 'this category'} from this browser only.`
+        }
+        confirmLabel={pendingClearBucket?.id === 'workspace' ? 'Reset Workspace' : 'Clear Data'}
+        onConfirm={() => {
+          if (pendingClearBucket) void handleClearBucket(pendingClearBucket);
+        }}
+        onCancel={() => setPendingClearBucket(null)}
+      />
+
+      <ConfirmDialog
+        open={wipeOpen}
+        title="Erase all local data?"
+        description="This permanently removes your workspace logs, habits, monthly files, chats, notes, cached models, and passcode from this browser. Save a backup first if you want to keep anything."
+        confirmLabel="Erase Everything"
+        onConfirm={() => void handleWipeAll()}
+        onCancel={() => setWipeOpen(false)}
+      />
+    </section>
+  );
+}

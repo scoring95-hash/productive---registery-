@@ -13,6 +13,7 @@ import {
   Plus,
   RotateCcw,
   SlidersHorizontal,
+  Sparkles,
   Trash2,
   X,
 } from 'lucide-react';
@@ -39,6 +40,8 @@ import { BudgetBar24h } from './BudgetBar24h';
 import { NumberInput } from './NumberInput';
 import { HabitChecklistPanel } from './HabitChecklistPanel';
 import { TodayScheduledTasks } from './TodayScheduledTasks';
+import { LocalAiStrip } from './LocalAiStrip';
+import { suggestTodayFocus, TodayFocusSuggestion } from '../utils/localAiAssist';
 
 function makeButtonLabel(label: string, fallback: string): string {
   const cleaned = label
@@ -84,14 +87,19 @@ export function TodayView() {
     updateSettings,
     updateWorkspace,
     updateFeatures,
+    addScheduledTask,
+    showToast,
   } = useStudy();
 
   const [editingBlocks, setEditingBlocks] = useState(false);
   const [addingBlock, setAddingBlock] = useState(false);
+  const [planView, setPlanView] = useState<'all' | 'blocks' | 'tasks'>('all');
   const [expandedBlockId, setExpandedBlockId] = useState<string | null>(null);
   const [optionsOpen, setOptionsOpen] = useState(false);
   const optionsMenuRef = useRef<HTMLDivElement | null>(null);
   const [budgetExpanded, setBudgetExpanded] = useState(false);
+  const [aiBusy, setAiBusy] = useState(false);
+  const [aiSuggestion, setAiSuggestion] = useState<TodayFocusSuggestion | null>(null);
 
   useEffect(() => {
     if (!optionsOpen) return;
@@ -294,31 +302,24 @@ export function TodayView() {
   const completedBlocksCount = orderedBlocks.filter(
     (b) => getBlockLog(activeLog, b.id).completed
   ).length;
+  const dateTasks = (state.scheduledTasks ?? []).filter((t) => t.date === selectedDate);
+  const doneDateTasksCount = dateTasks.filter((t) => t.done || t.isRest).length;
 
   return (
-    <div className="space-y-5 animate-soft-in">
+    <div className="space-y-6 animate-soft-in">
       {/* Status Header */}
-      <section className="flex flex-col gap-3 md:flex-row md:items-end md:justify-between">
+      <section className="flex flex-col gap-3.5 md:flex-row md:items-end md:justify-between">
         <div>
-          <p className="text-xs font-medium text-ink-muted">
-            {ws.subtitle} · Stage {state.settings.activePhase}
-            {state.settings.studentName && state.settings.studentName !== 'Independent Learner'
-              ? ` · ${state.settings.studentName}`
-              : ''}
-            {(state.rechargeDates ?? []).includes(selectedDate) && (
-              <span className="text-boards font-semibold"> · Recharge day ○</span>
-            )}
-          </p>
-          <div className="mt-0.5 flex flex-wrap items-center justify-between gap-2 sm:justify-start sm:gap-3">
-            <h1 className="pr-heading text-xl font-bold text-ink sm:text-2xl">
+          <div className="mt-0.5 flex flex-wrap items-center gap-3">
+            <h1 className="pr-heading text-[26px] font-bold tracking-[-0.03em] text-ink sm:text-[32px]">
               {selectedDate === todayKey ? 'Today’s Desk' : formatReadableDate(selectedDate)}
             </h1>
-            <div className="pr-pill inline-flex items-center border border-line bg-surface p-0.5">
+            <div className="pr-pill inline-flex items-center bg-surface-muted/80 p-0.5">
               <button
                 type="button"
                 onClick={() => setSelectedDate(shiftDateKey(selectedDate, -1))}
                 aria-label="Previous day"
-                className="inline-flex h-8 w-8 items-center justify-center rounded-full text-ink-secondary hover:bg-surface-muted hover:text-ink active:scale-95 cursor-pointer sm:h-7 sm:w-7"
+                className="inline-flex h-8 w-8 items-center justify-center rounded-full text-ink-secondary hover:bg-surface hover:text-ink active:scale-95 cursor-pointer sm:h-7 sm:w-7"
               >
                 <ChevronLeft className="h-4 w-4 sm:h-3.5 sm:w-3.5" />
               </button>
@@ -333,25 +334,31 @@ export function TodayView() {
                 type="button"
                 onClick={() => setSelectedDate(shiftDateKey(selectedDate, 1))}
                 aria-label="Next day"
-                className="inline-flex h-8 w-8 items-center justify-center rounded-full text-ink-secondary hover:bg-surface-muted hover:text-ink active:scale-95 cursor-pointer sm:h-7 sm:w-7"
+                className="inline-flex h-8 w-8 items-center justify-center rounded-full text-ink-secondary hover:bg-surface hover:text-ink active:scale-95 cursor-pointer sm:h-7 sm:w-7"
               >
                 <ChevronRight className="h-4 w-4 sm:h-3.5 sm:w-3.5" />
               </button>
             </div>
           </div>
+          <p className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-ink-muted">
+            <span
+              title={`Counts any day with ${streakRequiredBlocks === 1 ? '1 focus block' : `≥${streakRequiredBlocks} focus blocks`} done, ≥${state.settings.streakMinStudyMin}m logged, or your Light Day checklist`}
+              className="tabular-nums font-medium text-ink-secondary"
+            >
+              {streak}-day streak
+            </span>
+            {ws.profileTag && <span>· {ws.profileTag}</span>}
+            {state.settings.studentName && state.settings.studentName !== 'Independent Learner' && (
+              <span>· {state.settings.studentName}</span>
+            )}
+            {(state.rechargeDates ?? []).includes(selectedDate) && (
+              <span className="font-semibold text-boards">· Recharge day</span>
+            )}
+          </p>
         </div>
 
-        {/* Minimal Streak + Active Modes + Compact Options Menu */}
+        {/* Active Modes + AI Plan + Options Menu */}
         <div className="relative flex flex-wrap items-center gap-2">
-          <div
-            title={`Counts any day with ${streakRequiredBlocks === 1 ? '1 focus block' : `≥${streakRequiredBlocks} focus blocks`} done, ≥${state.settings.streakMinStudyMin}m logged, or your Light Day checklist`}
-            className="pr-pill inline-flex items-center gap-1.5 border border-line bg-surface px-3.5 py-1.5 text-xs text-ink"
-          >
-            <span className="text-ink-muted">Streak</span>
-            <strong className="font-mono tabular-nums text-ink">
-              {streak}d
-            </strong>
-          </div>
 
           {showSundayMode && features.showSundayReset && (
             <button
@@ -375,15 +382,33 @@ export function TodayView() {
             </button>
           )}
 
+          <button
+            type="button"
+            disabled={aiBusy}
+            onClick={async () => {
+              setAiBusy(true);
+              try {
+                const res = await suggestTodayFocus(state, selectedDate);
+                setAiSuggestion(res);
+              } finally {
+                setAiBusy(false);
+              }
+            }}
+            className="pr-pill inline-flex min-h-[36px] items-center gap-1.5 bg-primary px-4 py-1.5 text-xs font-semibold text-primary-ink shadow-xs hover:bg-primary-hover disabled:opacity-60 transition-colors cursor-pointer whitespace-nowrap"
+          >
+            <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>{aiBusy ? 'Thinking…' : 'AI Plan'}</span>
+          </button>
+
           <div ref={optionsMenuRef} className="relative">
             <button
               type="button"
               onClick={() => setOptionsOpen((v) => !v)}
               aria-expanded={optionsOpen}
-              className={`pr-pill inline-flex items-center gap-1.5 border px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer ${
+              className={`pr-pill inline-flex min-h-[36px] items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium transition-colors cursor-pointer ${
                 optionsOpen
-                  ? 'border-primary bg-primary text-primary-ink'
-                  : 'border-line bg-surface text-ink-secondary hover:border-line-strong hover:text-ink'
+                  ? 'bg-surface-muted text-ink font-semibold'
+                  : 'text-ink-secondary hover:bg-surface-muted/75 hover:text-ink'
               }`}
             >
               <SlidersHorizontal className="h-3.5 w-3.5" aria-hidden="true" />
@@ -434,6 +459,35 @@ export function TodayView() {
           </div>
         </div>
       </section>
+
+      {aiSuggestion && (
+        <LocalAiStrip
+          headline={aiSuggestion.headline}
+          bullets={aiSuggestion.bullets}
+          engineLabel={aiSuggestion.engineLabel}
+          onDismiss={() => setAiSuggestion(null)}
+          onOpenAiTab={() => setActiveTab('ai')}
+          primaryAction={
+            aiSuggestion.suggestedTask
+              ? {
+                  label: `Add "${aiSuggestion.suggestedTask.title.slice(0, 26)}${aiSuggestion.suggestedTask.title.length > 26 ? '…' : ''}"`,
+                  onClick: () => {
+                    const t = aiSuggestion.suggestedTask!;
+                    addScheduledTask({
+                      date: selectedDate,
+                      slot: t.slot,
+                      title: t.title,
+                      hours: t.hours,
+                      done: false,
+                    });
+                    showToast('Added to Today’s Plan.', 'success');
+                    setAiSuggestion(null);
+                  },
+                }
+              : undefined
+          }
+        />
+      )}
 
       {/* 4-Card Discipline Strip */}
       {features.showPeosStrip && (
@@ -549,7 +603,7 @@ export function TodayView() {
               return (
                 <label
                   key={task.id}
-                  className="pr-card flex min-h-[44px] items-center justify-between gap-2.5 bg-canvas/70 px-3 py-2 text-xs cursor-pointer hover:border-line-strong"
+                  className="flex min-h-[44px] items-center justify-between gap-2.5 rounded-xl bg-surface/85 px-3.5 py-2.5 text-xs shadow-sm transition-colors cursor-pointer hover:bg-surface"
                 >
                   <span className="flex items-center gap-2.5">
                     <input
@@ -581,7 +635,7 @@ export function TodayView() {
         {/* Left Panel: Weekly Reset + Daily Execution Blocks + 14-Day Heatmap */}
         <section className="pr-panel p-5 space-y-4">
           {showSundayMode && (
-            <div className="pr-card border-boards/45 bg-boards-soft p-3 space-y-2">
+            <div className="rounded-2xl bg-boards-soft/75 p-4 space-y-3">
               <div className="flex flex-wrap items-baseline justify-between gap-2">
                 <div className="flex flex-wrap items-baseline gap-2">
                   <h2 className="pr-heading-sm text-xs font-bold text-boards">
@@ -623,7 +677,7 @@ export function TodayView() {
                   return (
                     <label
                       key={item.key}
-                      className="pr-card flex items-start gap-2.5 bg-canvas/60 px-2.5 py-2 text-xs cursor-pointer hover:border-line-strong"
+                      className="flex items-start gap-2.5 rounded-xl bg-surface/85 px-3 py-2.5 text-xs shadow-sm transition-colors cursor-pointer hover:bg-surface"
                     >
                       <input
                         type="checkbox"
@@ -648,82 +702,125 @@ export function TodayView() {
             </div>
           )}
 
-          <div className="flex flex-wrap items-center justify-between gap-2 pb-1">
-            <div className="flex flex-wrap items-baseline gap-2.5">
-              <h2 className="pr-heading-sm text-[15px] font-bold text-ink">
-                Daily Blocks
-              </h2>
-              <span className="text-xs text-ink-muted tabular-nums">
-                {completedBlocksCount}/{orderedBlocks.length} done ·{' '}
-                {formatMinutesAsClock(dayTotals.totalStudyMin)}
-              </span>
+          <div className="space-y-3 pb-1">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-baseline gap-2.5">
+                <h2 className="pr-heading-sm text-base font-bold text-ink">
+                  Today’s Plan
+                </h2>
+                <span className="text-xs text-ink-muted tabular-nums">
+                  {completedBlocksCount}/{orderedBlocks.length} blocks
+                  {dateTasks.length > 0 ? ` · ${doneDateTasksCount}/${dateTasks.length} tasks` : ''}
+                  {' · '}
+                  {formatMinutesAsClock(dayTotals.totalStudyMin)}
+                </span>
+              </div>
+
+              <div className="flex items-center gap-1.5">
+                {planView !== 'tasks' && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditingBlocks((v) => !v);
+                        setConfirmDeleteId(null);
+                      }}
+                      aria-expanded={editingBlocks}
+                      aria-label={editingBlocks ? 'Finish editing blocks' : 'Edit blocks'}
+                      title={editingBlocks ? 'Done editing' : 'Edit, reorder, or remove blocks'}
+                      className={`inline-flex h-9 w-9 items-center justify-center rounded-full transition-colors cursor-pointer sm:h-8 sm:w-8 ${
+                        editingBlocks
+                          ? 'bg-primary text-primary-ink'
+                          : 'text-ink-muted hover:bg-surface-muted hover:text-ink'
+                      }`}
+                    >
+                      {editingBlocks ? (
+                        <Check className="h-3.5 w-3.5" aria-hidden="true" />
+                      ) : (
+                        <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
+                      )}
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAddingBlock((v) => !v);
+                        setConfirmDeleteId(null);
+                      }}
+                      aria-expanded={addingBlock}
+                      className="pr-pill inline-flex min-h-[34px] items-center gap-1 bg-surface-muted px-3 py-1 text-xs font-semibold text-ink transition-colors hover:bg-primary hover:text-primary-ink cursor-pointer whitespace-nowrap"
+                    >
+                      {addingBlock ? (
+                        <>
+                          <X className="h-3.5 w-3.5" aria-hidden="true" /> Cancel
+                        </>
+                      ) : (
+                        <>
+                          <Plus className="h-3.5 w-3.5" aria-hidden="true" /> Add block
+                        </>
+                      )}
+                    </button>
+                  </>
+                )}
+              </div>
             </div>
 
-            <div className="flex items-center gap-1">
-              <button
-                type="button"
-                onClick={() => {
-                  setEditingBlocks((v) => !v);
-                  setConfirmDeleteId(null);
-                }}
-                aria-expanded={editingBlocks}
-                aria-label={editingBlocks ? 'Finish editing blocks' : 'Edit blocks'}
-                title={editingBlocks ? 'Done editing' : 'Edit, reorder, or remove blocks'}
-                className={`rounded-full p-2 transition-colors cursor-pointer ${
-                  editingBlocks
-                    ? 'bg-primary text-primary-ink'
-                    : 'text-ink-muted hover:bg-surface-muted hover:text-ink'
-                }`}
-              >
-                {editingBlocks ? (
-                  <Check className="h-3.5 w-3.5" aria-hidden="true" />
-                ) : (
-                  <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
-                )}
-              </button>
-
-              <button
-                type="button"
-                onClick={() => {
-                  setAddingBlock((v) => !v);
-                  setConfirmDeleteId(null);
-                }}
-                aria-expanded={addingBlock}
-                className="pr-pill inline-flex items-center gap-1 bg-surface-muted px-3 py-1.5 text-xs font-semibold text-ink transition-colors hover:bg-primary hover:text-primary-ink cursor-pointer"
-              >
-                {addingBlock ? (
-                  <>
-                    <X className="h-3.5 w-3.5" aria-hidden="true" /> Cancel
-                  </>
-                ) : (
-                  <>
-                    <Plus className="h-3.5 w-3.5" aria-hidden="true" /> Add
-                  </>
-                )}
-              </button>
+            {/* Quiet All / Blocks / Tasks switcher */}
+            <div
+              className="inline-flex items-center gap-0.5 rounded-full bg-surface-muted/85 p-0.5"
+              role="group"
+              aria-label="Daily plan view"
+            >
+              {(
+                [
+                  { id: 'all', label: 'All' },
+                  { id: 'blocks', label: `Blocks (${orderedBlocks.length})` },
+                  { id: 'tasks', label: `Tasks (${dateTasks.length})` },
+                ] as const
+              ).map((tab) => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  aria-pressed={planView === tab.id}
+                  onClick={() => {
+                    setPlanView(tab.id);
+                    if (tab.id === 'tasks') {
+                      setEditingBlocks(false);
+                      setAddingBlock(false);
+                    }
+                  }}
+                  className={`pr-pill min-h-[30px] px-3 py-1 text-xs transition-all cursor-pointer whitespace-nowrap ${
+                    planView === tab.id
+                      ? 'bg-surface text-ink font-semibold shadow-xs'
+                      : 'font-medium text-ink-muted hover:text-ink'
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              ))}
             </div>
           </div>
 
           {addingBlock && (
             <form
               onSubmit={handleCreateBlock}
-              className="pr-card border-primary/40 bg-primary-soft/25 p-3.5 space-y-3 animate-soft-in"
+              className="rounded-2xl bg-surface-muted/50 p-4 space-y-3 animate-soft-in"
             >
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <p className="text-xs font-bold text-ink">
+                <p className="text-xs font-semibold text-ink">
                   Add a new block to your daily plan
                 </p>
-                <div className="inline-flex border border-line bg-surface pr-btn-radius overflow-hidden">
+                <div className="inline-flex items-center gap-0.5 rounded-full bg-surface/80 p-0.5">
                   <button
                     type="button"
                     onClick={() => {
                       setNewBlockIsRecovery(false);
                       if (newBlockHours < 0.5) setNewBlockHours(1);
                     }}
-                    className={`px-2.5 py-1 text-xs font-medium cursor-pointer ${
+                    className={`pr-pill px-3 py-1 text-xs transition-all cursor-pointer ${
                       !newBlockIsRecovery
-                        ? 'bg-primary text-primary-ink'
-                        : 'text-ink-secondary hover:text-ink'
+                        ? 'bg-ink text-surface font-semibold shadow-xs'
+                        : 'text-ink-muted hover:text-ink'
                     }`}
                   >
                     Focus
@@ -734,10 +831,10 @@ export function TodayView() {
                       setNewBlockIsRecovery(true);
                       if (newBlockHours > 1) setNewBlockHours(0.5);
                     }}
-                    className={`px-2.5 py-1 text-xs font-medium cursor-pointer ${
+                    className={`pr-pill px-3 py-1 text-xs transition-all cursor-pointer ${
                       newBlockIsRecovery
-                        ? 'bg-recovery text-recovery-ink'
-                        : 'text-ink-secondary hover:text-ink'
+                        ? 'bg-recovery text-recovery-ink font-semibold shadow-xs'
+                        : 'text-ink-muted hover:text-ink'
                     }`}
                   >
                     Break / Rest
@@ -850,7 +947,7 @@ export function TodayView() {
             </p>
           )}
 
-          <div className="divide-y divide-line/80">
+          <div className={planView === 'tasks' ? 'hidden' : 'divide-y divide-line/80'}>
             {orderedBlocks.map((meta, idx) => {
               const block = getBlockLog(activeLog, meta.id);
               const isTimerForThis =
@@ -1220,6 +1317,8 @@ export function TodayView() {
               );
             })}
           </div>
+
+          {planView !== 'blocks' && <TodayScheduledTasks embedded />}
 
           {/* 14-Day Consistency Strip (capsule calendar strip inspired by Skillset) */}
           <div className="border-t border-line pt-4 space-y-2.5">
@@ -1924,11 +2023,8 @@ export function TodayView() {
         )}
       </div>
 
-      {/* Scheduled Sprint Tasks (with Recharge Day toggle) & 7-Day Habit Matrix */}
-      <div className="grid grid-cols-1 gap-5 items-start xl:grid-cols-[0.88fr_1.42fr]">
-        <TodayScheduledTasks />
-        <HabitChecklistPanel />
-      </div>
+      {/* Daily Habits (full clean row — Scheduled Tasks now live inside Today's Plan above) */}
+      <HabitChecklistPanel />
     </div>
   );
 }

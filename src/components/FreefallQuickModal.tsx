@@ -3,6 +3,7 @@ import {
   ArrowRight,
   Check,
   CheckCircle2,
+  Cpu,
   Loader2,
   Mic,
   MicOff,
@@ -17,10 +18,11 @@ import {
   loadAiThreads,
   saveAiThreads,
 } from '../utils/aiChatStorage';
-import { loadOpenJarvisConfig, sendOpenJarvisChat } from '../utils/openJarvis';
+import { getActiveAiInfo } from '../utils/localCatchUp';
+import { loadOpenJarvisConfig, saveOpenJarvisConfig, sendOpenJarvisChat } from '../utils/openJarvis';
 import { runLocalCoach } from '../utils/localCoach';
 import { loadLocalCustomNotes } from '../utils/notebookEngine';
-import { streamWebEdgeChat } from '../utils/webEdgeAI';
+import { streamWebEdgeChat, subscribeWebEdge } from '../utils/webEdgeAI';
 import { SimpleMarkdown } from './SimpleMarkdown';
 import {
   getSpeechRecognitionCtor,
@@ -32,6 +34,12 @@ interface FreefallQuickModalProps {
   open: boolean;
   onClose: () => void;
 }
+
+const QUICK_PROMPTS = [
+  'Plan my day calmly',
+  'Quiz me on weak topics',
+  'Check what needs attention',
+];
 
 export function FreefallQuickModal({ open, onClose }: FreefallQuickModalProps) {
   const {
@@ -48,20 +56,36 @@ export function FreefallQuickModal({ open, onClose }: FreefallQuickModalProps) {
   const abortRef = useRef<AbortController | null>(null);
 
   const [prompt, setPrompt] = useState('');
+  const [lastPrompt, setLastPrompt] = useState('');
   const [busy, setBusy] = useState(false);
   const [listening, setListening] = useState(false);
   const [reply, setReply] = useState<string | null>(null);
+  const [replyEngine, setReplyEngine] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [actions, setActions] = useState<AiProposedAction[]>([]);
+  const [activeAi, setActiveAi] = useState(() => getActiveAiInfo());
 
   const ws = state.settings.workspace;
   const aiLabel = ws.navLabels.ai || 'AI';
   const workspaceContext = useCompactAiContext();
 
   useEffect(() => {
+    const sync = () => setActiveAi(getActiveAiInfo());
+    const unsub = subscribeWebEdge(sync);
+    window.addEventListener('pr-openjarvis-config-updated', sync);
+    window.addEventListener('storage', sync);
+    return () => {
+      unsub();
+      window.removeEventListener('pr-openjarvis-config-updated', sync);
+      window.removeEventListener('storage', sync);
+    };
+  }, []);
+
+  useEffect(() => {
     const dialog = dialogRef.current;
     if (!dialog) return;
     if (open && !dialog.open) {
+      setActiveAi(getActiveAiInfo());
       dialog.showModal();
       window.setTimeout(() => inputRef.current?.focus(), 40);
     } else if (!open && dialog.open) {
@@ -119,14 +143,15 @@ export function FreefallQuickModal({ open, onClose }: FreefallQuickModalProps) {
     }
   };
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const text = prompt.trim();
+  const runPrompt = async (rawText: string, forceProvider?: 'local-coach') => {
+    const text = rawText.trim();
     if (!text || busy) return;
     setBusy(true);
     setError(null);
     setReply(null);
+    setReplyEngine(null);
     setActions([]);
+    setLastPrompt(text);
 
     abortRef.current?.abort();
     const controller = new AbortController();
@@ -137,11 +162,12 @@ export function FreefallQuickModal({ open, onClose }: FreefallQuickModalProps) {
       const activeThread = threads[0];
       const history = (activeThread?.messages ?? []).slice(-8);
       const ojConfig = loadOpenJarvisConfig();
+      const provider = forceProvider || ojConfig.provider;
       let replyText = 'Done.';
       let proposed: AiProposedAction[] = [];
       let sources: Array<{ url: string; title?: string }> = [];
 
-      if (ojConfig.provider === 'local-coach') {
+      if (provider === 'local-coach') {
         const res = runLocalCoach({
           prompt: text,
           mode: 'general',
@@ -151,19 +177,21 @@ export function FreefallQuickModal({ open, onClose }: FreefallQuickModalProps) {
         });
         replyText = res.reply;
         proposed = res.actions;
-      } else if (ojConfig.provider === 'browser-edge') {
+        setReplyEngine('Local Coach');
+      } else if (provider === 'browser-edge') {
         const res = await streamWebEdgeChat({
-          systemPrompt: `You are Gemma running on-device inside Productive Registry. Be concise and practical. Context: ${JSON.stringify(workspaceContext).slice(0, 2200)}`,
+          systemPrompt: `You are an on-device assistant inside Productive Registry. Be concise and practical. Context: ${JSON.stringify(workspaceContext).slice(0, 2200)}`,
           history: history.map((m) => ({ role: m.role, content: m.content })),
           prompt: text,
           signal: controller.signal,
         });
         replyText = res.reply;
-      } else if (ojConfig.provider === 'openjarvis') {
+        setReplyEngine('On-Device AI');
+      } else if (provider === 'openjarvis') {
         const res = await sendOpenJarvisChat({
           baseUrl: ojConfig.baseUrl,
           model: ojConfig.model,
-          systemPrompt: `You are OpenJarvis, a local-first assistant inside Productive Registry. Be concise and practical. Workspace context JSON: ${JSON.stringify(workspaceContext).slice(0, 6000)}`,
+          systemPrompt: `You are a local assistant inside Productive Registry. Be concise and practical. Workspace context JSON: ${JSON.stringify(workspaceContext).slice(0, 6000)}`,
           messages: [
             ...history.map((m) => ({ role: m.role, content: m.content })),
             { role: 'user', content: text },
@@ -171,33 +199,18 @@ export function FreefallQuickModal({ open, onClose }: FreefallQuickModalProps) {
           signal: controller.signal,
         });
         replyText = res.reply;
+        setReplyEngine('Local Server');
       } else {
-        const resp = await fetch('/api/ai/chat', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          signal: controller.signal,
-          body: JSON.stringify({
-            message: text,
-            assistantMode: 'general',
-            history: history.map((m) => ({ role: m.role, content: m.content })),
-            workspaceContext,
-            dryRun: false,
-          }),
+        const res = runLocalCoach({
+          prompt: text,
+          mode: 'general',
+          state,
+          selectedDate,
+          localNotes: loadLocalCustomNotes(),
         });
-        const contentType = resp.headers.get('content-type') || '';
-        const data = contentType.includes('application/json') ? await resp.json() : null;
-        if (!resp.ok || !data) {
-          throw new Error(
-            data?.error ||
-              'Cloud Gemini is not set up on this host. Switch to Local Coach (instant & free) inside the AI tab.'
-          );
-        }
-
-        proposed = Array.isArray(data.proposedActions)
-          ? data.proposedActions.map((a: AiProposedAction) => ({ ...a, status: 'pending' }))
-          : [];
-        replyText = data.reply || 'Done.';
-        sources = Array.isArray(data.sources) ? data.sources : [];
+        replyText = res.reply;
+        proposed = res.actions;
+        setReplyEngine('Local Coach');
       }
 
       setReply(replyText);
@@ -217,7 +230,7 @@ export function FreefallQuickModal({ open, onClose }: FreefallQuickModalProps) {
                 {
                   id: `a-${Date.now() + 1}`,
                   role: 'assistant' as const,
-                  provider: ojConfig.provider,
+                  provider,
                   content: replyText,
                   actions: proposed,
                   sources,
@@ -234,6 +247,22 @@ export function FreefallQuickModal({ open, onClose }: FreefallQuickModalProps) {
     } finally {
       if (abortRef.current === controller) abortRef.current = null;
       setBusy(false);
+    }
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await runPrompt(prompt);
+  };
+
+  const handleSwitchToLocalCoach = () => {
+    const cfg = loadOpenJarvisConfig();
+    saveOpenJarvisConfig({ ...cfg, provider: 'local-coach' });
+    setActiveAi(getActiveAiInfo());
+    if (lastPrompt) {
+      void runPrompt(lastPrompt, 'local-coach');
+    } else {
+      setError(null);
     }
   };
 
@@ -260,22 +289,26 @@ export function FreefallQuickModal({ open, onClose }: FreefallQuickModalProps) {
         if (e.target === dialogRef.current) onClose();
       }}
     >
-      <div className="pr-panel p-4 sm:p-5 space-y-3">
+      <div className="pr-panel p-4 sm:p-5 space-y-3.5">
         <div className="mx-auto -mt-1 mb-1 h-1.5 w-10 rounded-full bg-line-strong sm:hidden" aria-hidden="true" />
-        <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
-            <Sparkles className="h-4 w-4 text-primary" />
-            <h2 className="pr-heading-sm text-sm font-bold text-ink">
-              Ask {aiLabel}
+        <div className="flex items-start justify-between gap-2">
+          <div className="min-w-0">
+            <h2 className="pr-heading-sm flex items-center gap-2 text-sm font-bold text-ink">
+              <Sparkles className="h-4 w-4 text-primary" aria-hidden="true" />
+              <span>Ask {aiLabel}</span>
             </h2>
+            <p className="mt-0.5 flex items-center gap-1.5 text-[11px] text-ink-muted">
+              <Cpu className="h-3 w-3" aria-hidden="true" />
+              <span>Using {activeAi.shortLabel}</span>
+            </p>
           </div>
           <button
             type="button"
             onClick={onClose}
             aria-label="Close quick AI"
-            className="inline-flex h-10 w-10 items-center justify-center rounded-full border border-line bg-surface text-ink-secondary hover:text-ink cursor-pointer sm:h-7 sm:w-7 sm:rounded-lg"
+            className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-line bg-surface text-ink-secondary hover:text-ink cursor-pointer sm:h-8 sm:w-8 sm:rounded-lg"
           >
-            <X className="h-4 w-4 sm:h-3.5 sm:w-3.5" />
+            <X className="h-4 w-4" aria-hidden="true" />
           </button>
         </div>
 
@@ -283,14 +316,14 @@ export function FreefallQuickModal({ open, onClose }: FreefallQuickModalProps) {
           <button
             type="button"
             onClick={handleVoice}
-            aria-label={listening ? 'Stop voice input' : 'Speak a command'}
-            className={`pr-btn-radius inline-flex h-10 w-10 shrink-0 items-center justify-center border cursor-pointer sm:h-9 sm:w-9 ${
+            aria-label={listening ? 'Stop voice input' : 'Speak a question'}
+            className={`pr-btn-radius inline-flex h-10 w-10 shrink-0 items-center justify-center border cursor-pointer ${
               listening
                 ? 'border-alert bg-alert text-alert-ink'
                 : 'border-line bg-surface-muted/60 text-ink-secondary hover:text-ink'
             }`}
           >
-            {listening ? <MicOff className="h-4 w-4" /> : <Mic className="h-4 w-4" />}
+            {listening ? <MicOff className="h-4 w-4" aria-hidden="true" /> : <Mic className="h-4 w-4" aria-hidden="true" />}
           </button>
           <input
             ref={inputRef}
@@ -299,36 +332,80 @@ export function FreefallQuickModal({ open, onClose }: FreefallQuickModalProps) {
             placeholder={
               listening
                 ? 'Listening…'
-                : 'Ask, log a session, create flashcards, or plan today…'
+                : 'Ask a question, plan today, or log a session…'
             }
-            className="pr-control h-9 flex-1 px-3 text-sm"
+            className="pr-control h-10 flex-1 px-3 text-sm"
           />
           <button
             type="submit"
             disabled={busy || !prompt.trim()}
-            className="pr-btn-radius inline-flex h-9 items-center gap-1 border border-primary bg-primary px-3 text-xs font-semibold text-primary-ink disabled:opacity-50 cursor-pointer"
+            aria-label="Send question"
+            className="pr-btn-radius inline-flex h-10 items-center justify-center gap-1 border border-primary bg-primary px-3.5 text-xs font-semibold text-primary-ink disabled:opacity-50 cursor-pointer"
           >
-            {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Send className="h-3.5 w-3.5" />}
+            {busy ? (
+              <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+            ) : (
+              <Send className="h-4 w-4" aria-hidden="true" />
+            )}
           </button>
         </form>
 
+        {!reply && !error && !busy && (
+          <div className="flex flex-wrap items-center gap-1.5">
+            {QUICK_PROMPTS.map((q) => (
+              <button
+                key={q}
+                type="button"
+                onClick={() => void runPrompt(q)}
+                className="pr-pill min-h-[34px] border border-line bg-canvas px-3 py-1 text-xs text-ink-secondary transition-colors hover:border-line-strong hover:text-ink cursor-pointer"
+              >
+                {q}
+              </button>
+            ))}
+          </div>
+        )}
+
         {error && (
-          <p className="pr-card border-alert/40 bg-alert-soft px-3 py-2 text-xs text-alert">
-            {error}
-          </p>
+          <div className="pr-card border-alert/40 bg-alert-soft p-3 text-xs text-alert space-y-2">
+            <p className="leading-relaxed">{error}</p>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={handleSwitchToLocalCoach}
+                className="pr-btn-radius min-h-[34px] border border-primary bg-primary px-3 py-1 text-xs font-semibold text-primary-ink cursor-pointer"
+              >
+                Use Local Coach &amp; retry
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveTab('ai');
+                  onClose();
+                }}
+                className="pr-btn-radius min-h-[34px] border border-line bg-surface px-3 py-1 text-xs font-medium text-ink cursor-pointer"
+              >
+                Choose AI engine
+              </button>
+            </div>
+          </div>
         )}
 
         {reply && (
-          <div className="pr-card bg-canvas p-3 space-y-2.5 text-sm">
+          <div className="rounded-2xl bg-surface-muted/55 p-4 space-y-2.5 text-sm">
+            {replyEngine && (
+              <p className="text-[11px] font-medium text-ink-muted">
+                Answered by {replyEngine}
+              </p>
+            )}
             <SimpleMarkdown content={reply} className="text-ink" />
             {actions.length > 0 && (
-              <div className="space-y-1.5 border-t border-line pt-2">
+              <div className="space-y-1.5 border-t border-line pt-2.5">
                 {actions.map((act) => {
                   const dest = getActionDestination(act.name);
                   return (
                     <div
                       key={act.id}
-                      className="pr-control flex flex-wrap items-center justify-between gap-2 px-2.5 py-1.5 text-xs"
+                      className="pr-control flex flex-wrap items-center justify-between gap-2 px-2.5 py-2 text-xs"
                     >
                       <span className="font-medium text-ink">{act.summary}</span>
                       {act.status === 'applied' ? (
@@ -340,23 +417,24 @@ export function FreefallQuickModal({ open, onClose }: FreefallQuickModalProps) {
                           }}
                           className="inline-flex items-center gap-1 text-recovery font-medium cursor-pointer"
                         >
-                          <CheckCircle2 className="h-3.5 w-3.5" /> Applied · {dest.label}
+                          <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
+                          Applied · {dest.label}
                         </button>
                       ) : act.status === 'dismissed' ? (
                         <span className="text-ink-muted">Skipped</span>
                       ) : (
-                        <div className="flex items-center gap-1">
+                        <div className="flex items-center gap-1.5">
                           <button
                             type="button"
                             onClick={() => handleDecision(act, 'apply')}
-                            className="pr-btn-radius inline-flex items-center gap-1 border border-primary bg-primary px-2 py-0.5 text-[11px] font-medium text-primary-ink cursor-pointer"
+                            className="pr-btn-radius inline-flex min-h-[30px] items-center gap-1 border border-primary bg-primary px-2.5 py-0.5 text-[11px] font-medium text-primary-ink cursor-pointer"
                           >
-                            <Check className="h-3 w-3" /> Confirm
+                            <Check className="h-3 w-3" aria-hidden="true" /> Apply
                           </button>
                           <button
                             type="button"
                             onClick={() => handleDecision(act, 'dismiss')}
-                            className="pr-btn-radius border border-line px-2 py-0.5 text-[11px] text-ink-secondary cursor-pointer"
+                            className="pr-btn-radius min-h-[30px] border border-line px-2.5 py-0.5 text-[11px] text-ink-secondary cursor-pointer"
                           >
                             Skip
                           </button>
@@ -370,7 +448,7 @@ export function FreefallQuickModal({ open, onClose }: FreefallQuickModalProps) {
           </div>
         )}
 
-        <div className="flex items-center justify-between text-[11px] text-ink-muted">
+        <div className="flex items-center justify-between border-t border-line pt-2.5 text-[11px] text-ink-muted">
           <span>Saved in your {aiLabel} chat history</span>
           <button
             type="button"
@@ -381,7 +459,7 @@ export function FreefallQuickModal({ open, onClose }: FreefallQuickModalProps) {
             className="inline-flex items-center gap-1 font-medium text-primary hover:underline cursor-pointer"
           >
             <span>Open {aiLabel}</span>
-            <ArrowRight className="h-3 w-3" />
+            <ArrowRight className="h-3 w-3" aria-hidden="true" />
           </button>
         </div>
       </div>

@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   BookOpen,
   Check,
@@ -31,6 +31,7 @@ import {
   parseYouTubeUrl,
 } from '../../utils/youtube';
 import { SimpleMarkdown } from '../SimpleMarkdown';
+import { isStrictOfflineEnabled, safeExternalUrl } from '../../utils/privacyCrypto';
 
 type WatchFilter = 'all' | 'unwatched' | 'watched';
 
@@ -62,6 +63,18 @@ export function YouTubeStudioTab({
     startTimer,
     setActiveTab,
   } = useStudy();
+
+  const [offlineShield, setOfflineShield] = useState(() => isStrictOfflineEnabled());
+
+  useEffect(() => {
+    const sync = () => setOfflineShield(isStrictOfflineEnabled());
+    window.addEventListener('pr-privacy-prefs-updated', sync);
+    window.addEventListener('storage', sync);
+    return () => {
+      window.removeEventListener('pr-privacy-prefs-updated', sync);
+      window.removeEventListener('storage', sync);
+    };
+  }, []);
 
   const ws = state.settings.workspace;
   const subjects = ws.subjects.length > 0 ? ws.subjects : ['General'];
@@ -122,36 +135,13 @@ export function YouTubeStudioTab({
     }
   };
 
-  const handleSearch = async () => {
+  const handleSearch = () => {
     const q = ytSearchQuery.trim();
     if (q.length < 2) return;
     setYtError(null);
-    setYtNotice(null);
+    setYtNotice('Paste any YouTube video or playlist link above to watch distraction-free and take local timestamped notes.');
     setYtSearchNote(null);
-    setYtSearching(true);
-    try {
-      const resp = await fetch('/api/youtube/search', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ query: q, subject: ytSubject }),
-      });
-      const ct = resp.headers.get('content-type') || '';
-      const data = ct.includes('application/json') ? await resp.json() : null;
-      if (!resp.ok || !data) {
-        throw new Error(
-          data?.error ||
-            'AI YouTube search requires a live server with GEMINI_API_KEY. Paste any YouTube URL below for 100% free distraction-free playback & local notes!'
-        );
-      }
-      const list = Array.isArray(data.results) ? data.results : [];
-      setYtSearchResults(list);
-      if (data.note) setYtSearchNote(data.note);
-      else if (list.length === 0) setYtSearchNote('No matching videos found. Try another keyword.');
-    } catch (err) {
-      setYtNotice(err instanceof Error ? err.message : 'YouTube search unavailable.');
-    } finally {
-      setYtSearching(false);
-    }
+    setYtSearchResults([]);
   };
 
   const selectResult = (res: YouTubeSearchResult) => {
@@ -177,7 +167,7 @@ export function YouTubeStudioTab({
     });
   };
 
-  const handleLoadUrl = async () => {
+  const handleLoadUrl = () => {
     const raw = ytUrl.trim();
     if (!raw) return;
     setYtError(null);
@@ -194,66 +184,33 @@ export function YouTubeStudioTab({
       return;
     }
 
-    try {
-      const resp = await fetch('/api/youtube/oembed', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ url: raw }),
-      });
-      const ct = resp.headers.get('content-type') || '';
-      const data = ct.includes('application/json') ? await resp.json() : null;
-      if (resp.ok && data?.videoId) {
-        setYtDraft({
-          videoId: data.videoId,
-          playlistId: parsedLocal.playlistId,
-          url: data.url,
-          title: data.title,
-          author: data.author,
-          thumbnailUrl: data.thumbnailUrl,
-          summary: '',
-          keyConcepts: [],
-          actionPlan: [],
-          notebookNotes: '',
-          flashcards: [],
-          citations: [],
-        });
-        setPlayerStartSec(parsedLocal.startSeconds);
-        setPlayerAutoplay(false);
-        setActiveLibraryId(null);
-        return;
-      }
-      throw new Error('fallback');
-    } catch {
-      // Zero-cost client-side fallback for static hosting or offline mode
-      const vid = parsedLocal.videoId || `pl-${parsedLocal.playlistId}`;
-      const canonical = parsedLocal.videoId
-        ? `https://www.youtube.com/watch?v=${parsedLocal.videoId}${parsedLocal.playlistId ? `&list=${parsedLocal.playlistId}` : ''}`
-        : `https://www.youtube.com/playlist?list=${parsedLocal.playlistId}`;
-      setYtDraft({
-        videoId: vid,
-        playlistId: parsedLocal.playlistId,
-        url: canonical,
-        title: parsedLocal.videoId
-          ? `YouTube Video (${parsedLocal.videoId})`
-          : `YouTube Playlist (${parsedLocal.playlistId?.slice(0, 10)}…)`,
-        author: 'Direct Embed (Free · Zero API Key)',
-        thumbnailUrl: getYouTubeThumbnail(parsedLocal.videoId),
-        summary: '',
-        keyConcepts: [],
-        actionPlan: [],
-        notebookNotes: '',
-        flashcards: [],
-        citations: [],
-      });
-      setPlayerStartSec(parsedLocal.startSeconds);
-      setPlayerAutoplay(false);
-      setActiveLibraryId(null);
-      setYtNotice(
-        'Loaded directly in privacy-enhanced focus mode (free, no server API needed). You can rename the topic/chapter below and paste notes or timestamps.'
-      );
-    } finally {
-      setYtFetchingMeta(false);
-    }
+    const vid = parsedLocal.videoId || `pl-${parsedLocal.playlistId}`;
+    const canonical = parsedLocal.videoId
+      ? `https://www.youtube.com/watch?v=${parsedLocal.videoId}${parsedLocal.playlistId ? `&list=${parsedLocal.playlistId}` : ''}`
+      : `https://www.youtube.com/playlist?list=${parsedLocal.playlistId}`;
+    setYtDraft({
+      videoId: vid,
+      playlistId: parsedLocal.playlistId,
+      url: canonical,
+      title: parsedLocal.videoId
+        ? `YouTube Video (${parsedLocal.videoId})`
+        : `YouTube Playlist (${parsedLocal.playlistId?.slice(0, 10)}…)`,
+      author: 'Local Direct Embed',
+      thumbnailUrl: getYouTubeThumbnail(parsedLocal.videoId),
+      summary: '',
+      keyConcepts: [],
+      actionPlan: [],
+      notebookNotes: '',
+      flashcards: [],
+      citations: [],
+    });
+    setPlayerStartSec(parsedLocal.startSeconds);
+    setPlayerAutoplay(false);
+    setActiveLibraryId(null);
+    setYtNotice(
+      'Loaded directly in privacy-enhanced focus mode. Rename the topic/chapter below and take timestamped notes locally.'
+    );
+    setYtFetchingMeta(false);
   };
 
   const handleLocalSummarize = () => {
@@ -310,64 +267,14 @@ export function YouTubeStudioTab({
     showToast('Free local summary & flashcards generated!', 'success');
   };
 
-  const handleAnalyze = async () => {
+  const handleAnalyze = () => {
     if (!ytDraft) return;
     setYtError(null);
     setYtNotice(null);
     setYtCardsSentFor(null);
     setYtAnalyzing(true);
     try {
-      const resp = await fetch('/api/youtube/analyze', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          url: ytDraft.url,
-          title: ytDraft.title,
-          author: ytDraft.author,
-          subject: ytSubject,
-          chapter: ytChapter.trim() || ytDraft.title,
-          transcriptOrNotes: ytTranscript.trim(),
-        }),
-      });
-      const ct = resp.headers.get('content-type') || '';
-      const data = ct.includes('application/json') ? await resp.json() : null;
-      if (!resp.ok || !data) {
-        throw new Error(
-          data?.error ||
-            'Cloud Gemini analyzer is not configured on this host — using Free Local Summarizer instead!'
-        );
-      }
-      const updated = {
-        ...ytDraft,
-        summary: data.summary || '',
-        keyConcepts: Array.isArray(data.keyConcepts) ? data.keyConcepts : [],
-        actionPlan: Array.isArray(data.actionPlan) ? data.actionPlan : [],
-        notebookNotes: data.notebookNotes || '',
-        flashcards: Array.isArray(data.flashcards) ? data.flashcards : [],
-        citations: Array.isArray(data.citations) ? data.citations : [],
-      };
-      setYtDraft(updated);
-      if (activeLibraryId) {
-        updateYouTubeSource(activeLibraryId, {
-          subject: ytSubject,
-          chapter: ytChapter.trim() || ytDraft.title,
-          userNotes: ytTranscript.trim(),
-          summary: updated.summary,
-          keyConcepts: updated.keyConcepts,
-          actionPlan: updated.actionPlan,
-          notebookNotes: updated.notebookNotes,
-          flashcards: updated.flashcards,
-          citations: updated.citations,
-        });
-      }
-      showToast('Video summarized and cards ready.', 'success');
-    } catch (err) {
-      if (ytTranscript.trim().length >= 30) {
-        setYtNotice('Server Gemini unavailable here — generated a free local study pack from your notes instead!');
-        handleLocalSummarize();
-      } else {
-        setYtNotice(err instanceof Error ? err.message : 'Server analysis unavailable.');
-      }
+      handleLocalSummarize();
     } finally {
       setYtAnalyzing(false);
     }
@@ -513,38 +420,10 @@ export function YouTubeStudioTab({
             </button>
           </div>
 
-          {/* Optional AI Lecture Search tucked cleanly away */}
-          <details className="border-t border-line pt-2.5 group">
-            <summary className="cursor-pointer list-none text-[11px] font-medium text-ink-muted hover:text-ink">
-              ▸ Need to search by topic? (Optional cloud search)
-            </summary>
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                void handleSearch();
-              }}
-              className="mt-2 flex flex-col gap-2 sm:flex-row"
-            >
-              <input
-                value={ytSearchQuery}
-                onChange={(e) => setYtSearchQuery(e.target.value)}
-                placeholder={`Search e.g. "${subjects[0]} explained clearly"`}
-                className="pr-control flex-1 px-3 py-1.5 text-xs"
-              />
-              <button
-                type="submit"
-                disabled={ytSearching || ytSearchQuery.trim().length < 2}
-                className="pr-btn-radius inline-flex items-center justify-center gap-1.5 border border-line bg-canvas px-3.5 py-1.5 text-xs font-medium text-ink hover:border-primary disabled:opacity-50 cursor-pointer whitespace-nowrap"
-              >
-                {ytSearching ? (
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                ) : (
-                  <Search className="h-3.5 w-3.5" />
-                )}
-                <span>Search</span>
-              </button>
-            </form>
-          </details>
+          {/* Local tip for finding YouTube videos without any cloud API */}
+          <p className="border-t border-line pt-2.5 text-[11px] text-ink-muted">
+            Everything stays local on your device — copy any YouTube link and paste it above to study distraction-free.
+          </p>
 
           {ytSearchNote && <p className="text-xs text-ink-muted">{ytSearchNote}</p>}
           {ytNotice && (
@@ -567,12 +446,18 @@ export function YouTubeStudioTab({
                   onClick={() => selectResult(res)}
                   className="pr-card flex items-start gap-2.5 bg-canvas p-2 text-left hover:border-primary transition-colors cursor-pointer"
                 >
-                  <img
-                    src={res.thumbnailUrl}
-                    alt=""
-                    loading="lazy"
-                    className="h-14 w-24 shrink-0 rounded-md object-cover border border-line"
-                  />
+                  {offlineShield ? (
+                    <div className="flex h-14 w-24 shrink-0 items-center justify-center rounded-md border border-line bg-surface-muted text-[10px] font-medium text-ink-muted">
+                      Offline
+                    </div>
+                  ) : (
+                    <img
+                      src={res.thumbnailUrl}
+                      alt=""
+                      loading="lazy"
+                      className="h-14 w-24 shrink-0 rounded-md object-cover border border-line"
+                    />
+                  )}
                   <div className="min-w-0 flex-1">
                     <p className="line-clamp-2 text-xs font-semibold text-ink">{res.title}</p>
                     <p className="mt-0.5 truncate text-[11px] text-ink-muted">{res.author}</p>
@@ -585,16 +470,22 @@ export function YouTubeStudioTab({
           {ytDraft && (
             <div className="space-y-4 border-t border-line pt-4">
               {embedUrl && (
-                <div className="overflow-hidden rounded-[var(--radius-card)] border border-line bg-black aspect-video shadow-sm">
-                  <iframe
-                    key={embedUrl}
-                    title={ytDraft.title}
-                    src={embedUrl}
-                    className="h-full w-full"
-                    allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
-                    allowFullScreen
-                  />
-                </div>
+                offlineShield ? (
+                  <div className="flex aspect-video items-center justify-center rounded-[var(--radius-card)] border border-line bg-surface-muted/60 px-6 text-center text-xs text-ink-muted">
+                    Video preview paused while Strict Offline Shield is on.
+                  </div>
+                ) : (
+                  <div className="overflow-hidden rounded-[var(--radius-card)] border border-line bg-black aspect-video shadow-sm">
+                    <iframe
+                      key={embedUrl}
+                      title={ytDraft.title}
+                      src={embedUrl}
+                      className="h-full w-full"
+                      allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+                      allowFullScreen
+                    />
+                  </div>
+                )
               )}
 
               <div className="flex flex-wrap items-start justify-between gap-2">
@@ -759,7 +650,7 @@ export function YouTubeStudioTab({
               </div>
 
               <label className="block space-y-1 text-xs text-ink-secondary">
-                <span>Your Notes or Transcript (auto-synced to NotebookLM &amp; OpenJarvis)</span>
+                <span>Your Notes or Transcript (auto-synced to Notes &amp; Local AI)</span>
                 <textarea
                   rows={5}
                   value={ytTranscript}
@@ -777,31 +668,19 @@ export function YouTubeStudioTab({
               <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
-                  onClick={handleLocalSummarize}
-                  className="pr-btn-radius inline-flex items-center gap-1.5 border border-primary bg-primary px-3.5 py-2 text-xs font-semibold text-primary-ink cursor-pointer"
+                  onClick={handleAnalyze}
+                  disabled={ytAnalyzing}
+                  className="pr-btn-radius inline-flex items-center gap-1.5 border border-primary bg-primary px-3.5 py-2 text-xs font-semibold text-primary-ink disabled:opacity-50 cursor-pointer"
                 >
                   <Sparkles className="h-3.5 w-3.5" />
-                  <span>Free Local Summary &amp; Cards</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => void handleAnalyze()}
-                  disabled={ytAnalyzing}
-                  className="pr-btn-radius inline-flex items-center gap-1.5 border border-line bg-surface px-3 py-2 text-xs font-medium text-ink hover:border-primary disabled:opacity-50 cursor-pointer"
-                >
-                  {ytAnalyzing ? (
-                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                  ) : (
-                    <Sparkles className="h-3.5 w-3.5 text-primary" />
-                  )}
-                  <span>{ytAnalyzing ? 'Analyzing…' : 'Gemini Analyze (API)'}</span>
+                  <span>Local Summary &amp; Cards</span>
                 </button>
                 <button
                   type="button"
                   onClick={onOpenNotebookLM}
                   className="pr-btn-radius inline-flex items-center gap-1.5 border border-line bg-surface px-3 py-2 text-xs text-ink-secondary hover:text-ink cursor-pointer"
                 >
-                  <BookOpen className="h-3.5 w-3.5" /> NotebookLM
+                  <BookOpen className="h-3.5 w-3.5" /> Notes
                 </button>
                 {onOpenOpenJarvis && (
                   <button
@@ -809,17 +688,19 @@ export function YouTubeStudioTab({
                     onClick={onOpenOpenJarvis}
                     className="pr-btn-radius inline-flex items-center gap-1.5 border border-line bg-surface px-3 py-2 text-xs text-ink-secondary hover:text-ink cursor-pointer"
                   >
-                    <Cpu className="h-3.5 w-3.5" /> OpenJarvis
+                    <Cpu className="h-3.5 w-3.5" /> Local AI
                   </button>
                 )}
-                <a
-                  href={ytDraft.url}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="pr-btn-radius inline-flex items-center gap-1.5 border border-line bg-surface px-3 py-2 text-xs text-ink-secondary hover:text-ink"
-                >
-                  <ExternalLink className="h-3.5 w-3.5" /> YouTube
-                </a>
+                {safeExternalUrl(ytDraft.url) && (
+                  <a
+                    href={safeExternalUrl(ytDraft.url) || '#'}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="pr-btn-radius inline-flex items-center gap-1.5 border border-line bg-surface px-3 py-2 text-xs text-ink-secondary hover:text-ink"
+                  >
+                    <ExternalLink className="h-3.5 w-3.5" /> YouTube
+                  </a>
+                )}
               </div>
 
               {(ytDraft.summary || ytDraft.keyConcepts.length > 0) && (
@@ -905,7 +786,7 @@ export function YouTubeStudioTab({
                   {ytDraft.notebookNotes && (
                     <div className="border-t border-line pt-3 space-y-2">
                       <div className="flex flex-wrap items-center justify-between gap-2">
-                        <p className="text-xs font-semibold text-ink">NotebookLM / OpenJarvis Notes</p>
+                        <p className="text-xs font-semibold text-ink">Notes / Local AI Summary</p>
                         <button
                           type="button"
                           onClick={() =>
@@ -996,7 +877,7 @@ export function YouTubeStudioTab({
           <p className="pr-card bg-canvas p-4 text-xs leading-relaxed text-ink-secondary">
             No videos saved yet. Paste any YouTube link on the left and click{' '}
             <strong className="text-ink">Save to Library</strong> — saved videos automatically become grounded sources inside{' '}
-            <strong className="text-ink">NotebookLM Studio</strong> and <strong className="text-ink">OpenJarvis</strong>.
+            <strong className="text-ink">Notes</strong> and <strong className="text-ink">Local AI</strong>.
           </p>
         ) : visibleLibrary.length === 0 ? (
           <p className="py-4 text-center text-xs text-ink-muted">No matching saved videos.</p>
@@ -1016,12 +897,18 @@ export function YouTubeStudioTab({
                     onClick={() => handleSelectSaved(vid)}
                     className="flex w-full items-start gap-2.5 text-left cursor-pointer"
                   >
-                    <img
-                      src={vid.thumbnailUrl}
-                      alt=""
-                      loading="lazy"
-                      className="h-12 w-20 shrink-0 rounded-md object-cover border border-line"
-                    />
+                    {offlineShield ? (
+                      <div className="flex h-12 w-20 shrink-0 items-center justify-center rounded-md border border-line bg-surface-muted text-[10px] font-medium text-ink-muted">
+                        Offline
+                      </div>
+                    ) : (
+                      <img
+                        src={vid.thumbnailUrl}
+                        alt=""
+                        loading="lazy"
+                        className="h-12 w-20 shrink-0 rounded-md object-cover border border-line"
+                      />
+                    )}
                     <div className="min-w-0 flex-1">
                       <p className="line-clamp-2 text-xs font-semibold text-ink">{vid.title}</p>
                       <p className="mt-0.5 truncate text-[11px] text-ink-muted">

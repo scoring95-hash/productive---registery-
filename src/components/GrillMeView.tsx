@@ -1,9 +1,11 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { Check, Flame, Pencil, Plus, RotateCcw, Trash2 } from 'lucide-react';
+import { Check, Flame, Pencil, Plus, RotateCcw, Sparkles, Trash2 } from 'lucide-react';
 import { MistakeType, Subject } from '../types/study';
 import { useStudy } from '../context/StudyContext';
 import { BUILTIN_GRILL_BANK, GrillQuestion } from '../data/grillBank';
 import { getTodayKey } from '../utils/storage';
+import { LocalAiStrip } from './LocalAiStrip';
+import { generateCardsWithLocalAi } from '../utils/localAiAssist';
 
 type GrillSource = 'mixed' | 'errors' | 'bridge' | 'custom';
 
@@ -37,8 +39,12 @@ export function GrillMeView() {
     addGrillCard,
     updateGrillCard,
     deleteGrillCard,
+    setActiveTab,
     showToast,
   } = useStudy();
+
+  const [aiBusy, setAiBusy] = useState(false);
+  const [aiSummary, setAiSummary] = useState<{ headline: string; bullets: string[]; engineLabel: string } | null>(null);
 
   const ws = state.settings.workspace;
   const subjects = ws.subjects;
@@ -46,7 +52,18 @@ export function GrillMeView() {
 
   const defaultUseBuiltin = BUILTIN_GRILL_BANK.length > 0;
 
-  const [source, setSource] = useState<GrillSource>('mixed');
+  const [source, setSource] = useState<GrillSource>(() => {
+    try {
+      const requested = window.sessionStorage.getItem('pr-grill-source');
+      if (requested === 'errors' || requested === 'bridge' || requested === 'custom' || requested === 'mixed') {
+        window.sessionStorage.removeItem('pr-grill-source');
+        return requested;
+      }
+    } catch {
+      // Ignore storage restrictions
+    }
+    return 'mixed';
+  });
   const [subjectFilter, setSubjectFilter] = useState<'All' | Subject>('All');
   const [levelFilter, setLevelFilter] = useState<string>('All');
   const [secondsPerCard, setSecondsPerCard] = useState<number>(60);
@@ -289,28 +306,73 @@ export function GrillMeView() {
     queue.length > 0 ? Math.round((gotItIds.length / queue.length) * 100) : 0;
 
   return (
-    <div className="space-y-4 animate-soft-in">
-      <section className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+    <div className="space-y-6 animate-soft-in">
+      <section className="flex flex-col gap-3.5 sm:flex-row sm:items-end sm:justify-between">
         <div>
-          <p className="text-xs font-medium text-ink-muted">
-            Active Recall · {ws.errorLogTitle} · Timed Drills
-          </p>
-          <h1 className="pr-heading text-xl font-bold text-ink sm:text-2xl">
+          <h1 className="pr-heading text-[26px] font-bold tracking-[-0.03em] text-ink sm:text-[32px]">
             {ws.grillTitle}
           </h1>
+          <p className="mt-1 text-xs text-ink-muted">
+            Quick active-recall practice to keep what matters most fresh and effortless.
+          </p>
         </div>
-        <button
-          type="button"
-          onClick={() => {
-            resetCardForm();
-            setShowAddCard((v) => !v);
-          }}
-          className="pr-btn-radius inline-flex items-center gap-1.5 border border-line bg-surface px-3.5 py-2 text-xs font-semibold text-ink hover:border-line-strong hover:bg-surface-muted whitespace-nowrap shrink-0 cursor-pointer"
-        >
-          <Plus className="h-3.5 w-3.5" />
-          Add Custom Card
-        </button>
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <button
+            type="button"
+            disabled={aiBusy}
+            onClick={async () => {
+              setAiBusy(true);
+              try {
+                const res = await generateCardsWithLocalAi(
+                  state,
+                  subjectFilter !== 'All' ? subjectFilter : undefined
+                );
+                for (const card of res.cards) {
+                  addGrillCard(card);
+                }
+                if (res.cards.length > 0) {
+                  showToast(
+                    `Added ${res.cards.length} card${res.cards.length === 1 ? '' : 's'} with ${res.engineLabel}.`,
+                    'success'
+                  );
+                }
+                setAiSummary({
+                  headline: res.summary,
+                  bullets: res.cards.map((c) => `${c.subject}: ${c.question}`).slice(0, 3),
+                  engineLabel: res.engineLabel,
+                });
+              } finally {
+                setAiBusy(false);
+              }
+            }}
+            className="pr-pill inline-flex min-h-[36px] items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium text-ink-secondary hover:bg-surface-muted/80 hover:text-ink disabled:opacity-60 whitespace-nowrap transition-colors cursor-pointer"
+          >
+            <Sparkles className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
+            <span>{aiBusy ? 'Generating…' : 'Generate Cards'}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              resetCardForm();
+              setShowAddCard((v) => !v);
+            }}
+            className="pr-pill inline-flex min-h-[36px] items-center gap-1.5 bg-primary px-4.5 py-1.5 text-xs font-semibold text-primary-ink shadow-xs hover:bg-primary-hover whitespace-nowrap cursor-pointer"
+          >
+            <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+            Add Custom Card
+          </button>
+        </div>
       </section>
+
+      {aiSummary && (
+        <LocalAiStrip
+          headline={aiSummary.headline}
+          bullets={aiSummary.bullets}
+          engineLabel={aiSummary.engineLabel}
+          onDismiss={() => setAiSummary(null)}
+          onOpenAiTab={() => setActiveTab('ai')}
+        />
+      )}
 
       {/* Setup Card */}
       {!sessionActive && (
@@ -507,7 +569,7 @@ export function GrillMeView() {
             ) : (
               <div className="space-y-4">
                 {draftAnswer.trim() && (
-                  <div className="pr-card bg-canvas/70 px-4 py-3 text-xs text-ink-secondary">
+                  <div className="rounded-xl bg-surface-muted/55 px-4 py-3 text-xs text-ink-secondary">
                     <span className="font-semibold text-ink">Your recall:</span> {draftAnswer}
                   </div>
                 )}

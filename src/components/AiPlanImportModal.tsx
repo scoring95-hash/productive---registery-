@@ -19,6 +19,7 @@ import {
 } from '../types/study';
 import { useStudy } from '../context/StudyContext';
 import { getTodayKey } from '../utils/storage';
+import { getActiveAiInfo, parsePlanLocally } from '../utils/localCatchUp';
 
 interface ParsedChapter {
   title: string;
@@ -258,34 +259,27 @@ export function AiPlanImportModal() {
 
     setBusy(true);
     setError(null);
+    const todayDate = getTodayKey();
     try {
-      const resp = await fetch('/api/ai/import-plan', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          text: trimmed,
-          defaultSubjects: ws.subjects,
-          todayDate: getTodayKey(),
-        }),
-      });
-      const ct = resp.headers.get('content-type') || '';
-      const data = ct.includes('application/json') ? await resp.json() : null;
-
-      if (!resp.ok || !data) {
-        throw new Error(data?.error || 'Could not analyze your plan right now. Please try again.');
-      }
+      const data = parsePlanLocally(trimmed, ws.subjects, todayDate) as unknown as Record<string, unknown>;
 
       const nextPreview: ImportPreview = {
         summary: typeof data.summary === 'string' ? data.summary : 'Plan parsed.',
-        planMeta: data.planMeta && typeof data.planMeta === 'object' ? data.planMeta : undefined,
-        budgetPlan: data.budgetPlan && typeof data.budgetPlan === 'object' ? data.budgetPlan : undefined,
-        rechargeDates: Array.isArray(data.rechargeDates) ? data.rechargeDates : [],
-        habits: Array.isArray(data.habits) ? data.habits : [],
-        chapters: Array.isArray(data.chapters) ? data.chapters : [],
-        weeklyPlans: Array.isArray(data.weeklyPlans) ? data.weeklyPlans : [],
-        scheduledTasks: Array.isArray(data.scheduledTasks) ? data.scheduledTasks : [],
-        goals: Array.isArray(data.goals) ? data.goals : [],
-        milestones: Array.isArray(data.milestones) ? data.milestones : [],
+        planMeta:
+          data.planMeta && typeof data.planMeta === 'object'
+            ? (data.planMeta as PlanMeta)
+            : undefined,
+        budgetPlan:
+          data.budgetPlan && typeof data.budgetPlan === 'object'
+            ? (data.budgetPlan as BudgetPlan)
+            : undefined,
+        rechargeDates: Array.isArray(data.rechargeDates) ? (data.rechargeDates as string[]) : [],
+        habits: Array.isArray(data.habits) ? (data.habits as ParsedHabit[]) : [],
+        chapters: Array.isArray(data.chapters) ? (data.chapters as ParsedChapter[]) : [],
+        weeklyPlans: Array.isArray(data.weeklyPlans) ? (data.weeklyPlans as ParsedWeek[]) : [],
+        scheduledTasks: Array.isArray(data.scheduledTasks) ? (data.scheduledTasks as ParsedTask[]) : [],
+        goals: Array.isArray(data.goals) ? (data.goals as ParsedGoal[]) : [],
+        milestones: Array.isArray(data.milestones) ? (data.milestones as ParsedMilestone[]) : [],
       };
 
       setPreview(nextPreview);
