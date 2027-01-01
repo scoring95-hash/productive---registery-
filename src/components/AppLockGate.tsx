@@ -90,7 +90,7 @@ export function AppLockGate({ appName, onUnlock, onWipeReset }: AppLockGateProps
     >
       <div className="pr-panel w-full max-w-sm p-7 sm:p-8 text-center space-y-6">
         <div className="flex flex-col items-center gap-3">
-          <div className="pr-monogram flex h-12 w-12 items-center justify-center text-sm font-bold tracking-tight">
+          <div className="pr-monogram flex h-12 w-12 items-center justify-center rounded-2xl text-sm font-bold tracking-[0.06em]">
             {initials}
           </div>
           <div>

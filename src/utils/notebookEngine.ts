@@ -114,19 +114,29 @@ export function tokenize(text: string): string[] {
     .filter((w) => w.length >= 2 && !STOPWORDS.has(w));
 }
 
+function stripLeadingTimestamp(line: string): string {
+  return line
+    .replace(/^(?:\[|\()?\s*\d{1,2}:\d{2}(?::\d{2})?\s*(?:\]|\))?[\s\-–—:|]*/g, '')
+    .trim();
+}
+
+function isPlaceholderTitle(title: string): boolean {
+  return /^(video|playlist)\s*[·•\-:]\s*[A-Za-z0-9_-]{6,}$/i.test(title.trim());
+}
+
 export function splitSentences(text: string): string[] {
   const lines = text
     .replace(/\r\n/g, '\n')
     .split(/\n+/)
-    .map((l) => l.replace(/^[-*•#>\d.)\s]+/, '').trim())
+    .map((l) => stripLeadingTimestamp(l.replace(/^[-*•#>\d.)\s]+/, '').trim()))
     .filter(Boolean);
 
   const sentences: string[] = [];
   for (const line of lines) {
-    const parts = line.split(/(?<=[.!?])\s+(?=[A-Z0-9])/);
+    const parts = line.split(/(?<=[.!?])\s+(?=[A-Z0-9\[(])/);
     for (const p of parts) {
-      const cleaned = p.trim();
-      if (cleaned.length >= 18) {
+      const cleaned = stripLeadingTimestamp(p.trim());
+      if (cleaned.length >= 16) {
         sentences.push(cleaned);
       }
     }
@@ -146,8 +156,10 @@ export function extractTopTerms(
 ): { term: string; count: number }[] {
   const freq = new Map<string, number>();
   for (const src of sources) {
-    for (const token of tokenize(`${src.title} ${src.content}`)) {
-      if (token.length < 3 || /^\d+$/.test(token)) continue;
+    const safeTitle = isPlaceholderTitle(src.title) ? '' : src.title;
+    const cleanedContent = src.content.replace(/(?:\[|\()?\b\d{1,2}:\d{2}(?::\d{2})?\b(?:\]|\))?/g, ' ');
+    for (const token of tokenize(`${safeTitle} ${cleanedContent}`)) {
+      if (token.length < 3 || /^\d+$/.test(token) || /^\d{1,2}:\d{2}/.test(token)) continue;
       freq.set(token, (freq.get(token) ?? 0) + 1);
     }
   }
@@ -429,7 +441,10 @@ export function buildFaq(activeSources: NotebookSourceItem[]): GeneratedFaqItem[
       if (matchIs) {
         question = `Explain ${matchIs[1].trim()}?`;
       } else {
-        const keywords = tokenize(sent.text).slice(0, 3).join(', ');
+        const keywords = tokenize(sent.text)
+          .filter((t) => !/^\d+$/.test(t) && t.length >= 3)
+          .slice(0, 3)
+          .join(', ');
         if (!keywords) continue;
         question = `What key rule or point covers ${keywords}?`;
       }

@@ -117,7 +117,8 @@ export function buildYouTubeEmbedUrl(
   videoId?: string,
   playlistId?: string,
   startSeconds = 0,
-  autoplay = false
+  autoplay = false,
+  useStandardDomain = false
 ): string | null {
   const params = new URLSearchParams();
   params.set('rel', '0');
@@ -125,14 +126,16 @@ export function buildYouTubeEmbedUrl(
   if (startSeconds > 0) params.set('start', String(Math.floor(startSeconds)));
   if (autoplay) params.set('autoplay', '1');
 
+  const host = useStandardDomain ? 'https://www.youtube.com' : 'https://www.youtube-nocookie.com';
+
   if (videoId) {
     if (playlistId) params.set('list', playlistId);
-    return `https://www.youtube-nocookie.com/embed/${videoId}?${params.toString()}`;
+    return `${host}/embed/${videoId}?${params.toString()}`;
   }
 
   if (playlistId) {
     params.set('list', playlistId);
-    return `https://www.youtube-nocookie.com/embed/videoseries?${params.toString()}`;
+    return `${host}/embed/videoseries?${params.toString()}`;
   }
 
   return null;
@@ -183,8 +186,8 @@ export function extractTimestampsFromNotes(notes: string): TimestampNote[] {
 }
 
 /**
- * Accepts a plain URL/ID, or `"Custom Title | https://youtu.be/..."` / `"Custom Title - https://..."`
- * so users can paste titled links cleanly in one step.
+ * Accepts a plain URL/ID, `"Custom Title | https://youtu.be/..."`, `"Custom Title, https://youtu.be/..."`,
+ * or mobile Share text containing a YouTube URL anywhere inside it.
  */
 export function parseTitleAndYouTubeInput(raw: string): {
   title?: string;
@@ -192,6 +195,8 @@ export function parseTitleAndYouTubeInput(raw: string): {
   parsed: ParsedYouTubeLink;
 } {
   const input = raw.trim();
+
+  // 1. Explicit pipe separator ("Title | URL" or "URL | Title")
   const pipeIdx = input.indexOf('|');
   if (pipeIdx > 0 && pipeIdx < input.length - 1) {
     const left = input.slice(0, pipeIdx).trim();
@@ -205,7 +210,52 @@ export function parseTitleAndYouTubeInput(raw: string): {
       return { title: right, urlPart: left, parsed: parsedLeft };
     }
   }
-  return { urlPart: input, parsed: parseYouTubeUrl(input) };
+
+  // 2. Comma separator ("Title, URL" or "URL, Title")
+  const lastComma = input.lastIndexOf(',');
+  if (lastComma > 0 && lastComma < input.length - 1) {
+    const left = input.slice(0, lastComma).trim();
+    const right = input.slice(lastComma + 1).trim();
+    const parsedRight = parseYouTubeUrl(right);
+    if (parsedRight.isValid) {
+      return { title: left, urlPart: right, parsed: parsedRight };
+    }
+    const firstComma = input.indexOf(',');
+    const fLeft = input.slice(0, firstComma).trim();
+    const fRight = input.slice(firstComma + 1).trim();
+    const parsedFLeft = parseYouTubeUrl(fLeft);
+    if (parsedFLeft.isValid) {
+      return { title: fRight, urlPart: fLeft, parsed: parsedFLeft };
+    }
+  }
+
+  // 3. Direct URL or 11-char ID
+  const direct = parseYouTubeUrl(input);
+  if (direct.isValid) {
+    return { urlPart: input, parsed: direct };
+  }
+
+  // 4. Shared text containing a YouTube URL anywhere inside (e.g. from mobile Share sheet)
+  const embeddedMatch = input.match(
+    /(?:https?:\/\/)?(?:www\.|m\.|music\.)?(?:youtube\.com|youtu\.be|youtube-nocookie\.com)\/[^\s,;)]+/i
+  );
+  if (embeddedMatch) {
+    const candidateUrl = embeddedMatch[0].replace(/[.)]+$/, '');
+    const embeddedParsed = parseYouTubeUrl(candidateUrl);
+    if (embeddedParsed.isValid) {
+      const leftover = input
+        .replace(embeddedMatch[0], '')
+        .replace(/^[\s\-–—:|,]+|[\s\-–—:|,]+$/g, '')
+        .trim();
+      return {
+        title: leftover.length >= 2 && leftover.length <= 120 ? leftover : undefined,
+        urlPart: candidateUrl,
+        parsed: embeddedParsed,
+      };
+    }
+  }
+
+  return { urlPart: input, parsed: direct };
 }
 
 /**

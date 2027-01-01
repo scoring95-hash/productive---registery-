@@ -42,6 +42,11 @@ function StudyShell() {
   const ws = state.settings.workspace;
   const appName = ws.appName || 'Productive Registry';
 
+  // Ensure every tab switch lands cleanly at the top
+  useEffect(() => {
+    window.scrollTo({ top: 0, left: 0, behavior: 'auto' });
+  }, [activeTab]);
+
   // Apply persisted Discreet Mode immediately on mount and keep synced across tabs
   useEffect(() => {
     const syncPrefs = () => {

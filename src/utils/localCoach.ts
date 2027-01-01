@@ -3,6 +3,8 @@ import { ThemeId } from '../data/themes';
 import { AssistantMode } from './aiChatStorage';
 import {
   answerQuestionFromSources,
+  buildFlashcards,
+  buildStudyGuide,
   LocalCustomNote,
   NotebookSourceItem,
 } from './notebookEngine';
@@ -170,9 +172,9 @@ export function runLocalCoach(params: {
       ],
     };
   }
-  if (/\b(light mode|day mode|minimal studio)\b/.test(ql)) {
+  if (/\b(light mode|day mode|gallery pearl|minimal studio)\b/.test(ql)) {
     return {
-      reply: 'Ready to switch back to **Minimal Studio** light mode.',
+      reply: 'Ready to switch back to **Gallery Pearl** light mode.',
       actions: [],
       uiActions: [
         { id: makeActionId('ui'), kind: 'setTheme', theme: 'calm', label: 'Switch to Minimal Studio' },
@@ -473,6 +475,58 @@ export function runLocalCoach(params: {
         ],
       };
     }
+  }
+
+  // 1b. Summarize & quiz pasted video/lecture notes (from YouTube "Ask AI")
+  const videoNoteMatch = q.match(
+    /(?:summarize|quiz me|key ideas).*?(?:from|for)\s+"([^"]+)"\s*:\s*([\s\S]+)/i
+  );
+  if (videoNoteMatch) {
+    const vidTitle = videoNoteMatch[1].trim();
+    const rawSnippet = videoNoteMatch[2].trim();
+    const detectedSub = firstPendingSub(`${vidTitle} ${rawSnippet}`);
+    const src: NotebookSourceItem = {
+      id: 'yt-ask-ai',
+      title: vidTitle,
+      kind: 'youtube',
+      content: rawSnippet,
+      subject: detectedSub,
+    };
+    const guide = buildStudyGuide(vidTitle, [src]);
+    const cards = buildFlashcards([src]).slice(0, 3);
+    const takeaways = guide.takeaways.slice(0, 3).map((t) => `- ${t.text}`);
+    const replyLines = [
+      `Here is a quick breakdown of **${vidTitle}** from your notes:`,
+      takeaways.length > 0 ? takeaways.join('\n') : `- ${rawSnippet.slice(0, 180)}`,
+      cards.length > 0
+        ? `\nCreated **${cards.length} recall card${cards.length === 1 ? '' : 's'}** below — tap **Apply all** to save them to **${ws.navLabels.grill}**.`
+        : '',
+    ]
+      .filter(Boolean)
+      .join('\n');
+
+    return {
+      reply: replyLines,
+      actions: cards.map((c) => ({
+        id: makeActionId('fc'),
+        name: 'addGrillCard',
+        args: {
+          subject: detectedSub,
+          chapter: vidTitle,
+          level: ws.grillLevels[0] || 'Core',
+          question: c.question,
+          answer: c.answer,
+        },
+        summary: `Save recall card from "${vidTitle}"`,
+        status: 'pending',
+      })),
+      artifact: {
+        id: makeActionId('art'),
+        title: `Notes · ${vidTitle}`,
+        kind: 'notes',
+        markdown: guide.markdown || `# ${vidTitle}\n\n${rawSnippet}`,
+      },
+    };
   }
 
   // 2. Active-recall Quiz Mode
