@@ -13,6 +13,7 @@ export interface NotebookSourceItem {
   kind: 'youtube' | 'workspace' | 'note';
   content: string;
   meta?: string;
+  subject?: string;
 }
 
 export interface LocalCustomNote {
@@ -21,6 +22,8 @@ export interface LocalCustomNote {
   subject: string;
   content: string;
   createdAt: string;
+  updatedAt?: string;
+  pinned?: boolean;
 }
 
 export const LOCAL_NOTES_KEY = 'productive_registry_local_notes_v1';
@@ -70,6 +73,7 @@ export interface ScoredSentence {
   sourceIndex: number; // 1-based among checked sources
   sourceId: string;
   sourceTitle: string;
+  sourceSubject?: string;
   text: string;
   score: number;
 }
@@ -85,6 +89,7 @@ export interface GeneratedFlashcard {
   question: string;
   answer: string;
   sourceTitle: string;
+  sourceSubject?: string;
 }
 
 export interface GeneratedFaqItem {
@@ -92,6 +97,7 @@ export interface GeneratedFaqItem {
   answer: string;
   citationIndex: number;
   sourceTitle: string;
+  sourceSubject?: string;
 }
 
 export interface AudioDialogueTurn {
@@ -156,6 +162,7 @@ function getAllSentencesWithWeights(sources: NotebookSourceItem[]): ScoredSenten
     sourceIndex: number;
     sourceId: string;
     sourceTitle: string;
+    sourceSubject?: string;
     text: string;
     tokens: string[];
   }[] = [];
@@ -170,6 +177,7 @@ function getAllSentencesWithWeights(sources: NotebookSourceItem[]): ScoredSenten
         sourceIndex: i + 1,
         sourceId: src.id,
         sourceTitle: src.title,
+        sourceSubject: src.subject,
         text: s,
         tokens: toks,
       });
@@ -205,6 +213,7 @@ function getAllSentencesWithWeights(sources: NotebookSourceItem[]): ScoredSenten
       sourceIndex: entry.sourceIndex,
       sourceId: entry.sourceId,
       sourceTitle: entry.sourceTitle,
+      sourceSubject: entry.sourceSubject,
       text: entry.text,
       score,
     };
@@ -431,6 +440,7 @@ export function buildFaq(activeSources: NotebookSourceItem[]): GeneratedFaqItem[
       answer: sent.text,
       citationIndex: sent.sourceIndex,
       sourceTitle: sent.sourceTitle,
+      sourceSubject: sent.sourceSubject,
     });
   }
   return faqs;
@@ -442,6 +452,7 @@ export function buildFlashcards(activeSources: NotebookSourceItem[]): GeneratedF
     question: faq.question,
     answer: faq.answer,
     sourceTitle: faq.sourceTitle,
+    sourceSubject: faq.sourceSubject,
   }));
 }
 

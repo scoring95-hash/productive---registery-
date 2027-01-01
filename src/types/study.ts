@@ -322,6 +322,7 @@ export interface YouTubeSource {
   flashcards: YouTubeFlashcard[];
   citations: AiCitation[];
   watched: boolean;
+  lastTimestampSec?: number;
   createdAt: string;
 }
 

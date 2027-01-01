@@ -181,3 +181,50 @@ export function extractTimestampsFromNotes(notes: string): TimestampNote[] {
 
   return out.sort((a, b) => a.seconds - b.seconds);
 }
+
+/**
+ * Accepts a plain URL/ID, or `"Custom Title | https://youtu.be/..."` / `"Custom Title - https://..."`
+ * so users can paste titled links cleanly in one step.
+ */
+export function parseTitleAndYouTubeInput(raw: string): {
+  title?: string;
+  urlPart: string;
+  parsed: ParsedYouTubeLink;
+} {
+  const input = raw.trim();
+  const pipeIdx = input.indexOf('|');
+  if (pipeIdx > 0 && pipeIdx < input.length - 1) {
+    const left = input.slice(0, pipeIdx).trim();
+    const right = input.slice(pipeIdx + 1).trim();
+    const parsedRight = parseYouTubeUrl(right);
+    if (parsedRight.isValid) {
+      return { title: left, urlPart: right, parsed: parsedRight };
+    }
+    const parsedLeft = parseYouTubeUrl(left);
+    if (parsedLeft.isValid) {
+      return { title: right, urlPart: left, parsed: parsedLeft };
+    }
+  }
+  return { urlPart: input, parsed: parseYouTubeUrl(input) };
+}
+
+/**
+ * Removes the first note line containing a timestamp cue matching `targetSeconds`.
+ */
+export function removeTimestampLine(notes: string, targetSeconds: number): string {
+  const pattern = /(?:\[|\()?\b(\d{1,2}:\d{2}(?::\d{2})?)\b(?:\]|\))?/;
+  let removed = false;
+  return notes
+    .split(/\r?\n/)
+    .filter((line) => {
+      if (removed) return true;
+      const m = line.trim().match(pattern);
+      if (m && parseTimestampToSeconds(m[1]) === targetSeconds) {
+        removed = true;
+        return false;
+      }
+      return true;
+    })
+    .join('\n')
+    .trim();
+}
