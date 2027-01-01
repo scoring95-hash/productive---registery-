@@ -28,6 +28,12 @@
     if (finish === 'porcelain' || finish === 'hairline' || finish === 'frosted') {
       document.documentElement.setAttribute('data-finish', finish);
     }
+    var depth = localStorage.getItem('productive_registry_depth_v1');
+    if (depth === 'sculpted' || depth === 'immersive' || depth === 'flat') {
+      document.documentElement.setAttribute('data-depth', depth);
+    } else {
+      document.documentElement.setAttribute('data-depth', 'sculpted');
+    }
     var metaColor = {
       calm: '#F6F4F0',
       paper: '#F8F3EC',

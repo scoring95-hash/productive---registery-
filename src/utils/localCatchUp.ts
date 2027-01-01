@@ -17,6 +17,8 @@ import {
 import { getWebEdgeSnapshot, streamWebEdgeChat } from './webEdgeAI';
 import {
   GEMINI_HELIUM_LABEL,
+  getGeminiHeliumStatus,
+  getGeminiStatusMeta,
   sendGeminiHeliumCatchUp,
 } from './geminiHelium';
 
@@ -26,6 +28,8 @@ export interface ActiveAiInfo {
   shortLabel: string;
   isLocal: boolean;
   ready: boolean;
+  statusTone: 'ready' | 'warning' | 'offline' | 'local';
+  statusHint?: string;
 }
 
 export interface CatchUpInput {
@@ -98,6 +102,8 @@ export function getActiveAiInfo(): ActiveAiInfo {
       shortLabel: ready ? modelName : 'Local Coach',
       isLocal: true,
       ready,
+      statusTone: ready ? 'local' : 'warning',
+      statusHint: ready ? 'Running privately in this browser.' : 'Load an on-device model in AI → Engines.',
     };
   }
 
@@ -109,16 +115,23 @@ export function getActiveAiInfo(): ActiveAiInfo {
       shortLabel: modelName,
       isLocal: true,
       ready: true,
+      statusTone: 'local',
+      statusHint: 'Connected to your local OpenJarvis, Ollama, or LiteRT-LM endpoint.',
     };
   }
 
   if (cfg.provider === 'gemini') {
+    const status = getGeminiHeliumStatus();
+    const meta = getGeminiStatusMeta(status);
+    const ready = status === 'server-ready' || status === 'byok-ready';
     return {
       provider: 'gemini',
-      label: `${GEMINI_HELIUM_LABEL} · System AI`,
-      shortLabel: GEMINI_HELIUM_LABEL,
+      label: meta.label,
+      shortLabel: ready ? GEMINI_HELIUM_LABEL : `Helium (${meta.shortLabel})`,
       isLocal: false,
-      ready: true,
+      ready,
+      statusTone: meta.tone,
+      statusHint: meta.detail,
     };
   }
 
@@ -128,6 +141,8 @@ export function getActiveAiInfo(): ActiveAiInfo {
     shortLabel: 'Local Coach',
     isLocal: true,
     ready: true,
+    statusTone: 'local',
+    statusHint: 'Instant, private, zero setup.',
   };
 }
 

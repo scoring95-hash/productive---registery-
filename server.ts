@@ -18,24 +18,38 @@ const MODEL_FAST = 'gemini-helium';
 function getGeminiClient(): GoogleGenAI {
   const apiKey = process.env.GEMINI_API_KEY?.trim();
   if (!apiKey) {
-    throw new Error(
-      'GEMINI_API_KEY is not configured. Open Settings > Secrets in AI Studio to attach your Gemini API key.'
-    );
+    const err = new Error(
+      'Server Gemini Helium key is not configured yet. Add your own free Gemini API key in AI → Engines (encrypted in your browser vault) or use Local Coach.'
+    ) as Error & { status?: number; code?: string };
+    err.status = 503;
+    err.code = 'MISSING_API_KEY';
+    throw err;
   }
   return new GoogleGenAI({
     apiKey,
-    httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+    httpOptions: { headers: { 'User-Agent': 'productive-registry' } },
   });
+}
+
+function getErrorCode(err: unknown): string | undefined {
+  if (err && typeof err === 'object') {
+    const rec = err as { code?: unknown; message?: unknown };
+    if (rec.code === 'MISSING_API_KEY') return 'MISSING_API_KEY';
+    if (typeof rec.message === 'string' && rec.message.includes('GEMINI_API_KEY')) {
+      return 'MISSING_API_KEY';
+    }
+  }
+  return undefined;
 }
 
 function getErrorStatus(err: unknown): number {
   if (err && typeof err === 'object') {
-    const rec = err as { status?: number; code?: number; message?: string };
+    const rec = err as { status?: number; code?: number | string; message?: string };
     if (typeof rec.status === 'number' && rec.status >= 400 && rec.status < 600) {
       return rec.status;
     }
     if (typeof rec.message === 'string') {
-      if (rec.message.includes('GEMINI_API_KEY')) return 503;
+      if (rec.message.includes('GEMINI_API_KEY') || rec.message.includes('not configured yet')) return 503;
       if (rec.message.includes('API_KEY_INVALID')) return 401;
       if (rec.message.includes('PERMISSION_DENIED')) return 403;
       if (rec.message.includes('RESOURCE_EXHAUSTED')) return 429;
@@ -325,7 +339,7 @@ const PROD_CSP_HEADER = [
   "media-src 'self' blob: data:",
   "worker-src 'self' blob:",
   "frame-src 'self' https://www.youtube-nocookie.com https://www.youtube.com",
-  "connect-src 'self' https://cdn.jsdelivr.net https://huggingface.co https://*.huggingface.co https://*.hf.co http://127.0.0.1:* http://localhost:* https://127.0.0.1:* https://localhost:* http://*.local:*",
+  "connect-src 'self' https://generativelanguage.googleapis.com https://cdn.jsdelivr.net https://huggingface.co https://*.huggingface.co https://*.hf.co http://127.0.0.1:* http://localhost:* https://127.0.0.1:* https://localhost:* http://*.local:*",
 ].join('; ');
 
 async function startServer() {
@@ -518,7 +532,7 @@ async function startServer() {
         model: MODEL_FAST,
       });
     } catch (err) {
-      res.status(getErrorStatus(err)).json({ error: formatErrorMessage(err) });
+      res.status(getErrorStatus(err)).json({ error: formatErrorMessage(err), ...(getErrorCode(err) ? { code: getErrorCode(err) } : {}) });
     }
   });
 
@@ -626,7 +640,7 @@ async function startServer() {
 
       res.json({ results: verified });
     } catch (err) {
-      res.status(getErrorStatus(err)).json({ error: formatErrorMessage(err) });
+      res.status(getErrorStatus(err)).json({ error: formatErrorMessage(err), ...(getErrorCode(err) ? { code: getErrorCode(err) } : {}) });
     }
   });
 
@@ -756,7 +770,7 @@ async function startServer() {
         usedTranscript: hasNotes,
       });
     } catch (err) {
-      res.status(getErrorStatus(err)).json({ error: formatErrorMessage(err) });
+      res.status(getErrorStatus(err)).json({ error: formatErrorMessage(err), ...(getErrorCode(err) ? { code: getErrorCode(err) } : {}) });
     }
   });
 
@@ -856,7 +870,7 @@ async function startServer() {
         tasks: Array.isArray(parsed.tasks) ? parsed.tasks : [],
       });
     } catch (err) {
-      res.status(getErrorStatus(err)).json({ error: formatErrorMessage(err) });
+      res.status(getErrorStatus(err)).json({ error: formatErrorMessage(err), ...(getErrorCode(err) ? { code: getErrorCode(err) } : {}) });
     }
   });
 
@@ -1237,7 +1251,7 @@ async function startServer() {
         milestones,
       });
     } catch (err) {
-      res.status(getErrorStatus(err)).json({ error: formatErrorMessage(err) });
+      res.status(getErrorStatus(err)).json({ error: formatErrorMessage(err), ...(getErrorCode(err) ? { code: getErrorCode(err) } : {}) });
     }
   });
 
@@ -1378,7 +1392,7 @@ async function startServer() {
           : [],
       });
     } catch (err) {
-      res.status(getErrorStatus(err)).json({ error: formatErrorMessage(err) });
+      res.status(getErrorStatus(err)).json({ error: formatErrorMessage(err), ...(getErrorCode(err) ? { code: getErrorCode(err) } : {}) });
     }
   });
 

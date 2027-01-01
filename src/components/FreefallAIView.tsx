@@ -9,7 +9,13 @@ import {
 } from 'lucide-react';
 import { useStudy } from '../context/StudyContext';
 import { getActiveAiInfo } from '../utils/localCatchUp';
+import {
+  AiProviderId,
+  loadOpenJarvisConfig,
+  saveOpenJarvisConfig,
+} from '../utils/openJarvis';
 import { subscribeWebEdge } from '../utils/webEdgeAI';
+import { HeliumOrb3D } from './HeliumOrb3D';
 import { AiAssistantTab } from './ai/AiAssistantTab';
 import { YouTubeStudioTab } from './ai/YouTubeStudioTab';
 import { NotebookLMTab } from './ai/NotebookLMTab';
@@ -17,20 +23,57 @@ import { DesktopAppTab } from './ai/DesktopAppTab';
 
 type HubMode = 'chat' | 'youtube' | 'notebooklm' | 'openjarvis';
 
+const ENGINE_QUICK_LIST: Array<{ id: AiProviderId; label: string }> = [
+  { id: 'gemini', label: 'Gemini Helium' },
+  { id: 'local-coach', label: 'Local Coach' },
+  { id: 'browser-edge', label: 'WebGPU' },
+  { id: 'openjarvis', label: 'Local Server' },
+];
+
 export function FreefallAIView() {
-  const { state, setPlanImportOpen } = useStudy();
-  const [mode, setMode] = useState<HubMode>('chat');
+  const { state, setPlanImportOpen, showToast } = useStudy();
+  const [mode, setMode] = useState<HubMode>(() => {
+    try {
+      const target = window.sessionStorage.getItem('pr-ai-section');
+      if (target === 'openjarvis' || target === 'youtube' || target === 'notebooklm' || target === 'chat') {
+        window.sessionStorage.removeItem('pr-ai-section');
+        return target;
+      }
+    } catch {
+      // Ignore storage restrictions
+    }
+    return 'chat';
+  });
   const [briefingSignal, setBriefingSignal] = useState(0);
   const [activeAi, setActiveAi] = useState(() => getActiveAiInfo());
 
   useEffect(() => {
     const sync = () => setActiveAi(getActiveAiInfo());
+    const onNav = () => {
+      try {
+        const target = window.sessionStorage.getItem('pr-ai-section');
+        if (target === 'openjarvis' || target === 'youtube' || target === 'notebooklm' || target === 'chat') {
+          window.sessionStorage.removeItem('pr-ai-section');
+          setMode(target);
+        }
+      } catch {
+        // Ignore
+      }
+    };
     const unsub = subscribeWebEdge(sync);
     window.addEventListener('pr-openjarvis-config-updated', sync);
+    window.addEventListener('pr-gemini-status-updated', sync);
+    window.addEventListener('pr-gemini-config-updated', sync);
+    window.addEventListener('pr-privacy-prefs-updated', sync);
+    window.addEventListener('pr-ai-navigate', onNav);
     window.addEventListener('storage', sync);
     return () => {
       unsub();
       window.removeEventListener('pr-openjarvis-config-updated', sync);
+      window.removeEventListener('pr-gemini-status-updated', sync);
+      window.removeEventListener('pr-gemini-config-updated', sync);
+      window.removeEventListener('pr-privacy-prefs-updated', sync);
+      window.removeEventListener('pr-ai-navigate', onNav);
       window.removeEventListener('storage', sync);
     };
   }, []);
@@ -48,37 +91,40 @@ export function FreefallAIView() {
     setBriefingSignal(0);
   }, []);
 
+  const handleQuickEngineSwitch = (provider: AiProviderId, label: string) => {
+    const cfg = loadOpenJarvisConfig();
+    saveOpenJarvisConfig({ ...cfg, provider });
+    setActiveAi(getActiveAiInfo());
+    showToast(`Switched AI engine to ${label}.`, 'info');
+  };
+
   const tabs: Array<{
     id: HubMode;
     label: string;
     icon: React.ComponentType<{ className?: string }>;
     count?: number;
+    badgeTone?: 'ready' | 'warning' | 'offline' | 'local';
   }> = [
     { id: 'chat', label: 'Assistant', icon: Bot },
     { id: 'youtube', label: 'YouTube', icon: Youtube, count: youtubeCount },
     { id: 'notebooklm', label: 'Notes', icon: BookOpen },
-    { id: 'openjarvis', label: 'Local AI', icon: Cpu },
+    { id: 'openjarvis', label: 'Engines', icon: Cpu, badgeTone: activeAi.statusTone },
   ];
 
   return (
-    <div className="space-y-7 animate-soft-in">
+    <div className="space-y-6 animate-soft-in">
       <div className="space-y-4">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
-          <div className="min-w-0">
-            <h1 className="pr-heading text-[28px] font-semibold tracking-[-0.025em] text-ink sm:text-[34px]">
-              {aiLabel}
-            </h1>
-            <p className="mt-1 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-sm text-ink-secondary">
-              <span>Chat, plan your day, turn videos into notes, or run private AI on this device.</span>
-              <button
-                type="button"
-                onClick={() => setMode('openjarvis')}
-                className="inline-flex items-center gap-1.5 text-xs font-medium text-ink underline-offset-4 hover:underline cursor-pointer whitespace-nowrap"
-              >
-                <Cpu className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
-                <span>Using {activeAi.shortLabel}</span>
-              </button>
-            </p>
+          <div className="flex items-start gap-3 min-w-0">
+            <HeliumOrb3D size="md" tone={activeAi.statusTone} label={`${activeAi.shortLabel} 3D Core`} className="mt-1" />
+            <div className="min-w-0">
+              <h1 className="pr-heading text-[28px] font-semibold tracking-[-0.025em] text-ink sm:text-[34px]">
+                {aiLabel}
+              </h1>
+              <p className="mt-0.5 text-sm text-ink-secondary">
+                {activeAi.label} · {activeAi.statusHint || 'Chat, plan your day, analyze videos, or run private AI.'}
+              </p>
+            </div>
           </div>
           <div className="flex flex-wrap items-center gap-2 shrink-0">
             <button
@@ -92,7 +138,7 @@ export function FreefallAIView() {
             <button
               type="button"
               onClick={handleDailyBriefing}
-              className="pr-pill inline-flex min-h-[36px] items-center gap-1.5 bg-primary px-4.5 py-1.5 text-xs font-semibold text-primary-ink shadow-xs transition-colors hover:bg-primary-hover cursor-pointer"
+              className="pr-pill inline-flex min-h-[36px] items-center gap-1.5 bg-primary px-4.5 py-1.5 text-xs font-semibold text-primary-ink cursor-pointer"
             >
               <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
               <span>Daily Briefing</span>
@@ -100,38 +146,88 @@ export function FreefallAIView() {
           </div>
         </div>
 
-        <nav
-          aria-label="AI workspace tabs"
-          className="pr-scroll-x pr-segmented inline-flex max-w-full items-center gap-1 rounded-full p-1"
-        >
-          {tabs.map(({ id, label, icon: Icon, count }) => {
-            const active = mode === id;
-            return (
-              <button
-                key={id}
-                type="button"
-                onClick={() => setMode(id)}
-                aria-current={active ? 'page' : undefined}
-                className={`pr-pill shrink-0 inline-flex min-h-[34px] items-center gap-1.5 px-4 py-1.5 text-xs transition-all whitespace-nowrap cursor-pointer ${
-                  active
-                    ? 'bg-surface text-ink font-semibold shadow-sm'
-                    : 'text-ink-secondary font-medium hover:text-ink'
-                }`}
-              >
-                <Icon
-                  className={`h-3.5 w-3.5 ${active ? 'text-primary' : 'text-ink-muted'}`}
-                  aria-hidden="true"
-                />
-                <span>{label}</span>
-                {typeof count === 'number' && count > 0 && (
-                  <span className="ml-0.5 font-mono text-[11px] tabular-nums text-ink-muted">
-                    {count}
-                  </span>
-                )}
-              </button>
-            );
-          })}
-        </nav>
+        <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+          <nav
+            aria-label="AI workspace tabs"
+            className="pr-scroll-x pr-segmented inline-flex max-w-full items-center gap-1 rounded-full p-1"
+          >
+            {tabs.map(({ id, label, icon: Icon, count, badgeTone }) => {
+              const active = mode === id;
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  onClick={() => setMode(id)}
+                  aria-current={active ? 'page' : undefined}
+                  className={`pr-pill shrink-0 inline-flex min-h-[34px] items-center gap-1.5 px-4 py-1.5 text-xs transition-all whitespace-nowrap cursor-pointer ${
+                    active
+                      ? 'bg-surface text-ink font-semibold shadow-sm'
+                      : 'text-ink-secondary font-medium hover:text-ink'
+                  }`}
+                >
+                  <Icon
+                    className={`h-3.5 w-3.5 ${active ? 'text-primary' : 'text-ink-muted'}`}
+                    aria-hidden="true"
+                  />
+                  <span>{label}</span>
+                  {badgeTone && (
+                    <span
+                      aria-hidden="true"
+                      className={`h-1.5 w-1.5 rounded-full ${
+                        badgeTone === 'ready'
+                          ? 'bg-recovery'
+                          : badgeTone === 'warning'
+                            ? 'bg-boards'
+                            : 'bg-ink-muted/60'
+                      }`}
+                    />
+                  )}
+                  {typeof count === 'number' && count > 0 && (
+                    <span className="ml-0.5 font-mono text-[11px] tabular-nums text-ink-muted">
+                      {count}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </nav>
+
+          {/* 1-click inline engine switcher strip */}
+          <div
+            role="group"
+            aria-label="Quick AI engine switcher"
+            className="pr-scroll-x pr-segmented inline-flex max-w-full items-center gap-0.5 rounded-full p-1"
+          >
+            {ENGINE_QUICK_LIST.map((eng) => {
+              const active = activeAi.provider === eng.id;
+              return (
+                <button
+                  key={eng.id}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => handleQuickEngineSwitch(eng.id, eng.label)}
+                  className={`pr-pill shrink-0 inline-flex min-h-[30px] items-center gap-1.5 px-3 py-1 text-[11px] transition-all whitespace-nowrap cursor-pointer ${
+                    active
+                      ? 'bg-surface text-ink font-semibold shadow-sm'
+                      : 'text-ink-muted font-medium hover:text-ink'
+                  }`}
+                >
+                  {eng.id === 'gemini' && (
+                    <span
+                      aria-hidden="true"
+                      className={`h-1.5 w-1.5 rounded-full ${
+                        activeAi.provider === 'gemini' && activeAi.ready
+                          ? 'bg-recovery'
+                          : 'bg-boards'
+                      }`}
+                    />
+                  )}
+                  <span>{eng.label}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
       </div>
 
       {mode === 'chat' && (

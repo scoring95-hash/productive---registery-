@@ -241,3 +241,47 @@ export function saveSurfaceFinish(finish: SurfaceFinish): void {
     window.dispatchEvent(new Event('pr-finish-updated'));
   }
 }
+
+export type DepthMode = 'sculpted' | 'immersive' | 'flat';
+
+export const DEPTH_MODE_KEY = 'productive_registry_depth_v1';
+
+export const DEPTH_MODES: Array<{
+  id: DepthMode;
+  label: string;
+  hint: string;
+}> = [
+  { id: 'sculpted', label: 'Sculpted', hint: 'Refined tactile 3D elevation & key depth' },
+  { id: 'immersive', label: 'Immersive 3D', hint: 'Interactive perspective tilt & orbital depth' },
+  { id: 'flat', label: 'Flat', hint: 'Minimal static elevation with zero tilt' },
+];
+
+export function loadDepthMode(): DepthMode {
+  try {
+    const raw = localStorage.getItem(DEPTH_MODE_KEY);
+    if (raw === 'sculpted' || raw === 'immersive' || raw === 'flat') {
+      return raw;
+    }
+  } catch {
+    // Ignore storage errors
+  }
+  return 'sculpted';
+}
+
+export function applyDepthMode(mode: DepthMode): void {
+  if (typeof document !== 'undefined') {
+    document.documentElement.setAttribute('data-depth', mode);
+  }
+}
+
+export function saveDepthMode(mode: DepthMode): void {
+  try {
+    localStorage.setItem(DEPTH_MODE_KEY, mode);
+  } catch {
+    // Ignore storage errors
+  }
+  applyDepthMode(mode);
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new Event('pr-depth-updated'));
+  }
+}

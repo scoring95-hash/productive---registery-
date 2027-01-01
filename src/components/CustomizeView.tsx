@@ -27,9 +27,13 @@ import {
   isSundayDate,
 } from '../utils/storage';
 import {
+  DEPTH_MODES,
+  DepthMode,
   isDarkTheme,
+  loadDepthMode,
   loadSurfaceFinish,
   normalizeThemeId,
+  saveDepthMode,
   saveSurfaceFinish,
   SURFACE_FINISHES,
   SurfaceFinish,
@@ -289,10 +293,12 @@ export function CustomizeView() {
   const [importError, setImportError] = useState<string | null>(null);
   const [showSetupCard, setShowSetupCard] = useState<boolean>(() => !isQuickStartDismissed());
   const [surfaceFinish, setSurfaceFinish] = useState<SurfaceFinish>(() => loadSurfaceFinish());
+  const [depthMode, setDepthMode] = useState<DepthMode>(() => loadDepthMode());
 
   useEffect(() => {
     const sync = () => setShowSetupCard(!isQuickStartDismissed());
     const syncFinish = () => setSurfaceFinish(loadSurfaceFinish());
+    const syncDepth = () => setDepthMode(loadDepthMode());
     const syncSection = () => {
       try {
         const requested = window.sessionStorage.getItem('pr-customize-section');
@@ -315,15 +321,19 @@ export function CustomizeView() {
     };
     window.addEventListener('pr-quick-start-updated', sync);
     window.addEventListener('pr-finish-updated', syncFinish);
+    window.addEventListener('pr-depth-updated', syncDepth);
     window.addEventListener('pr-customize-navigate', syncSection);
     window.addEventListener('storage', sync);
     window.addEventListener('storage', syncFinish);
+    window.addEventListener('storage', syncDepth);
     return () => {
       window.removeEventListener('pr-quick-start-updated', sync);
       window.removeEventListener('pr-finish-updated', syncFinish);
+      window.removeEventListener('pr-depth-updated', syncDepth);
       window.removeEventListener('pr-customize-navigate', syncSection);
       window.removeEventListener('storage', sync);
       window.removeEventListener('storage', syncFinish);
+      window.removeEventListener('storage', syncDepth);
     };
   }, []);
 
@@ -767,6 +777,41 @@ export function CustomizeView() {
               </div>
               <p className="text-[11px] text-ink-muted">
                 {SURFACE_FINISHES.find((f) => f.id === surfaceFinish)?.hint}
+              </p>
+            </div>
+
+            <div className="space-y-1.5">
+              <p className="text-xs font-semibold text-ink">3D depth</p>
+              <div
+                className="pr-segmented inline-flex flex-wrap items-center gap-0.5 rounded-full p-1"
+                role="group"
+                aria-label="3D depth"
+              >
+                {DEPTH_MODES.map((item) => {
+                  const active = depthMode === item.id;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      aria-pressed={active}
+                      onClick={() => {
+                        setDepthMode(item.id);
+                        saveDepthMode(item.id);
+                      }}
+                      title={item.hint}
+                      className={`pr-pill min-h-[32px] px-3.5 py-1 text-xs transition-all duration-150 cursor-pointer whitespace-nowrap ${
+                        active
+                          ? 'bg-surface font-semibold text-ink shadow-xs'
+                          : 'font-medium text-ink-muted hover:text-ink'
+                      }`}
+                    >
+                      {item.label}
+                    </button>
+                  );
+                })}
+              </div>
+              <p className="text-[11px] text-ink-muted">
+                {DEPTH_MODES.find((d) => d.id === depthMode)?.hint}
               </p>
             </div>
 

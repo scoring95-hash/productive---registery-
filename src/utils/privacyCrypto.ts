@@ -26,9 +26,11 @@ const AI_CHAT_KEY = 'productive_registry_ai_chat_v1';
 const NB_EXPORT_META_KEY = 'productive_registry_nb_export_v1';
 const LOCAL_NOTES_KEY = 'productive_registry_local_notes_v1';
 const OPENJARVIS_CONFIG_KEY = 'productive_registry_openjarvis_v1';
+const GEMINI_KEY_STORAGE_KEY = 'productive_registry_gemini_key_v1';
 const PROFILE_USAGE_KEY = 'productive_registry_profile_usage_v1';
 const QUICK_START_DISMISSED_KEY = 'productive_registry_quick_start_dismissed_v1';
 const SURFACE_FINISH_KEY = 'productive_registry_finish_v1';
+const DEPTH_MODE_KEY = 'productive_registry_depth_v1';
 const MODEL_META_KEY = 'pr_web_edge_saved_models_v1';
 
 export const VAULT_PROTECTED_KEYS = [
@@ -39,6 +41,7 @@ export const VAULT_PROTECTED_KEYS = [
   NB_EXPORT_META_KEY,
   LOCAL_NOTES_KEY,
   OPENJARVIS_CONFIG_KEY,
+  GEMINI_KEY_STORAGE_KEY,
 ] as const;
 
 export const MAX_FAILED_ATTEMPTS = 5;
@@ -1112,11 +1115,19 @@ export async function getLocalDataInventory(): Promise<LocalDataBucket[]> {
     }
 
     const ojRaw = vaultGetItem(OPENJARVIS_CONFIG_KEY);
+    const geminiKeyRaw = vaultGetItem(GEMINI_KEY_STORAGE_KEY);
     const usageRaw = window.localStorage.getItem(PROFILE_USAGE_KEY);
     const qsRaw = window.localStorage.getItem(QUICK_START_DISMISSED_KEY);
     const finishRaw = window.localStorage.getItem(SURFACE_FINISH_KEY);
-    configBytes = byteLen(ojRaw) + byteLen(usageRaw) + byteLen(qsRaw) + byteLen(finishRaw);
-    configCount = [ojRaw, usageRaw, qsRaw, finishRaw].filter(Boolean).length;
+    const depthRaw = window.localStorage.getItem(DEPTH_MODE_KEY);
+    configBytes =
+      byteLen(ojRaw) +
+      byteLen(geminiKeyRaw) +
+      byteLen(usageRaw) +
+      byteLen(qsRaw) +
+      byteLen(finishRaw) +
+      byteLen(depthRaw);
+    configCount = [ojRaw, geminiKeyRaw, usageRaw, qsRaw, finishRaw, depthRaw].filter(Boolean).length;
 
     const modelsRaw = window.localStorage.getItem(MODEL_META_KEY);
     if (modelsRaw) {
@@ -1161,11 +1172,13 @@ export async function getLocalDataInventory(): Promise<LocalDataBucket[]> {
     },
     {
       id: 'config',
-      label: 'Preferences & Local AI Config',
-      detail: 'Local server URL/model settings, surface finish, and profile usage stats',
+      label: 'Preferences & AI Engine Config',
+      detail: 'Optional Gemini API key, local server URL/model, surface finish & 3D depth',
       bytes: configBytes,
       count: configCount,
-      encrypted: encrypted && Boolean(vaultGetItem(OPENJARVIS_CONFIG_KEY)),
+      encrypted:
+        encrypted &&
+        Boolean(vaultGetItem(OPENJARVIS_CONFIG_KEY) || vaultGetItem(GEMINI_KEY_STORAGE_KEY)),
     },
     {
       id: 'months',
@@ -1209,12 +1222,16 @@ export function clearLocalNotesData(): void {
 export function clearLocalConfigData(): void {
   try {
     vaultRemoveItem(OPENJARVIS_CONFIG_KEY);
+    vaultRemoveItem(GEMINI_KEY_STORAGE_KEY);
     window.localStorage.removeItem(PROFILE_USAGE_KEY);
     window.localStorage.removeItem(QUICK_START_DISMISSED_KEY);
     window.localStorage.removeItem(SURFACE_FINISH_KEY);
+    window.localStorage.removeItem(DEPTH_MODE_KEY);
     window.dispatchEvent(new Event('pr-openjarvis-config-updated'));
+    window.dispatchEvent(new Event('pr-gemini-config-updated'));
     window.dispatchEvent(new Event('pr-quick-start-updated'));
     window.dispatchEvent(new Event('pr-finish-updated'));
+    window.dispatchEvent(new Event('pr-depth-updated'));
     window.dispatchEvent(new Event('pr-local-data-cleared'));
   } catch {
     // Ignore

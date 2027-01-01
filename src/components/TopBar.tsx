@@ -36,6 +36,17 @@ import {
   hasAppPasscode,
   updatePrivacyPrefs,
 } from '../utils/privacyCrypto';
+import { HeliumOrb3D } from './HeliumOrb3D';
+
+function openAiEngines(setActiveTab: (tab: NavTab) => void): void {
+  try {
+    window.sessionStorage.setItem('pr-ai-section', 'openjarvis');
+  } catch {
+    // Ignore restricted storage
+  }
+  setActiveTab('ai');
+  window.dispatchEvent(new Event('pr-ai-navigate'));
+}
 
 const PRIMARY_TABS: NavTab[] = ['overview', 'today', 'syllabus', 'tests', 'grill', 'ai'];
 const MOBILE_PRIMARY_TABS: NavTab[] = ['overview', 'today', 'syllabus', 'tests'];
@@ -72,6 +83,26 @@ export function SidebarNav() {
     startTimer,
     pauseTimer,
   } = useStudy();
+
+  const [activeAi, setActiveAi] = useState(() => getActiveAiInfo());
+
+  useEffect(() => {
+    const sync = () => setActiveAi(getActiveAiInfo());
+    const unsub = subscribeWebEdge(sync);
+    window.addEventListener('pr-openjarvis-config-updated', sync);
+    window.addEventListener('pr-gemini-status-updated', sync);
+    window.addEventListener('pr-gemini-config-updated', sync);
+    window.addEventListener('pr-privacy-prefs-updated', sync);
+    window.addEventListener('storage', sync);
+    return () => {
+      unsub();
+      window.removeEventListener('pr-openjarvis-config-updated', sync);
+      window.removeEventListener('pr-gemini-status-updated', sync);
+      window.removeEventListener('pr-gemini-config-updated', sync);
+      window.removeEventListener('pr-privacy-prefs-updated', sync);
+      window.removeEventListener('storage', sync);
+    };
+  }, []);
 
   const ws = state.settings.workspace;
   const activeThemeId = normalizeThemeId(state.settings.theme);
@@ -120,7 +151,7 @@ export function SidebarNav() {
           >
             {monogram}
           </span>
-          <span className="pr-brand block min-w-0 truncate text-[16px] font-bold tracking-[-0.025em] text-ink">
+          <span className="pr-brand block min-w-0 truncate text-[15px] font-bold tracking-[-0.025em] text-ink">
             {appDisplayName}
           </span>
         </button>
@@ -216,7 +247,36 @@ export function SidebarNav() {
         )}
 
         {/* Bottom Utility Links */}
-        <div className="space-y-1 border-t border-line/70 pt-3">
+        <div className="space-y-1.5 border-t border-line/70 pt-3">
+          <button
+            type="button"
+            onClick={() => openAiEngines(setActiveTab)}
+            title={activeAi.statusHint || activeAi.label}
+            className="pr-card flex w-full items-center gap-2.5 bg-surface-muted/45 px-2.5 py-2 text-left hover:border-line-strong cursor-pointer"
+          >
+            <HeliumOrb3D size="sm" tone={activeAi.statusTone} />
+            <span className="min-w-0 flex-1">
+              <span className="block truncate text-[12px] font-semibold text-ink">
+                {activeAi.provider === 'gemini' ? 'Gemini Helium' : activeAi.shortLabel}
+              </span>
+              <span
+                className={`block truncate text-[10.5px] font-medium ${
+                  activeAi.statusTone === 'ready'
+                    ? 'text-recovery'
+                    : activeAi.statusTone === 'warning'
+                      ? 'text-boards'
+                      : 'text-ink-muted'
+                }`}
+              >
+                {activeAi.provider === 'gemini'
+                  ? activeAi.ready
+                    ? 'Ready · tap for settings'
+                    : 'Add key · tap to set up'
+                  : 'Tap to switch engine'}
+              </span>
+            </span>
+          </button>
+
           <div className="flex items-center justify-between gap-2 px-2.5 py-1.5">
             <span className="text-[11px] font-medium text-ink-muted">Theme</span>
             <div className="flex items-center gap-1.5" role="group" aria-label="Quick theme switcher">
@@ -338,9 +398,14 @@ export function TopBar({ onOpenQuickAi }: { onOpenQuickAi?: () => void }) {
   useEffect(() => {
     const sync = () => setActiveAi(getActiveAiInfo());
     const syncLock = () => setLockEnabled(hasAppPasscode());
-    const syncPrefs = () => setDiscreet(getPrivacyPrefs().discreetMode);
+    const syncPrefs = () => {
+      setDiscreet(getPrivacyPrefs().discreetMode);
+      sync();
+    };
     const unsub = subscribeWebEdge(sync);
     window.addEventListener('pr-openjarvis-config-updated', sync);
+    window.addEventListener('pr-gemini-status-updated', sync);
+    window.addEventListener('pr-gemini-config-updated', sync);
     window.addEventListener('pr-privacy-lock-updated', syncLock);
     window.addEventListener('pr-privacy-prefs-updated', syncPrefs);
     window.addEventListener('storage', sync);
@@ -349,6 +414,8 @@ export function TopBar({ onOpenQuickAi }: { onOpenQuickAi?: () => void }) {
     return () => {
       unsub();
       window.removeEventListener('pr-openjarvis-config-updated', sync);
+      window.removeEventListener('pr-gemini-status-updated', sync);
+      window.removeEventListener('pr-gemini-config-updated', sync);
       window.removeEventListener('pr-privacy-lock-updated', syncLock);
       window.removeEventListener('pr-privacy-prefs-updated', syncPrefs);
       window.removeEventListener('storage', sync);
@@ -476,12 +543,12 @@ export function TopBar({ onOpenQuickAi }: { onOpenQuickAi?: () => void }) {
               <button
                 type="button"
                 onClick={onOpenQuickAi}
-                aria-label={`Ask ${ws.navLabels.ai || 'AI'} (${activeAi.shortLabel})`}
-                title={`Ask ${ws.navLabels.ai || 'AI'} · ${activeAi.shortLabel} (⌘J)`}
-                className="pr-pill inline-flex h-9 items-center gap-1.5 px-3 text-xs font-medium text-ink-secondary transition-colors hover:bg-surface-muted/80 hover:text-ink cursor-pointer whitespace-nowrap"
+                aria-label={`Ask ${activeAi.provider === 'gemini' ? 'Gemini Helium' : ws.navLabels.ai || 'AI'} (${activeAi.label})`}
+                title={`${activeAi.label} (⌘J)`}
+                className="pr-pill inline-flex h-9 items-center gap-2 border border-line/70 bg-surface/85 px-3 text-xs font-medium text-ink transition-all hover:border-line-strong hover:bg-surface cursor-pointer whitespace-nowrap"
               >
-                <Sparkles className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
-                <span>Ask {ws.navLabels.ai || 'AI'}</span>
+                <HeliumOrb3D size="xs" tone={activeAi.statusTone} />
+                <span>{activeAi.provider === 'gemini' ? 'Gemini Helium' : `Ask ${ws.navLabels.ai || 'AI'}`}</span>
               </button>
             )}
 
@@ -552,10 +619,10 @@ export function TopBar({ onOpenQuickAi }: { onOpenQuickAi?: () => void }) {
               <button
                 type="button"
                 onClick={onOpenQuickAi}
-                aria-label={`Ask ${ws.navLabels.ai || 'AI'}`}
-                className="pr-pill inline-flex h-9 w-9 items-center justify-center border border-line bg-surface text-ink-secondary active:scale-95 hover:text-ink cursor-pointer"
+                aria-label={`Ask ${activeAi.provider === 'gemini' ? 'Gemini Helium' : ws.navLabels.ai || 'AI'}`}
+                className="pr-pill relative inline-flex h-9 w-9 items-center justify-center border border-line bg-surface text-ink-secondary active:scale-95 hover:text-ink cursor-pointer"
               >
-                <Sparkles className="h-4 w-4" aria-hidden="true" />
+                <HeliumOrb3D size="xs" tone={activeAi.statusTone} />
               </button>
             )}
 
@@ -701,9 +768,9 @@ export function TopBar({ onOpenQuickAi }: { onOpenQuickAi?: () => void }) {
                 const active = activeTab === id;
                 const subtitle =
                   id === 'ai'
-                    ? 'Assistant, YouTube, Notes & Local AI'
+                    ? 'Gemini Helium, YouTube, Notes & Engines'
                     : id === 'customize'
-                      ? 'Themes, tracks & setup card'
+                      ? 'Themes, 3D depth, tracks & setup'
                       : 'Active recall practice';
                 return (
                   <button

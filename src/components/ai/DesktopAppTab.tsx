@@ -1,21 +1,29 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Activity,
+  Bot,
   Check,
   CheckCircle2,
   ChevronDown,
   Copy,
+  Cpu,
   Download,
   ExternalLink,
+  Eye,
+  EyeOff,
+  KeyRound,
   Loader2,
   PlugZap,
   Send,
   ShieldCheck,
+  Sparkles,
   Terminal,
+  Trash2,
 } from 'lucide-react';
 import { useStudy } from '../../context/StudyContext';
 import { loadLocalCustomNotes } from '../../utils/notebookEngine';
 import {
+  AiProviderId,
   buildShellSafeJarvisAskCommand,
   DEFAULT_LITERT_LM_URL,
   DEFAULT_OLLAMA_URL,
@@ -27,6 +35,21 @@ import {
   saveOpenJarvisConfig,
   sendOpenJarvisChat,
 } from '../../utils/openJarvis';
+import {
+  checkGeminiHeliumHealth,
+  clearGeminiApiKey,
+  GEMINI_HELIUM_LABEL,
+  GEMINI_HELIUM_MODEL,
+  getGeminiHeliumStatus,
+  getGeminiStatusMeta,
+  hasGeminiApiKey,
+  loadGeminiApiKey,
+  saveGeminiApiKey,
+  testGeminiApiKey,
+} from '../../utils/geminiHelium';
+import { subscribeWebEdge, getWebEdgeSnapshot } from '../../utils/webEdgeAI';
+import { HeliumOrb3D } from '../HeliumOrb3D';
+import { TiltCard3D } from '../TiltCard3D';
 import { SimpleMarkdown } from '../SimpleMarkdown';
 import { buildUnifiedContextMarkdown, downloadTextFile } from './shared';
 import { WebEdgePanel } from './WebEdgePanel';
@@ -62,11 +85,23 @@ export function DesktopAppTab({
   const localNotes = useMemo(() => loadLocalCustomNotes(), [state.youtubeSources?.length]);
 
   const initialCfg = useMemo(() => loadOpenJarvisConfig(), []);
+  const [activeProvider, setActiveProvider] = useState<AiProviderId>(initialCfg.provider);
   const [baseUrl, setBaseUrl] = useState(initialCfg.baseUrl);
   const [selectedModel, setSelectedModel] = useState(initialCfg.model);
-  const [isDefaultProvider, setIsDefaultProvider] = useState(
-    initialCfg.provider === 'openjarvis'
-  );
+
+  // Gemini Helium BYOK & Live Health State
+  const [heliumStatus, setHeliumStatus] = useState(() => getGeminiHeliumStatus());
+  const [savedKeyExists, setSavedKeyExists] = useState(() => hasGeminiApiKey());
+  const [keyInput, setKeyInput] = useState(() => loadGeminiApiKey());
+  const [showKey, setShowKey] = useState(false);
+  const [heliumTesting, setHeliumTesting] = useState(false);
+  const [heliumTestResult, setHeliumTestResult] = useState<{
+    ok: boolean;
+    latencyMs: number;
+    message: string;
+  } | null>(null);
+
+  const [edgeReady, setEdgeReady] = useState(() => getWebEdgeSnapshot().status === 'ready');
 
   const [testing, setTesting] = useState(false);
   const [probe, setProbe] = useState<OpenJarvisProbeResult | null>(null);
@@ -88,6 +123,36 @@ export function DesktopAppTab({
   const [testError, setTestError] = useState<string | null>(null);
 
   const addressSpace = detectAddressSpace(baseUrl);
+  const mcpLiveUrl =
+    typeof window !== 'undefined' ? `${window.location.origin}/mcp` : '/mcp';
+
+  useEffect(() => {
+    void checkGeminiHeliumHealth();
+    const syncOj = () => {
+      const cfg = loadOpenJarvisConfig();
+      setActiveProvider(cfg.provider);
+      setBaseUrl(cfg.baseUrl);
+      setSelectedModel(cfg.model);
+    };
+    const syncGemini = () => {
+      setHeliumStatus(getGeminiHeliumStatus());
+      setSavedKeyExists(hasGeminiApiKey());
+    };
+    const unsubEdge = subscribeWebEdge(() => {
+      setEdgeReady(getWebEdgeSnapshot().status === 'ready');
+    });
+    window.addEventListener('pr-openjarvis-config-updated', syncOj);
+    window.addEventListener('pr-gemini-status-updated', syncGemini);
+    window.addEventListener('pr-gemini-config-updated', syncGemini);
+    window.addEventListener('pr-privacy-prefs-updated', syncGemini);
+    return () => {
+      unsubEdge();
+      window.removeEventListener('pr-openjarvis-config-updated', syncOj);
+      window.removeEventListener('pr-gemini-status-updated', syncGemini);
+      window.removeEventListener('pr-gemini-config-updated', syncGemini);
+      window.removeEventListener('pr-privacy-prefs-updated', syncGemini);
+    };
+  }, []);
 
   const copyText = async (key: string, text: string, label: string) => {
     try {
@@ -100,12 +165,64 @@ export function DesktopAppTab({
     }
   };
 
-  const persistConfig = (nextUrl: string, nextModel: string, useAsDefault: boolean) => {
+  const selectEngine = (provider: AiProviderId, label: string) => {
+    setActiveProvider(provider);
+    saveOpenJarvisConfig({
+      baseUrl,
+      model: selectedModel,
+      provider,
+    });
+    showToast(`${label} is now active across the whole app.`, 'success');
+  };
+
+  const persistServerConfig = (nextUrl: string, nextModel: string, nextProvider?: AiProviderId) => {
+    const providerToSave = nextProvider ?? activeProvider;
     saveOpenJarvisConfig({
       baseUrl: nextUrl,
       model: nextModel,
-      provider: useAsDefault ? 'openjarvis' : 'local-coach',
+      provider: providerToSave,
     });
+    setActiveProvider(providerToSave);
+  };
+
+  const handleSaveGeminiKey = (e: React.FormEvent) => {
+    e.preventDefault();
+    const clean = keyInput.trim();
+    if (clean.length < 16) {
+      showToast('Paste a valid Gemini API key from Google AI Studio.', 'warning');
+      return;
+    }
+    saveGeminiApiKey(clean);
+    setSavedKeyExists(true);
+    setHeliumTestResult(null);
+    setActiveProvider('gemini');
+    saveOpenJarvisConfig({ baseUrl, model: selectedModel, provider: 'gemini' });
+    showToast('Gemini API key saved (encrypted if workspace lock is on).', 'success');
+  };
+
+  const handleClearGeminiKey = () => {
+    clearGeminiApiKey();
+    setKeyInput('');
+    setSavedKeyExists(false);
+    setHeliumTestResult(null);
+    void checkGeminiHeliumHealth(true);
+    showToast('Removed your saved Gemini API key from this browser.', 'info');
+  };
+
+  const handleTestGeminiHelium = async () => {
+    setHeliumTesting(true);
+    setHeliumTestResult(null);
+    try {
+      const res = await testGeminiApiKey(keyInput.trim() || undefined);
+      setHeliumTestResult(res);
+      showToast(res.message, res.ok ? 'success' : 'warning');
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Unable to test Gemini Helium.';
+      setHeliumTestResult({ ok: false, latencyMs: 0, message });
+      showToast(message, 'warning');
+    } finally {
+      setHeliumTesting(false);
+    }
   };
 
   const handleTestConnection = async () => {
@@ -119,21 +236,21 @@ export function DesktopAppTab({
           ? selectedModel
           : result.models[0] || selectedModel;
       setSelectedModel(nextModel);
-      persistConfig(baseUrl, nextModel, isDefaultProvider);
+      persistServerConfig(baseUrl, nextModel);
       showToast(`Connected to ${result.service}.`, 'success');
     } else {
-      showToast('Server not found yet. Open Setup & Developer Options below for help.', 'warning');
+      showToast('Server not found yet. Open Setup Guides below for help.', 'warning');
     }
     setTesting(false);
   };
 
-  const handleToggleDefault = (checked: boolean) => {
-    setIsDefaultProvider(checked);
-    persistConfig(baseUrl, selectedModel, checked);
+  const handleToggleLocalServerDefault = (checked: boolean) => {
+    const nextProvider: AiProviderId = checked ? 'openjarvis' : 'gemini';
+    persistServerConfig(baseUrl, selectedModel, nextProvider);
     showToast(
       checked
         ? 'Local Server is now active across Assistant, Overview, and Ask AI.'
-        : 'Switched back to Local Coach (instant & offline).',
+        : 'Switched default back to Gemini Helium.',
       'info'
     );
   };
@@ -207,8 +324,267 @@ export function DesktopAppTab({
     }
   };
 
+  const heliumMeta = getGeminiStatusMeta(heliumStatus);
+  const isLocalServerDefault = activeProvider === 'openjarvis';
+
+  const engineCards: Array<{
+    id: AiProviderId;
+    title: string;
+    badge: string;
+    desc: string;
+    tone: 'ready' | 'warning' | 'offline' | 'local';
+    icon: React.ComponentType<{ className?: string }>;
+  }> = [
+    {
+      id: 'gemini',
+      title: GEMINI_HELIUM_LABEL,
+      badge: heliumMeta.shortLabel,
+      desc: 'Fast cloud reasoning, smart plans, YouTube & Notes analysis.',
+      tone: heliumMeta.tone,
+      icon: Sparkles,
+    },
+    {
+      id: 'local-coach',
+      title: 'Local Coach',
+      badge: 'Offline',
+      desc: 'Instant built-in planning & recall with zero network calls.',
+      tone: 'local',
+      icon: Bot,
+    },
+    {
+      id: 'browser-edge',
+      title: 'WebGPU Edge',
+      badge: edgeReady ? 'Ready' : 'Optional',
+      desc: 'Run Gemma privately right inside your browser tab.',
+      tone: edgeReady ? 'ready' : 'warning',
+      icon: Cpu,
+    },
+    {
+      id: 'openjarvis',
+      title: 'Local Server',
+      badge: probe?.ok ? 'Connected' : 'Desktop',
+      desc: 'Connect OpenJarvis, Ollama, or LiteRT-LM on your PC.',
+      tone: probe?.ok ? 'ready' : 'local',
+      icon: PlugZap,
+    },
+  ];
+
   return (
-    <section className="space-y-4">
+    <section className="space-y-5">
+      {/* Unified 3D 4-Engine Picker */}
+      <div className="pr-panel p-4 sm:p-5 space-y-4">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <h2 className="pr-heading text-base font-bold text-ink sm:text-lg">
+              Choose Your System AI Engine
+            </h2>
+            <p className="mt-0.5 text-xs text-ink-secondary leading-relaxed">
+              Your selected engine powers Assistant, Quick AI (⌘J), Overview Catch Up, YouTube Studio, Notes, and Roadmap helpers everywhere.
+            </p>
+          </div>
+          {onOpenAssistant && (
+            <button
+              type="button"
+              onClick={onOpenAssistant}
+              className="pr-pill inline-flex min-h-[34px] items-center gap-1.5 border border-line bg-surface px-3.5 py-1.5 text-xs font-semibold text-ink hover:border-line-strong cursor-pointer"
+            >
+              <span>Open Assistant →</span>
+            </button>
+          )}
+        </div>
+
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          {engineCards.map((card) => {
+            const Icon = card.icon;
+            const selected = activeProvider === card.id;
+            const toneClasses =
+              card.tone === 'ready'
+                ? 'bg-recovery-soft text-recovery'
+                : card.tone === 'warning'
+                  ? 'bg-boards-soft text-boards'
+                  : 'bg-surface-muted text-ink-secondary';
+            return (
+              <TiltCard3D key={card.id} maxTilt={4.5} className="rounded-[var(--radius-card)]">
+                <button
+                  type="button"
+                  aria-pressed={selected}
+                  onClick={() => selectEngine(card.id, card.title)}
+                  className={`pr-card flex h-full w-full flex-col justify-between gap-2.5 p-3.5 text-left cursor-pointer ${
+                    selected
+                      ? 'border-primary bg-primary-soft/55 ring-1 ring-primary/35'
+                      : 'bg-surface hover:border-line-strong'
+                  }`}
+                >
+                  <div className="flex w-full items-center justify-between gap-2">
+                    <span className="inline-flex items-center gap-2">
+                      {card.id === 'gemini' ? (
+                        <HeliumOrb3D size="sm" tone={heliumMeta.tone} />
+                      ) : (
+                        <span className="inline-flex h-6 w-6 items-center justify-center rounded-lg bg-surface-muted text-ink">
+                          <Icon className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
+                        </span>
+                      )}
+                      <span className="text-xs font-semibold text-ink">{card.title}</span>
+                    </span>
+                    <span className={`pr-pill px-2 py-0.5 text-[10px] font-semibold ${toneClasses}`}>
+                      {card.badge}
+                    </span>
+                  </div>
+                  <p className="text-[11px] leading-relaxed text-ink-secondary">{card.desc}</p>
+                  <span className={`text-[10.5px] font-semibold ${selected ? 'text-primary' : 'text-ink-muted'}`}>
+                    {selected ? 'Active everywhere' : 'Click to activate'}
+                  </span>
+                </button>
+              </TiltCard3D>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* Gemini Helium Configuration Card (Server + Encrypted Browser BYOK) */}
+      <TiltCard3D maxTilt={2.2} glare={false} className="rounded-[var(--radius-panel)]">
+        <div className="pr-panel p-4 sm:p-5 space-y-4">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div className="flex items-start gap-3 min-w-0">
+              <HeliumOrb3D size="md" tone={heliumMeta.tone} label="Gemini Helium 3D Core" />
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-2">
+                  <h2 className="pr-heading text-base font-bold text-ink sm:text-lg">
+                    Gemini Helium
+                  </h2>
+                  <code className="rounded-md bg-surface-muted px-1.5 py-0.5 font-mono text-[10px] text-ink-muted">
+                    {GEMINI_HELIUM_MODEL}
+                  </code>
+                </div>
+                <p className="mt-0.5 text-xs text-ink-secondary leading-relaxed">
+                  {heliumMeta.detail}
+                </p>
+              </div>
+            </div>
+            <span
+              className={`pr-pill inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-semibold ${
+                heliumMeta.tone === 'ready'
+                  ? 'bg-recovery-soft text-recovery'
+                  : heliumMeta.tone === 'warning'
+                    ? 'bg-boards-soft text-boards'
+                    : 'bg-surface-muted text-ink-secondary'
+              }`}
+            >
+              <span
+                className={`h-1.5 w-1.5 rounded-full ${
+                  heliumMeta.tone === 'ready'
+                    ? 'bg-recovery'
+                    : heliumMeta.tone === 'warning'
+                      ? 'bg-boards'
+                      : 'bg-ink-muted'
+                }`}
+                aria-hidden="true"
+              />
+              {heliumMeta.shortLabel}
+            </span>
+          </div>
+
+          <form onSubmit={handleSaveGeminiKey} className="space-y-2.5">
+            <label className="block space-y-1 text-xs text-ink-secondary">
+              <span className="inline-flex items-center gap-1.5 font-medium text-ink">
+                <KeyRound className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
+                <span>Personal Gemini API Key (optional · stored locally only)</span>
+              </span>
+              <div className="flex flex-col gap-2 sm:flex-row">
+                <div className="relative flex-1">
+                  <input
+                    type={showKey ? 'text' : 'password'}
+                    autoComplete="off"
+                    spellCheck={false}
+                    value={keyInput}
+                    onChange={(e) => setKeyInput(e.target.value)}
+                    placeholder="Paste your AIza… key from Google AI Studio"
+                    aria-label="Personal Gemini API key"
+                    className="pr-control min-h-[40px] w-full px-3 pr-10 py-2 font-mono text-xs"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowKey((v) => !v)}
+                    aria-label={showKey ? 'Hide API key' : 'Show API key'}
+                    className="absolute right-2 top-1/2 -translate-y-1/2 rounded-md p-1 text-ink-muted hover:text-ink cursor-pointer"
+                  >
+                    {showKey ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+                  </button>
+                </div>
+                <button
+                  type="submit"
+                  className="pr-btn-radius inline-flex min-h-[40px] items-center justify-center gap-1.5 bg-primary px-4 py-2 text-xs font-semibold text-primary-ink cursor-pointer whitespace-nowrap"
+                >
+                  <Check className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>{savedKeyExists ? 'Update Key' : 'Save Key'}</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={heliumTesting}
+                  onClick={() => void handleTestGeminiHelium()}
+                  className="pr-btn-radius inline-flex min-h-[40px] items-center justify-center gap-1.5 border border-line bg-surface px-4 py-2 text-xs font-semibold text-ink hover:border-line-strong disabled:opacity-50 cursor-pointer whitespace-nowrap"
+                >
+                  {heliumTesting ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                  ) : (
+                    <Activity className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
+                  )}
+                  <span>{heliumTesting ? 'Testing…' : 'Test Helium'}</span>
+                </button>
+                {savedKeyExists && (
+                  <button
+                    type="button"
+                    onClick={handleClearGeminiKey}
+                    aria-label="Remove saved Gemini key"
+                    title="Remove saved key from this browser"
+                    className="pr-btn-radius inline-flex min-h-[40px] items-center justify-center gap-1 border border-alert/35 bg-alert-soft/50 px-3 py-2 text-xs font-semibold text-alert hover:bg-alert-soft cursor-pointer"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span className="sm:hidden">Remove</span>
+                  </button>
+                )}
+              </div>
+            </label>
+
+            <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-ink-muted">
+              <span>
+                Your key stays inside this browser (AES-256-GCM encrypted when passcode lock is enabled) and calls{' '}
+                <code className="font-mono text-ink-secondary">generativelanguage.googleapis.com</code> directly.
+              </span>
+              <a
+                href="https://aistudio.google.com/apikey"
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex items-center gap-1 font-medium text-primary hover:underline whitespace-nowrap"
+              >
+                Get free API key <ExternalLink className="h-3 w-3" aria-hidden="true" />
+              </a>
+            </div>
+          </form>
+
+          {heliumTestResult && (
+            <div
+              role={heliumTestResult.ok ? 'status' : 'alert'}
+              className={`pr-card px-3.5 py-2.5 text-xs flex flex-wrap items-center justify-between gap-2 ${
+                heliumTestResult.ok
+                  ? 'border-recovery/40 bg-recovery-soft/45 text-recovery'
+                  : 'border-alert/35 bg-alert-soft/55 text-alert'
+              }`}
+            >
+              <span className="inline-flex items-center gap-1.5 font-medium">
+                {heliumTestResult.ok && <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden="true" />}
+                {heliumTestResult.message}
+              </span>
+              {heliumTestResult.latencyMs > 0 && (
+                <span className="font-mono text-[11px] tabular-nums opacity-85">
+                  {heliumTestResult.latencyMs}ms
+                </span>
+              )}
+            </div>
+          )}
+        </div>
+      </TiltCard3D>
+
       {/* Option 1: On-Device AI (inside this browser, no separate app needed) */}
       <WebEdgePanel onOpenAssistant={onOpenAssistant} />
 
@@ -220,7 +596,7 @@ export function DesktopAppTab({
               Connect a Computer (Optional)
             </h2>
             <p className="mt-0.5 text-xs text-ink-secondary leading-relaxed">
-              Running OpenJarvis, Ollama, or LiteRT-LM on a laptop or desktop? Connect it here for faster private answers.
+              Running OpenJarvis, Ollama, or LiteRT-LM on a laptop or desktop? Connect it here for local server inference.
             </p>
           </div>
           {probe && (
@@ -245,7 +621,7 @@ export function DesktopAppTab({
                 type="button"
                 onClick={() => {
                   setBaseUrl(preset.url);
-                  persistConfig(preset.url, selectedModel, isDefaultProvider);
+                  persistServerConfig(preset.url, selectedModel);
                 }}
                 className={`pr-pill shrink-0 min-h-[32px] px-3.5 py-1.5 text-xs transition-all cursor-pointer whitespace-nowrap ${
                   active
@@ -264,7 +640,7 @@ export function DesktopAppTab({
           <input
             value={baseUrl}
             onChange={(e) => setBaseUrl(e.target.value)}
-            onBlur={() => persistConfig(baseUrl, selectedModel, isDefaultProvider)}
+            onBlur={() => persistServerConfig(baseUrl, selectedModel)}
             placeholder="http://127.0.0.1:8000"
             aria-label="Local AI server address"
             className="pr-control min-h-[40px] flex-1 px-3 py-2 font-mono text-xs"
@@ -301,7 +677,7 @@ export function DesktopAppTab({
                 value={selectedModel}
                 onChange={(e) => {
                   setSelectedModel(e.target.value);
-                  persistConfig(baseUrl, e.target.value, isDefaultProvider);
+                  persistServerConfig(baseUrl, e.target.value);
                 }}
                 className="pr-control min-h-[40px] w-full px-3 py-2 font-mono text-xs"
               >
@@ -316,7 +692,7 @@ export function DesktopAppTab({
                 value={selectedModel}
                 onChange={(e) => {
                   setSelectedModel(e.target.value);
-                  persistConfig(baseUrl, e.target.value, isDefaultProvider);
+                  persistServerConfig(baseUrl, e.target.value);
                 }}
                 placeholder="Auto-picked once connected"
                 className="pr-control min-h-[40px] w-full px-3 py-2 text-xs"
@@ -328,11 +704,11 @@ export function DesktopAppTab({
             <label className="pr-card flex min-h-[40px] items-center gap-2.5 bg-canvas px-3 py-2 cursor-pointer text-xs">
               <input
                 type="checkbox"
-                checked={isDefaultProvider}
-                onChange={(e) => handleToggleDefault(e.target.checked)}
+                checked={isLocalServerDefault}
+                onChange={(e) => handleToggleLocalServerDefault(e.target.checked)}
                 className="h-4 w-4 accent-[var(--accent-primary)]"
               />
-              <span className="font-medium text-ink">Use everywhere (Assistant, Overview &amp; Ask AI)</span>
+              <span className="font-medium text-ink">Use Local Server as default engine</span>
             </label>
           </div>
         </div>
@@ -342,7 +718,8 @@ export function DesktopAppTab({
             <p className="font-semibold">Couldn&apos;t find a running server at that address.</p>
             <p className="leading-relaxed">{probe.error}</p>
             <p className="text-[11px] opacity-90">
-              You can keep using <strong className="underline">Local Coach</strong> and <strong className="underline">Notes Studio</strong> right now with zero setup.
+              You can keep using <strong className="underline">Gemini Helium</strong> or{' '}
+              <strong className="underline">Local Coach</strong> right now.
             </p>
           </div>
         )}
@@ -419,8 +796,9 @@ export function DesktopAppTab({
         <p className="flex items-start gap-2 border-t border-line pt-3 text-xs text-ink-secondary">
           <ShieldCheck className="mt-0.5 h-3.5 w-3.5 shrink-0 text-recovery" aria-hidden="true" />
           <span>
-            Everything here is free. Built-in <strong className="text-ink">Local Coach</strong>,{' '}
-            <strong className="text-ink">Notes Studio</strong>, and on-device models work with no account and no API fees.
+            Built-in <strong className="text-ink">Local Coach</strong>,{' '}
+            <strong className="text-ink">Notes Studio</strong>, and on-device models work 100% free with zero account.{' '}
+            <strong className="text-ink">Gemini Helium</strong> works via server config or your own encrypted Google AI Studio key.
           </span>
         </p>
       </div>
@@ -553,7 +931,7 @@ export function DesktopAppTab({
             </div>
           </div>
 
-          {/* Optional MCP & desktop tools */}
+          {/* Live MCP endpoint */}
           <div className="space-y-2.5 border-t border-line pt-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
@@ -576,17 +954,13 @@ export function DesktopAppTab({
                 type="text"
                 readOnly
                 aria-label="MCP Server URL"
-                value="http://127.0.0.1:3000/mcp"
+                value={mcpLiveUrl}
                 className="pr-control min-h-[38px] flex-1 px-3 py-2 font-mono text-xs text-ink"
               />
               <button
                 type="button"
                 onClick={() =>
-                  void copyText(
-                    'mcp-url',
-                    'http://127.0.0.1:3000/mcp',
-                    'Local link copied.'
-                  )
+                  void copyText('mcp-url', mcpLiveUrl, 'MCP URL copied.')
                 }
                 className="pr-btn-radius inline-flex min-h-[38px] items-center justify-center gap-1.5 border border-line bg-surface px-3.5 py-1.5 text-xs font-medium text-ink cursor-pointer whitespace-nowrap"
               >

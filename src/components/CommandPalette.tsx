@@ -119,10 +119,17 @@ export function CommandPalette({
     setQuery('');
     setActiveIndex(0);
     setActiveAi(getActiveAiInfo());
-    const unsub = subscribeWebEdge(() => setActiveAi(getActiveAiInfo()));
+    const sync = () => setActiveAi(getActiveAiInfo());
+    const unsub = subscribeWebEdge(sync);
+    window.addEventListener('pr-gemini-status-updated', sync);
+    window.addEventListener('pr-gemini-config-updated', sync);
+    window.addEventListener('pr-openjarvis-config-updated', sync);
     const t = window.setTimeout(() => inputRef.current?.focus(), 20);
     return () => {
       unsub();
+      window.removeEventListener('pr-gemini-status-updated', sync);
+      window.removeEventListener('pr-gemini-config-updated', sync);
+      window.removeEventListener('pr-openjarvis-config-updated', sync);
       window.clearTimeout(t);
     };
   }, [open]);
@@ -142,12 +149,29 @@ export function CommandPalette({
       {
         id: 'ai-context',
         group: 'Ask AI',
-        label: `Ask ${aiLabel}: ${ctxPrompt}`,
-        subtitle: `Instant via ${activeAi.shortLabel} · tailored to this screen`,
-        keywords: `ask ai coach plan help assistant ${aiLabel}`,
+        label: `Ask ${activeAi.provider === 'gemini' ? 'Gemini Helium' : aiLabel}: ${ctxPrompt}`,
+        subtitle: `${activeAi.label} · tailored to this screen`,
+        keywords: `ask ai coach plan help assistant gemini helium ${aiLabel}`,
         shortcut: '⌘J',
         icon: Sparkles,
         onSelect: () => onOpenQuickAi(ctxPrompt),
+      },
+      {
+        id: 'ai-engines',
+        group: 'Ask AI',
+        label: 'Configure Gemini Helium & AI Engines',
+        subtitle: 'Add a free Gemini API key, test status, or switch to Local Coach / WebGPU',
+        keywords: 'gemini helium api key byok engines local coach ollama webgpu',
+        icon: Sparkles,
+        onSelect: () => {
+          try {
+            window.sessionStorage.setItem('pr-ai-section', 'openjarvis');
+          } catch {
+            // Ignore
+          }
+          setActiveTab('ai');
+          window.dispatchEvent(new Event('pr-ai-navigate'));
+        },
       },
       {
         id: 'act-quick-log',

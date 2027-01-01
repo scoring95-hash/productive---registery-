@@ -30,6 +30,8 @@ import {
   subscribeCrossTabLock,
   updatePrivacyPrefs,
 } from './utils/privacyCrypto';
+import { checkGeminiHeliumHealth } from './utils/geminiHelium';
+import { applyDepthMode, loadDepthMode } from './data/themes';
 
 const TAB_ORDER: NavTab[] = ['overview', 'today', 'syllabus', 'tests', 'grill', 'ai', 'customize'];
 
@@ -47,17 +49,26 @@ function StudyShell() {
     window.scrollTo({ top: 0, left: 0, behavior: 'auto' });
   }, [activeTab]);
 
-  // Apply persisted Discreet Mode immediately on mount and keep synced across tabs
+  // Apply persisted Discreet Mode + 3D Depth mode and probe live Gemini Helium health
   useEffect(() => {
     const syncPrefs = () => {
       applyDiscreetModeDom(getPrivacyPrefs().discreetMode);
+      void checkGeminiHeliumHealth(true);
+    };
+    const syncDepth = () => {
+      applyDepthMode(loadDepthMode());
     };
     syncPrefs();
+    syncDepth();
     window.addEventListener('pr-privacy-prefs-updated', syncPrefs);
+    window.addEventListener('pr-depth-updated', syncDepth);
     window.addEventListener('storage', syncPrefs);
+    window.addEventListener('storage', syncDepth);
     return () => {
       window.removeEventListener('pr-privacy-prefs-updated', syncPrefs);
+      window.removeEventListener('pr-depth-updated', syncDepth);
       window.removeEventListener('storage', syncPrefs);
+      window.removeEventListener('storage', syncDepth);
     };
   }, []);
 
