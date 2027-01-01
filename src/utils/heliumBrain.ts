@@ -274,10 +274,10 @@ export function computeOffDayPlan(
     summary =
       offDays.length > 0
         ? `All caught up — zero missed tasks. Your next off day (${offDays[0].label}) stays 100% protected for rest or light revision.`
-        : `All caught up — zero missed tasks. Tip: mark an off/recharge day so Helium always has a burnout-safe buffer ready.`;
+        : `All caught up — zero missed tasks. Tip: mark an off/recharge day so your Personal Assistant always has a burnout-safe buffer ready.`;
   } else if (moves.length > 0) {
     const uniqueTargetDays = new Set(moves.map((m) => formatShortDate(m.toDate, selectedDate)));
-    summary = `Helium mapped ${missedTasks.length} missed task${missedTasks.length === 1 ? '' : 's'} (${totalMissedHrs}h) into ${Array.from(uniqueTargetDays).slice(0, 3).join(', ')}${uniqueTargetDays.size > 3 ? '…' : ''} without exceeding your ${rechargeCap}h/day recovery cap.`;
+    summary = `Your Personal Assistant mapped ${missedTasks.length} missed task${missedTasks.length === 1 ? '' : 's'} (${totalMissedHrs}h) into ${Array.from(uniqueTargetDays).slice(0, 3).join(', ')}${uniqueTargetDays.size > 3 ? '…' : ''} without exceeding your ${rechargeCap}h/day recovery cap.`;
   } else {
     summary = `Found ${missedTasks.length} missed task${missedTasks.length === 1 ? '' : 's'}, but upcoming off days are full. Add a recharge day to rebalance safely.`;
   }
@@ -448,7 +448,7 @@ export function buildHeliumSituationBrief(
   const riskAlerts: string[] = [];
   if (missedCount > 0) {
     riskAlerts.push(
-      `${missedCount} overdue task${missedCount === 1 ? '' : 's'} (${rebalancePlan.totalMissedHrs}h) — Helium can shift them into your off days safely.`
+      `${missedCount} overdue task${missedCount === 1 ? '' : 's'} (${rebalancePlan.totalMissedHrs}h) — your Personal Assistant can shift them into your off days safely.`
     );
   }
   const soonTest = state.tests
@@ -462,11 +462,11 @@ export function buildHeliumSituationBrief(
   }
 
   const whereYouAre = isBrandNew
-    ? 'Clean slate ready. Add a goal, import a plan, or let Helium start your first focus block.'
+    ? 'Clean slate ready. Add a goal, import a plan, or let your Personal Assistant start your first focus block.'
     : `${roadmapDone}/${roadmapTotal} roadmap done (${roadmapPct}%) · ${todayHoursDone}h/${todayHoursTarget}h today · ${weekHoursDone}h/${weekHoursTarget}h this week · ${goalsDone}/${goalsTotal} goals · ${streak}-day streak.`;
 
   const paceReason = isBrandNew
-    ? 'Once you log your first session or add tasks, Helium tracks your pace live.'
+    ? 'Once you log your first session or add tasks, your Personal Assistant tracks your pace live.'
     : missedCount > 0
       ? `Behind mainly due to ${missedCount} missed task${missedCount === 1 ? '' : 's'} (${rebalancePlan.totalMissedHrs}h). ${rebalancePlan.summary}`
       : weekHoursDone >= weekHoursTarget * 0.85
@@ -543,7 +543,7 @@ function buildCompactContext(state: StudyOSState, selectedDate: string, brief: H
  * Unified Helium Executive Brain:
  * - Always executes real app math, situation checks, and off-day rebalancing instantly
  *   with zero setup required.
- * - Automatically escalates open-ended reasoning & natural commands to Gemini Helium
+ * - Automatically escalates open-ended reasoning & natural commands to Personal Assistant
  *   (`gemini-helium`) whenever server or personal BYOK key is ready.
  */
 export async function runHeliumCommand(params: {
@@ -619,15 +619,15 @@ export async function runHeliumCommand(params: {
     }
 
     const reply = [
-      `**Helium sorted your entire workspace.**`,
+      `**Here is a plan preview — nothing has changed yet.**`,
       `- **Where you are:** ${brief.whereYouAre}`,
       `- **Pace:** **${brief.paceLabel}** (${brief.paceScore}/100) — ${brief.paceReason}`,
       brief.rebalancePlan.missedTasks.length > 0
         ? `- **Off-day management:** ${brief.rebalancePlan.summary}`
         : `- **Off-day buffer:** Zero overdue tasks — your upcoming off days stay protected.`,
       actions.length > 0
-        ? `Tap **Apply All (${actions.length})** below and I will execute everything automatically (with 1-click **Undo**).`
-        : `Everything is already organized and on track.`,
+        ? `Review the ${actions.length} proposed change${actions.length === 1 ? '' : 's'} below. Nothing is applied until you tap **Apply** (Undo stays available).`
+        : `Everything is already organized and on track — no changes needed.`,
     ].join('\n');
 
     return {
@@ -636,7 +636,7 @@ export async function runHeliumCommand(params: {
       brief,
       rebalancePlan: brief.rebalancePlan,
       actions,
-      engineLabel: 'Helium Autopilot Brain',
+      engineLabel: 'Personal Assistant Autopilot Brain',
       usedCloud: false,
     };
   }
@@ -682,7 +682,7 @@ export async function runHeliumCommand(params: {
       brief,
       rebalancePlan: plan,
       actions,
-      engineLabel: 'Helium Off-Day Scheduler',
+      engineLabel: 'Personal Assistant Off-Day Scheduler',
       usedCloud: false,
     };
   }
@@ -717,7 +717,7 @@ export async function runHeliumCommand(params: {
       brief,
       rebalancePlan: brief.rebalancePlan,
       actions: statusActions,
-      engineLabel: 'Helium Pace Engine',
+      engineLabel: 'Personal Assistant Pace Engine',
       usedCloud: false,
     };
   }
@@ -742,7 +742,7 @@ export async function runHeliumCommand(params: {
       reply: `Prepared to log **${minutes}m** for **${topic}**. Tap Apply to record it right now.`,
       brief,
       actions,
-      engineLabel: 'Helium Action Engine',
+      engineLabel: 'Personal Assistant Action Engine',
       usedCloud: false,
     };
   }
@@ -762,7 +762,7 @@ export async function runHeliumCommand(params: {
         reply: `Ready to launch **${nextBlock.title.split('·')[0]?.trim() || 'Focus Block'}**.`,
         brief,
         actions,
-        engineLabel: 'Helium Action Engine',
+        engineLabel: 'Personal Assistant Action Engine',
         usedCloud: false,
       };
     }
@@ -781,7 +781,7 @@ export async function runHeliumCommand(params: {
       reply: 'Ready to pause your active timer.',
       brief,
       actions,
-      engineLabel: 'Helium Action Engine',
+      engineLabel: 'Personal Assistant Action Engine',
       usedCloud: false,
     };
   }
@@ -799,7 +799,7 @@ export async function runHeliumCommand(params: {
       reply: 'Got you — switching to **Light Day (MVD)** keeps your streak alive with only essentials.',
       brief,
       actions,
-      engineLabel: 'Helium Action Engine',
+      engineLabel: 'Personal Assistant Action Engine',
       usedCloud: false,
     };
   }
@@ -817,7 +817,7 @@ export async function runHeliumCommand(params: {
       reply: 'Ready to shift the entire UI to **Obsidian Gold** dark mode.',
       brief,
       actions,
-      engineLabel: 'Helium Action Engine',
+      engineLabel: 'Personal Assistant Action Engine',
       usedCloud: false,
     };
   }
@@ -835,7 +835,7 @@ export async function runHeliumCommand(params: {
       reply: 'Ready to shift back to **Minimal Studio**.',
       brief,
       actions,
-      engineLabel: 'Helium Action Engine',
+      engineLabel: 'Personal Assistant Action Engine',
       usedCloud: false,
     };
   }
@@ -853,7 +853,7 @@ export async function runHeliumCommand(params: {
       reply: 'Switching depth to **Immersive 3D** with full orbital perspective.',
       brief,
       actions,
-      engineLabel: 'Helium Action Engine',
+      engineLabel: 'Personal Assistant Action Engine',
       usedCloud: false,
     };
   }
@@ -889,7 +889,7 @@ export async function runHeliumCommand(params: {
       reply: `Opening **${tab}** for you.`,
       brief,
       actions,
-      engineLabel: 'Helium Navigation',
+      engineLabel: 'Personal Assistant Navigation',
       usedCloud: false,
     };
   }
@@ -935,7 +935,7 @@ export async function runHeliumCommand(params: {
       `- **Pace:** **${brief.paceLabel}** (${brief.paceScore}/100) — ${brief.paceReason}`,
       `- **Next move:** ${brief.nextMoves[0]?.label || 'Pick your top priority'} (${brief.nextMoves[0]?.detail || 'ready'}).`,
       !cloudReady
-        ? `_Tip: Add a free Gemini API key in **AI → Engines** to unlock open-ended Gemini Helium conversations on top of the built-in brain._`
+        ? `_Tip: Add a free Gemini API key in **Assistant → Engines** to unlock open-ended Personal Assistant conversations on top of the built-in brain._`
         : '',
     ]
       .filter(Boolean)
@@ -943,7 +943,7 @@ export async function runHeliumCommand(params: {
     brief,
     rebalancePlan: brief.rebalancePlan.missedTasks.length > 0 ? brief.rebalancePlan : undefined,
     actions: fallbackActions,
-    engineLabel: 'Helium Built-in Brain',
+    engineLabel: 'Personal Assistant Built-in Brain',
     usedCloud: false,
   };
 }

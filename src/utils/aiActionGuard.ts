@@ -1,0 +1,113 @@
+/**
+ * Guardrails for AI-proposed actions. Model output is untrusted input:
+ * only allowlisted action names run, arguments are sanitized and capped,
+ * and auto-apply (off by default) may only execute low-impact additive
+ * actions. Anything that moves, completes, removes, or reconfigures
+ * existing work always waits for explicit user confirmation.
+ */
+
+export const AI_ACTION_ALLOWLIST = new Set([
+  'logStudySession',
+  'addScheduledTask',
+  'rescheduleTask',
+  'rebalanceMissedTasks',
+  'completeTask',
+  'addChapterItem',
+  'updateChapterStatus',
+  'addGoalItem',
+  'completeGoal',
+  'addErrorLogEntry',
+  'addGrillCard',
+  'generateErrorFlashcards',
+  'addScheduledTest',
+  'addRechargeDate',
+  'removeRechargeDate',
+  'setMvdMode',
+  'logTechMinutes',
+  'startFocusTimer',
+  'pauseFocusTimer',
+  'navigateToTab',
+  'setAppTheme',
+  'setDepthMode',
+]);
+
+/** Additive, easily reversible actions eligible for opt-in auto-apply. */
+export const AUTO_APPLY_SAFE_ACTIONS = new Set([
+  'logStudySession',
+  'addScheduledTask',
+  'addChapterItem',
+  'addGoalItem',
+  'addErrorLogEntry',
+  'addGrillCard',
+  'addScheduledTest',
+  'addRechargeDate',
+  'logTechMinutes',
+]);
+
+export function isAutoApplySafe(actionName: string): boolean {
+  return AUTO_APPLY_SAFE_ACTIONS.has(actionName);
+}
+
+const DANGEROUS_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+const MAX_STRING = 2000;
+const MAX_ARRAY = 50;
+const MAX_DEPTH = 6;
+
+function sanitizeValue(value: unknown, depth: number): unknown {
+  if (depth > MAX_DEPTH) return null;
+  if (typeof value === 'string') return value.slice(0, MAX_STRING);
+  if (typeof value === 'number') return Number.isFinite(value) ? value : 0;
+  if (typeof value === 'boolean' || value === null) return value;
+  if (Array.isArray(value)) {
+    return value.slice(0, MAX_ARRAY).map((item) => sanitizeValue(item, depth + 1));
+  }
+  if (value && typeof value === 'object') {
+    const out: Record<string, unknown> = {};
+    for (const [key, val] of Object.entries(value as Record<string, unknown>)) {
+      if (DANGEROUS_KEYS.has(key)) continue;
+      out[key.slice(0, 100)] = sanitizeValue(val, depth + 1);
+    }
+    return out;
+  }
+  return null;
+}
+
+export interface GuardedAction {
+  ok: boolean;
+  error?: string;
+  args: Record<string, unknown>;
+}
+
+export function guardAiAction(name: unknown, args: unknown): GuardedAction {
+  if (typeof name !== 'string' || !AI_ACTION_ALLOWLIST.has(name)) {
+    return { ok: false, error: 'Unknown or disallowed AI action.', args: {} };
+  }
+  const clean =
+    args && typeof args === 'object' && !Array.isArray(args)
+      ? (sanitizeValue(args, 0) as Record<string, unknown>)
+      : {};
+  return { ok: true, args: clean };
+}
+
+export interface AiActionAuditEntry {
+  at: string;
+  name: string;
+  summary: string;
+  ok: boolean;
+  auto: boolean;
+}
+
+const AUDIT_KEY = 'pr_ai_action_audit_v1';
+const MAX_AUDIT_ENTRIES = 100;
+
+/** Append to a small local audit trail (summaries only, never secrets). */
+export function recordAiActionAudit(entry: AiActionAuditEntry): void {
+  try {
+    const raw = window.localStorage.getItem(AUDIT_KEY);
+    const list = raw ? (JSON.parse(raw) as AiActionAuditEntry[]) : [];
+    const next = [...(Array.isArray(list) ? list : []), entry].slice(-MAX_AUDIT_ENTRIES);
+    window.localStorage.setItem(AUDIT_KEY, JSON.stringify(next));
+  } catch {
+    // Audit is best-effort; never block the action on storage errors.
+  }
+}

@@ -24,8 +24,11 @@ import {
   exportStateAsJson,
   getBudgetTrackers,
   getExecutionBlocks,
+  getTodayKey,
   isSundayDate,
 } from '../utils/storage';
+import { getBackupStatus, validateBackupCandidate } from '../utils/backup';
+import { STATE_VERSION } from '../data/defaults';
 import {
   DEPTH_MODES,
   DepthMode,
@@ -245,6 +248,7 @@ export function CustomizeView() {
     addPhase3Milestone,
     deletePhase3Milestone,
     importJsonState,
+    markBackupExported,
     resetAllData,
     setActiveTab,
     setPlanImportOpen,
@@ -291,6 +295,11 @@ export function CustomizeView() {
   const [pendingBlueprintId, setPendingBlueprintId] = useState<string | null>(null);
   const [blueprintCategory, setBlueprintCategory] = useState<'All' | BlueprintCategory>('All');
   const [importError, setImportError] = useState<string | null>(null);
+  const [pendingImport, setPendingImport] = useState<{
+    text: string;
+    summary: string;
+  } | null>(null);
+  const backupStatus = getBackupStatus(state, getTodayKey());
   const [showSetupCard, setShowSetupCard] = useState<boolean>(() => !isQuickStartDismissed());
   const [surfaceFinish, setSurfaceFinish] = useState<SurfaceFinish>(() => loadSurfaceFinish());
   const [depthMode, setDepthMode] = useState<DepthMode>(() => loadDepthMode());
@@ -457,11 +466,20 @@ export function CustomizeView() {
     const reader = new FileReader();
     reader.onload = () => {
       const text = typeof reader.result === 'string' ? reader.result : '';
-      const result = importJsonState(text);
-      if (!result.ok) {
-        setImportError(result.error || 'Import failed.');
-      } else {
+      try {
+        const validation = validateBackupCandidate(JSON.parse(text), STATE_VERSION);
+        if (!validation.ok || !validation.summary) {
+          setImportError(validation.error || 'Import failed.');
+          return;
+        }
+        const sum = validation.summary;
         setImportError(null);
+        setPendingImport({
+          text,
+          summary: `${sum.chapters} roadmap items, ${sum.dailyLogs} daily logs, ${sum.tests} tests, ${sum.errorLog} review entries, ${sum.goals} goals and ${sum.scheduledTasks} scheduled tasks.${validation.warnings.length ? ` ${validation.warnings.join(' ')}` : ''}`,
+        });
+      } catch {
+        setImportError('Could not parse JSON file.');
       }
     };
     reader.onerror = () => setImportError('Unable to read the selected file.');
@@ -2221,6 +2239,12 @@ export function CustomizeView() {
                 <p className="mt-0.5 text-xs leading-relaxed text-ink-secondary">
                   Your plan and logs stay private on this device. Export a JSON snapshot anytime to back up your data or move to another device.
                 </p>
+                <p
+                  className={`mt-2 text-xs font-medium ${backupStatus.due ? 'text-alert' : 'text-ink-muted'}`}
+                  role={backupStatus.due ? 'alert' : undefined}
+                >
+                  {backupStatus.message}
+                </p>
               </div>
 
               {importError && (
@@ -2234,6 +2258,7 @@ export function CustomizeView() {
                   type="button"
                   onClick={() => {
                     exportStateAsJson(state);
+                    markBackupExported();
                     showToast('JSON backup downloaded.', 'success');
                   }}
                   className="pr-btn-radius inline-flex min-h-[40px] items-center gap-1.5 bg-primary px-4 py-2 text-xs font-semibold text-primary-ink hover:bg-primary-hover cursor-pointer"
@@ -2285,6 +2310,21 @@ export function CustomizeView() {
             applyBlueprint(pendingBlueprintId);
           }
           setPendingBlueprintId(null);
+        }}
+      />
+
+      <ConfirmDialog
+        open={Boolean(pendingImport)}
+        title="Restore this backup?"
+        description={`This replaces your current workspace with the backup: ${pendingImport?.summary || ''} Export your current workspace first if you may want to return to it.`}
+        confirmLabel="Restore backup"
+        destructive
+        onCancel={() => setPendingImport(null)}
+        onConfirm={() => {
+          if (!pendingImport) return;
+          const result = importJsonState(pendingImport.text);
+          if (!result.ok) setImportError(result.error || 'Import failed.');
+          setPendingImport(null);
         }}
       />
 

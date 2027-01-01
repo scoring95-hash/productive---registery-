@@ -65,6 +65,7 @@ import {
   sendGeminiHeliumChat,
 } from '../../utils/geminiHelium';
 import { SimpleMarkdown } from '../SimpleMarkdown';
+import { getNextBestAction } from '../../utils/nextAction';
 import {
   downloadTextFile,
   getSpeechRecognitionCtor,
@@ -84,10 +85,10 @@ const PROVIDER_META: Record<
   { label: string; short: string; badge: string; hint: string }
 > = {
   gemini: {
-    label: 'Gemini Helium',
-    short: 'Gemini Helium',
+    label: 'Personal Assistant',
+    short: 'Personal Assistant',
     badge: 'System AI',
-    hint: 'Fast built-in cloud reasoning powered by Gemini Helium through the app server.',
+    hint: 'Fast built-in cloud reasoning powered by your Personal Assistant through the app server.',
   },
   'local-coach': {
     label: 'Local Coach',
@@ -120,7 +121,19 @@ export function AiAssistantTab({
   onOpenOpenJarvis?: () => void;
   onOpenNotebookLM?: () => void;
 }) {
-  const { state, selectedDate, setActiveTab, showToast, applyProposedAction } = useStudy();
+  const {
+    state,
+    selectedDate,
+    setActiveTab,
+    showToast,
+    applyProposedAction,
+    canUndoHelium,
+    undoLastHeliumRun,
+  } = useStudy();
+  const contextSummary = useMemo(
+    () => getNextBestAction(state, selectedDate),
+    [state, selectedDate]
+  );
   const ws = state.settings.workspace;
   const subjects = ws.subjects.length > 0 ? ws.subjects : ['General'];
   const youtubeSources = state.youtubeSources ?? [];
@@ -205,7 +218,8 @@ export function AiAssistantTab({
   }, []);
 
   useEffect(() => {
-    chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+    const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    chatEndRef.current?.scrollIntoView({ behavior: reduceMotion ? 'auto' : 'smooth' });
   }, [messages.length, chatBusy, activeThreadId]);
 
   useEffect(() => {
@@ -325,7 +339,14 @@ export function AiAssistantTab({
     if (!prompt || chatBusy) return;
 
     const chosenMode = forceMode ?? assistantMode;
-    const chosenProvider = forceProvider ?? provider;
+    const requestedProvider = forceProvider ?? provider;
+    // Seamless fallback: with no Gemini key configured, answer instantly
+    // with the offline Local Coach instead of showing a setup error.
+    const geminiNeedsKey =
+      requestedProvider === 'gemini' && getGeminiHeliumStatus() === 'needs-key';
+    const chosenProvider: AiProviderId = geminiNeedsKey
+      ? 'local-coach'
+      : requestedProvider;
     setLastPrompt(prompt);
 
     const historySnapshot = isRetry ? messages.slice(0, -1) : messages;
@@ -405,7 +426,9 @@ export function AiAssistantTab({
           id: `a-${Date.now()}`,
           role: 'assistant',
           provider: 'local-coach',
-          content: localRes.reply,
+          content: geminiNeedsKey
+            ? `Answered privately with Local Coach — add a free Gemini key in Assistant → Engines anytime for deeper reasoning.\n\n${localRes.reply}`
+            : localRes.reply,
           actions: localRes.actions,
           artifact: localRes.artifact,
           createdAt: new Date().toISOString(),
@@ -727,6 +750,7 @@ export function AiAssistantTab({
 
   const localNoteCount = loadLocalCustomNotes().length;
 
+
   return (
     <section className="grid grid-cols-1 gap-4 lg:grid-cols-12">
       {/* Left Rail: Clean Minimal Sidebar (compact collapsible drawer on mobile) */}
@@ -752,8 +776,15 @@ export function AiAssistantTab({
           </div>
 
           <div className={`${showThreadsDrawer ? 'block' : 'hidden'} lg:block space-y-4`}>
+            {/* Advanced controls stay tucked away */}
+            <details className="group border-t border-line pt-3">
+              <summary className="cursor-pointer list-none text-xs font-semibold text-ink-secondary transition-colors hover:text-ink [&::-webkit-details-marker]:hidden">
+                Engine &amp; context
+                <span aria-hidden="true" className="ml-1 inline-block transition-transform group-open:rotate-90">›</span>
+              </summary>
+              <div className="mt-3 space-y-4">
             {/* Compact Engine Selector */}
-            <div className="space-y-2 border-t border-line pt-3">
+            <div className="space-y-2">
               <label className="block space-y-1">
                 <span className="text-xs font-semibold text-ink">AI Engine</span>
                 <select
@@ -823,6 +854,46 @@ export function AiAssistantTab({
               )}
             </div>
 
+            {/* Workspace Context Toggles */}
+            <div className="space-y-2 border-t border-line/70 pt-3">
+              <p className="text-xs font-semibold text-ink">Include context</p>
+              <div className="grid grid-cols-2 gap-x-2 gap-y-1">
+                {[
+                  { key: 'roadmap', label: `Roadmap (${state.chapters.filter((c) => c.status !== 'Done').length})` },
+                  { key: 'errors', label: `Reviews (${state.errorLog.filter((e) => e.status === 'Revisit').length})` },
+                  { key: 'youtube', label: `YouTube (${youtubeSources.length})` },
+                  { key: 'notes', label: `Notes (${localNoteCount})` },
+                ].map((item) => {
+                  const k = item.key as keyof typeof ctxFlags;
+                  const on = ctxFlags[k];
+                  return (
+                    <label
+                      key={k}
+                      className={`flex min-h-[32px] items-center gap-2 rounded-lg px-1.5 py-1 text-[11px] font-medium cursor-pointer transition-colors hover:bg-surface-muted/60 ${
+                        on ? 'text-ink' : 'text-ink-muted'
+                      }`}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={on}
+                        onChange={() => setCtxFlags((prev) => ({ ...prev, [k]: !prev[k] }))}
+                        className="h-3.5 w-3.5 shrink-0 accent-primary"
+                      />
+                      <span className="truncate">{item.label}</span>
+                    </label>
+                  );
+                })}
+              </div>
+              <p className="text-[11px] leading-relaxed text-ink-muted">
+                {provider === 'gemini'
+                  ? 'Only the context you enable above is sent to Gemini. Everything else stays in this browser.'
+                  : 'The selected local engine answers on this device, so your context never leaves it.'}{' '}
+                Changes always wait for your confirmation.
+              </p>
+            </div>
+              </div>
+            </details>
+
             {/* Thread List */}
             <div className="space-y-1.5 border-t border-line pt-3">
               <p className="text-xs font-semibold text-ink">
@@ -866,44 +937,13 @@ export function AiAssistantTab({
               </div>
             </div>
 
-            {/* Workspace Context Toggles */}
-            <div className="space-y-2 border-t border-line/70 pt-3">
-              <p className="text-xs font-semibold text-ink">Include context</p>
-              <div className="grid grid-cols-2 gap-x-2 gap-y-1">
-                {[
-                  { key: 'roadmap', label: `Roadmap (${state.chapters.filter((c) => c.status !== 'Done').length})` },
-                  { key: 'errors', label: `Reviews (${state.errorLog.filter((e) => e.status === 'Revisit').length})` },
-                  { key: 'youtube', label: `YouTube (${youtubeSources.length})` },
-                  { key: 'notes', label: `Notes (${localNoteCount})` },
-                ].map((item) => {
-                  const k = item.key as keyof typeof ctxFlags;
-                  const on = ctxFlags[k];
-                  return (
-                    <label
-                      key={k}
-                      className={`flex min-h-[32px] items-center gap-2 rounded-lg px-1.5 py-1 text-[11px] font-medium cursor-pointer transition-colors hover:bg-surface-muted/60 ${
-                        on ? 'text-ink' : 'text-ink-muted'
-                      }`}
-                    >
-                      <input
-                        type="checkbox"
-                        checked={on}
-                        onChange={() => setCtxFlags((prev) => ({ ...prev, [k]: !prev[k] }))}
-                        className="h-3.5 w-3.5 shrink-0 accent-primary"
-                      />
-                      <span className="truncate">{item.label}</span>
-                    </label>
-                  );
-                })}
-              </div>
-            </div>
           </div>
         </div>
       </aside>
 
       {/* Center: Conversation Stage */}
       <div
-        className={`pr-panel flex min-h-[580px] flex-col p-4 sm:p-6 ${
+        className={`pr-panel flex min-h-[520px] flex-col p-4 sm:min-h-[580px] sm:p-6 ${
           activeArtifact ? 'lg:col-span-5' : 'lg:col-span-9'
         }`}
       >
@@ -1024,42 +1064,67 @@ export function AiAssistantTab({
         </div>
 
         {/* Messages */}
-        <div className="flex-1 space-y-5 overflow-y-auto py-5 pr-1 max-h-[540px] pr-scroll-subtle">
+        <div aria-label="Conversation" className="flex-1 space-y-5 overflow-y-auto py-5 pr-1 max-h-[400px] pr-scroll-subtle sm:max-h-[540px]">
           {messages.length === 1 && (
             <div className="flex flex-col justify-center gap-6 py-6 sm:py-10">
               <div className="mx-auto max-w-md space-y-2 text-center">
                 <h2 className="pr-heading text-xl font-bold tracking-[-0.025em] text-ink sm:text-2xl">
-                  What would you like to work on?
+                  {state.settings.studentName &&
+                  state.settings.studentName !== 'Independent Learner'
+                    ? `Hi ${state.settings.studentName.split(' ')[0]} — what shall we do first?`
+                    : 'What shall we do first?'}
                 </h2>
                 <p className="text-sm leading-relaxed text-ink-secondary">
-                  {PROVIDER_META[provider].hint}
+                  Next up: <strong className="font-medium text-ink">{contextSummary.action.title}</strong>
+                  {contextSummary.dueReviews > 0
+                    ? ` · ${contextSummary.dueReviews} review${contextSummary.dueReviews === 1 ? '' : 's'} due`
+                    : ''}
+                  {contextSummary.openErrors > 0
+                    ? ` · ${contextSummary.openErrors} open mistake${contextSummary.openErrors === 1 ? '' : 's'}`
+                    : ''}
+                  . Pick a workflow or just ask.
                 </p>
               </div>
 
               <div className="mx-auto grid w-full max-w-2xl grid-cols-1 gap-2.5 sm:grid-cols-2">
                 {[
                   {
-                    title: 'Plan my day',
-                    sub: 'Balanced blocks from your tasks and goals',
-                    prompt: 'Look at my remaining items and suggest a calm plan for today.',
+                    title: 'Plan today',
+                    sub: contextSummary.action.title,
+                    prompt: contextSummary.action.assistantPrompt,
                     mode: 'coach' as AssistantMode,
+                  },
+                  {
+                    title: 'Catch me up',
+                    sub: 'Where you stand and what matters now',
+                    prompt: 'Catch me up: where am I, am I on pace, and what is the single most useful thing to do next?',
+                    mode: 'coach' as AssistantMode,
+                  },
+                  {
+                    title: 'Review my mistakes',
+                    sub:
+                      contextSummary.openErrors > 0
+                        ? `${contextSummary.openErrors} open · spaced review`
+                        : 'Turn errors into lasting fixes',
+                    prompt: 'Review my open mistakes with me one at a time. Quiz me on the takeaway before revealing it.',
+                    mode: 'quiz' as AssistantMode,
                   },
                   {
                     title: 'Quiz me',
                     sub: `Quick recall practice on ${subjects[0]}`,
-                    prompt: `Quiz me on my weakest pending topics in ${subjects[0]} and make flashcards.`,
+                    prompt: `Quiz me on my weakest pending topics in ${subjects[0]}, one question at a time.`,
                     mode: 'quiz' as AssistantMode,
                   },
                   {
-                    title: 'Log a session',
-                    sub: `Add a 60m ${subjects[0]} session quickly`,
-                    prompt: `Log 60m ${subjects[0]} session with notes revised`,
-                    mode: 'general' as AssistantMode,
+                    title: 'Rebalance missed work',
+                    sub: 'Move slipped tasks without overload',
+                    prompt: 'I missed some planned work. Help me rebalance it into my off days without overloading any single day.',
+                    mode: 'coach' as AssistantMode,
                   },
                   {
-                    title: 'Check weak spots',
-                    sub: 'Plain advice on what to focus on next',
-                    prompt: 'Give me a plain-language audit of my biggest weak spot right now.',
+                    title: 'Explain a topic',
+                    sub: `Plain-language help with ${subjects[0]}`,
+                    prompt: `Explain the hardest idea in ${subjects[0]} simply, with one example and a quick check question.`,
                     mode: 'simple' as AssistantMode,
                   },
                 ].map((card) => (
@@ -1092,7 +1157,7 @@ export function AiAssistantTab({
             const provBadge =
               msg.role === 'assistant' && msg.provider
                 ? msg.provider === 'gemini'
-                  ? `Gemini Helium${msg.model && msg.model !== 'gemini-helium' ? ` · ${msg.model}` : ''}`
+                  ? `Personal Assistant${msg.model && msg.model !== 'gemini-helium' ? ` · ${msg.model}` : ''}`
                   : msg.provider === 'browser-edge'
                     ? `On-Device AI${msg.model ? ` · ${msg.model}` : ''}`
                     : msg.provider === 'openjarvis'
@@ -1195,6 +1260,16 @@ export function AiAssistantTab({
                             ? 'Previewed actions (Preview Only active)'
                             : 'Confirm before applying'}
                         </p>
+                        {canUndoHelium &&
+                          (msg.actions ?? []).some((a) => a.status === 'applied') && (
+                            <button
+                              type="button"
+                              onClick={() => undoLastHeliumRun()}
+                              className="text-[11px] font-medium text-ink-secondary underline-offset-4 hover:text-ink hover:underline cursor-pointer"
+                            >
+                              Undo applied changes
+                            </button>
+                          )}
                         {pendingActions.length > 1 && (
                           <div className="flex items-center gap-1.5">
                             <button
@@ -1367,11 +1442,11 @@ export function AiAssistantTab({
           )}
 
           {chatBusy && (
-            <div className="flex items-center gap-2 px-1 text-xs text-ink-secondary">
+            <div role="status" aria-live="polite" className="flex items-center gap-2 px-1 text-xs text-ink-secondary">
               <Loader2 className="h-3.5 w-3.5 animate-spin text-primary" />
               <span>
                 {provider === 'gemini'
-                  ? 'Asking Gemini Helium…'
+                  ? 'Your Personal Assistant is thinking…'
                   : provider === 'browser-edge'
                     ? 'Generating on this device…'
                     : provider === 'openjarvis'
@@ -1420,11 +1495,12 @@ export function AiAssistantTab({
                 listening
                   ? 'Listening… speak clearly'
                   : provider === 'gemini'
-                    ? 'Ask Gemini Helium anything, plan today, or log a session…'
+                    ? 'Ask your Personal Assistant anything — plan today, review mistakes, log a session…'
                     : provider === 'local-coach'
                       ? 'Try: "Plan today", "Quiz me on weak topics", or "Log 60m session"'
                       : 'Ask anything… Shift+Enter for new line'
               }
+              aria-label="Message your Personal Assistant"
               className="pr-control min-h-[44px] flex-1 resize-none px-3.5 py-2.5 text-sm"
             />
 
@@ -1463,7 +1539,7 @@ export function AiAssistantTab({
                   <BookOpen className="h-3 w-3" aria-hidden="true" /> Notes Studio
                 </button>
               )}
-              <span className="hidden sm:inline">Ctrl/Cmd + J quick ask</span>
+              <span className="hidden sm:inline">Enter to send · Shift+Enter for a new line · Ctrl/Cmd + J quick ask</span>
             </span>
           </div>
         </form>

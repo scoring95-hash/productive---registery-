@@ -24,6 +24,8 @@ import { useStudy } from '../context/StudyContext';
 import { daysBetween, getTodayKey, shiftDateKey } from '../utils/storage';
 import { LocalAiStrip } from './LocalAiStrip';
 import { analyzeErrorPatterns, ErrorPatternInsight } from '../utils/localAiAssist';
+import { initialReviewSchedule, isReviewDue, reviewDueLabel } from '../utils/reviewSchedule';
+import { PersonalAssistantButton } from './PersonalAssistantButton';
 
 const EXAM_ACCENTS: { id: CardAccent; label: string; text: string; border: string }[] = [
   { id: 'primary', label: 'Primary', text: 'text-primary', border: 'border-primary/45' },
@@ -46,6 +48,7 @@ export function TestsErrorLogView() {
     deleteTest,
     addErrorLog,
     updateErrorLog,
+    reviewErrorLog,
     deleteErrorLog,
     updateExamCard,
     resetExamCards,
@@ -172,7 +175,13 @@ export function TestsErrorLogView() {
 
   const filteredErrors = useMemo(() => {
     const q = errSearch.trim().toLowerCase();
-    return state.errorLog.filter((entry) => {
+    return [...state.errorLog]
+      .sort((a, b) => {
+        const aDue = a.status === 'Revisit' ? a.reviewDueDate ?? '9999-12-31' : '9999-12-31';
+        const bDue = b.status === 'Revisit' ? b.reviewDueDate ?? '9999-12-31' : '9999-12-31';
+        return aDue.localeCompare(bDue);
+      })
+      .filter((entry) => {
       if (errFilterSubject !== 'All' && entry.subject !== errFilterSubject) return false;
       if (errFilterType !== 'All' && entry.mistakeType !== errFilterType) return false;
       if (errFilterStatus !== 'All' && entry.status !== errFilterStatus) return false;
@@ -180,8 +189,8 @@ export function TestsErrorLogView() {
         const hay = `${entry.chapter} ${entry.summary} ${entry.takeaway} ${entry.subject} ${entry.mistakeType}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
-      return true;
-    });
+        return true;
+      });
   }, [state.errorLog, errFilterSubject, errFilterType, errFilterStatus, errSearch]);
 
   const openEditExam = (card: ExamCardConfig, date: string) => {
@@ -260,6 +269,9 @@ export function TestsErrorLogView() {
   };
 
   const openCount = state.errorLog.filter((e) => e.status === 'Revisit').length;
+  const dueCount = state.errorLog.filter(
+    (e) => e.status === 'Revisit' && isReviewDue(e, todayKey)
+  ).length;
 
   return (
     <div className="space-y-7 animate-soft-in">
@@ -825,12 +837,20 @@ export function TestsErrorLogView() {
               {ws.errorLogTitle}
             </h2>
             <p className="text-xs text-ink-secondary">
-              Capture mistakes, blockers, or lessons and turn them into crisp takeaways.
+              Capture mistakes, blockers, or lessons. Reviews return after 1, 3, 7, then 14 days until mastered.
             </p>
           </div>
-          <span className="font-mono text-xs tabular-nums text-alert">
-            {openCount} to revisit
-          </span>
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="font-mono text-xs tabular-nums text-alert">
+              {dueCount > 0 ? `${dueCount} due · ` : ''}{openCount} to revisit
+            </span>
+            {openCount > 0 && (
+              <PersonalAssistantButton
+                label="Review with Assistant"
+                prompt="Review my open mistakes with me one at a time. Quiz me on the takeaway before revealing it, and keep it encouraging."
+              />
+            )}
+          </div>
         </div>
 
         {/* Quick-add Form */}
@@ -980,9 +1000,16 @@ export function TestsErrorLogView() {
 
         {/* Entries */}
         {filteredErrors.length === 0 ? (
-          <p className="py-8 text-center text-xs text-ink-muted">
-            No entries match these filters.
-          </p>
+          <div className="py-8 text-center">
+            <p className="text-sm font-medium text-ink">
+              {state.errorLog.length === 0 ? 'No mistakes logged yet' : 'No entries match these filters'}
+            </p>
+            <p className="mt-1 text-xs text-ink-muted">
+              {state.errorLog.length === 0
+                ? 'When something goes wrong, log it above — it will return for spaced review until it sticks.'
+                : 'Try clearing a filter to see more entries.'}
+            </p>
+          </div>
         ) : (
           <div className="divide-y divide-line">
             {filteredErrors.map((entry) => {
@@ -1042,6 +1069,20 @@ export function TestsErrorLogView() {
                         <span>{entry.mistakeType}</span>
                         <span>·</span>
                         <span className="font-mono tabular-nums">{entry.date}</span>
+                        {entry.status === 'Revisit' && (
+                          <>
+                            <span>·</span>
+                            <span
+                              className={
+                                isReviewDue(entry, todayKey)
+                                  ? 'font-semibold text-alert'
+                                  : 'text-ink-muted'
+                              }
+                            >
+                              {reviewDueLabel(entry, todayKey)}
+                            </span>
+                          </>
+                        )}
                       </div>
                       <p className="text-sm font-medium text-ink">{entry.summary}</p>
                       <p className="text-xs text-ink-secondary">
@@ -1093,12 +1134,33 @@ export function TestsErrorLogView() {
                         </>
                       );
                     })()}
+                    {entry.status === 'Revisit' && isReviewDue(entry, todayKey) && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => reviewErrorLog(entry.id, false)}
+                          className="pr-btn-radius border border-alert/35 bg-alert-soft px-3 py-1.5 text-xs font-semibold text-alert cursor-pointer"
+                        >
+                          Still shaky
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => reviewErrorLog(entry.id, true)}
+                          className="pr-btn-radius border border-primary bg-primary px-3 py-1.5 text-xs font-semibold text-primary-ink cursor-pointer"
+                        >
+                          Got it
+                        </button>
+                      </>
+                    )}
                     <button
                       type="button"
                       onClick={() =>
-                        updateErrorLog(entry.id, {
-                          status: entry.status === 'Revisit' ? 'Resolved' : 'Revisit',
-                        })
+                        updateErrorLog(
+                          entry.id,
+                          entry.status === 'Revisit'
+                            ? { status: 'Resolved' }
+                            : { status: 'Revisit', ...initialReviewSchedule(todayKey) }
+                        )
                       }
                       className={`pr-btn-radius border px-3 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
                         entry.status === 'Resolved'

@@ -38,7 +38,7 @@ import { subscribeWebEdge } from '../utils/webEdgeAI';
 
 interface CommandItem {
   id: string;
-  group: 'Ask AI' | 'Quick Actions' | 'Go To' | 'Appearance' | 'Privacy' | 'Your Items';
+  group: 'Ask Assistant' | 'Quick Actions' | 'Go To' | 'Appearance' | 'Privacy' | 'Your Items';
   label: string;
   subtitle?: string;
   keywords?: string;
@@ -148,8 +148,8 @@ export function CommandPalette({
     const list: CommandItem[] = [
       {
         id: 'ai-context',
-        group: 'Ask AI',
-        label: `Ask ${activeAi.provider === 'gemini' ? 'Gemini Helium' : aiLabel}: ${ctxPrompt}`,
+        group: 'Ask Assistant',
+        label: `Ask ${activeAi.provider === 'gemini' ? 'Personal Assistant' : aiLabel}: ${ctxPrompt}`,
         subtitle: `${activeAi.label} · tailored to this screen`,
         keywords: `ask ai coach plan help assistant gemini helium ${aiLabel}`,
         shortcut: '⌘J',
@@ -158,8 +158,8 @@ export function CommandPalette({
       },
       {
         id: 'ai-engines',
-        group: 'Ask AI',
-        label: 'Configure Gemini Helium & AI Engines',
+        group: 'Ask Assistant',
+        label: 'Configure Personal Assistant & AI Engines',
         subtitle: 'Add a free Gemini API key, test status, or switch to Local Coach / WebGPU',
         keywords: 'gemini helium api key byok engines local coach ollama webgpu',
         icon: Sparkles,
@@ -442,7 +442,7 @@ export function CommandPalette({
 
     const askLive: CommandItem = {
       id: 'ai-ask-live',
-      group: 'Ask AI',
+      group: 'Ask Assistant',
       label: `Ask ${aiLabel}: “${trimmed}”`,
       subtitle: `Run right now via ${activeAi.shortLabel} (or natural-language command)`,
       keywords: trimmed,

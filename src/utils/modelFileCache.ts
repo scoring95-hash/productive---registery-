@@ -203,11 +203,23 @@ export async function downloadUrlToLocalCache(params: {
   } catch {
     throw new Error('Enter a valid HTTPS download URL.');
   }
-  if (parsedUrl.protocol !== 'https:' && parsedUrl.protocol !== 'http:') {
-    throw new Error('Only HTTPS or HTTP model URLs are supported.');
+  const isLoopback =
+    parsedUrl.hostname === 'localhost' ||
+    parsedUrl.hostname === '127.0.0.1' ||
+    parsedUrl.hostname === '[::1]';
+  if (parsedUrl.protocol !== 'https:' && !(parsedUrl.protocol === 'http:' && isLoopback)) {
+    throw new Error(
+      'Model downloads require HTTPS (plain HTTP is only allowed from localhost).'
+    );
   }
-  if (accessToken?.trim() && parsedUrl.protocol !== 'https:') {
-    throw new Error('An HTTPS URL is required when sending an access token.');
+  if (accessToken?.trim()) {
+    const host = parsedUrl.hostname.toLowerCase();
+    const isHuggingFace = host === 'huggingface.co' || host.endsWith('.hf.co');
+    if (!isHuggingFace) {
+      throw new Error(
+        'For your safety, a Hugging Face token is only sent to huggingface.co / *.hf.co URLs.'
+      );
+    }
   }
 
   await requestPersistentStorage();
@@ -225,9 +237,13 @@ export async function downloadUrlToLocalCache(params: {
     throw new Error(`Download failed (HTTP ${resp.status}).`);
   }
 
+  const MAX_MODEL_BYTES = 4 * 1024 * 1024 * 1024;
   const contentLengthHeader = resp.headers.get('content-length');
   const parsedTotal = contentLengthHeader ? Number(contentLengthHeader) : NaN;
   const totalBytes = Number.isFinite(parsedTotal) && parsedTotal > 0 ? parsedTotal : null;
+  if (totalBytes !== null && totalBytes > MAX_MODEL_BYTES) {
+    throw new Error('Model file is larger than the 4 GB safety limit.');
+  }
 
   const fileName = sanitizeFileName(key);
   const dir = await getModelsDir(true);
@@ -246,8 +262,11 @@ export async function downloadUrlToLocalCache(params: {
         const { done, value } = await reader.read();
         if (done) break;
         if (value && value.byteLength > 0) {
-          await writable.write(value);
           loadedBytes += value.byteLength;
+          if (loadedBytes > MAX_MODEL_BYTES) {
+            throw new Error('Model file exceeded the 4 GB safety limit.');
+          }
+          await writable.write(value);
           const now = Date.now();
           if (now - lastEmit > 120 || (totalBytes && loadedBytes >= totalBytes)) {
             lastEmit = now;
@@ -257,6 +276,9 @@ export async function downloadUrlToLocalCache(params: {
       }
     } else {
       const buf = new Uint8Array(await resp.arrayBuffer());
+      if (buf.byteLength > MAX_MODEL_BYTES) {
+        throw new Error('Model file exceeded the 4 GB safety limit.');
+      }
       await writable.write(buf);
       loadedBytes = buf.byteLength;
       onProgress?.(loadedBytes, totalBytes ?? loadedBytes);

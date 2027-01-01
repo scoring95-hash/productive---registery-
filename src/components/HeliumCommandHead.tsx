@@ -8,7 +8,6 @@ import {
   Loader2,
   Mic,
   MicOff,
-  Play,
   RotateCcw,
   Send,
   Sparkles,
@@ -78,7 +77,6 @@ export function HeliumCommandHead({
     applyProposedActionsBatch,
     undoLastHeliumRun,
     canUndoHelium,
-    startTimer,
     showToast,
   } = useStudy();
 
@@ -121,6 +119,7 @@ export function HeliumCommandHead({
     };
   }, []);
 
+
   const brief = useMemo(
     () => buildHeliumSituationBrief(state, selectedDate),
     [state, selectedDate]
@@ -157,11 +156,12 @@ export function HeliumCommandHead({
         setResult(res);
         setActionsState(res.actions);
 
-        if (autoApply && res.actions.length > 0) {
-          const batchRes = applyProposedActionsBatch(res.actions);
-          if (batchRes.applied > 0) {
+        if (autoApply && !forceMode && res.actions.length > 0) {
+          const batchRes = applyProposedActionsBatch(res.actions, { autoApply: true });
+          if (batchRes.appliedIds.length > 0) {
+            const appliedSet = new Set(batchRes.appliedIds);
             setActionsState((prev) =>
-              prev.map((a) => ({ ...a, status: 'applied' }))
+              prev.map((a) => (appliedSet.has(a.id) ? { ...a, status: 'applied' } : a))
             );
           }
         }
@@ -243,11 +243,10 @@ export function HeliumCommandHead({
     const pending = actionsState.filter((a) => a.status !== 'applied' && a.status !== 'dismissed');
     if (pending.length === 0) return;
     const outcome = applyProposedActionsBatch(pending);
-    if (outcome.applied > 0) {
+    if (outcome.appliedIds.length > 0) {
+      const appliedSet = new Set(outcome.appliedIds);
       setActionsState((prev) =>
-        prev.map((a) =>
-          pending.some((p) => p.id === a.id) ? { ...a, status: 'applied' } : a
-        )
+        prev.map((a) => (appliedSet.has(a.id) ? { ...a, status: 'applied' } : a))
       );
     }
   };
@@ -260,17 +259,17 @@ export function HeliumCommandHead({
 
   return (
     <section
-      aria-label="Helium Command Head"
+      aria-label="Personal Assistant"
       className="pr-hero-card p-5 sm:p-6 space-y-4"
     >
         {/* Top Row: 3D Helium Core + Identity + Controls + Pace Ring */}
         <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
           <div className="flex items-center gap-3.5 min-w-0">
-            <HeliumOrb3D size="lg" tone={orbTone} label="Helium Command Head 3D Core" />
+            <HeliumOrb3D size="md" tone={orbTone} label="Personal Assistant" />
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-2">
                 <h2 className="pr-heading text-xl font-bold tracking-[-0.02em] sm:text-2xl">
-                  Helium
+                  Personal Assistant
                 </h2>
                 <span className="pr-pill inline-flex items-center gap-1.5 bg-white/12 px-2.5 py-0.5 text-[10.5px] font-semibold">
                   <span
@@ -281,9 +280,7 @@ export function HeliumCommandHead({
                     }`}
                     aria-hidden="true"
                   />
-                  {activeAi.provider === 'gemini' && activeAi.ready
-                    ? 'Gemini Helium Live'
-                    : 'Autopilot Ready'}
+                  {activeAi.provider === 'gemini' && activeAi.ready ? 'Personal Assistant Live' : 'Autopilot Ready'}
                 </span>
               </div>
               <p className="pr-hero-card-muted mt-0.5 text-xs sm:text-[13px] leading-snug">
@@ -303,12 +300,12 @@ export function HeliumCommandHead({
                 saveAutoApply(next);
                 showToast(
                   next
-                    ? 'Autopilot ON: Helium applies plans automatically (with Undo).'
-                    : 'Ask-first ON: Helium previews actions before applying.',
+                    ? 'Auto-apply ON for low-impact additions only. Moves, completions, and removals always wait for your review (Undo available).'
+                    : 'Ask-first ON: your Personal Assistant previews actions before applying.',
                   'info'
                 );
               }}
-              title="Automatically apply Helium plans with 1-click Undo"
+              title="Automatically apply Personal Assistant plans with 1-click Undo"
               className={`pr-pill inline-flex min-h-[34px] items-center gap-1.5 px-3 text-[11px] font-semibold transition-all cursor-pointer whitespace-nowrap ${
                 autoApply
                   ? 'bg-emerald-500/25 text-emerald-100 ring-1 ring-emerald-300/45'
@@ -351,20 +348,12 @@ export function HeliumCommandHead({
           </div>
         </div>
 
-        {/* Live 4-Part Situation Strip */}
-        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4">
-          <div className="rounded-xl bg-white/8 px-3 py-2.5 ring-1 ring-white/10">
-            <p className="pr-hero-card-muted text-[10.5px] font-medium">Where you are</p>
-            <p className="mt-0.5 text-xs font-semibold tabular-nums truncate">
-              {brief.roadmapDone}/{brief.roadmapTotal} done · {brief.todayHoursDone}h/{brief.todayHoursTarget}h
-            </p>
-          </div>
-          <div className="rounded-xl bg-white/8 px-3 py-2.5 ring-1 ring-white/10">
-            <p className="pr-hero-card-muted text-[10.5px] font-medium">Pace status</p>
-            <p className="mt-0.5 text-xs font-semibold truncate">
-              {brief.paceLabel} · {brief.weekHoursDone}h/{brief.weekHoursTarget}h wk
-            </p>
-          </div>
+        {/* Calm one-line situation summary (detail lives in Overview below) */}
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
+          <span className="pr-hero-card-muted tabular-nums">
+            {brief.todayHoursDone}h of {brief.todayHoursTarget}h today · {brief.paceLabel}
+            {brief.missedCount > 0 ? ` · ${brief.missedCount} missed` : ''}
+          </span>
           <button
             type="button"
             onClick={() => {
@@ -375,26 +364,9 @@ export function HeliumCommandHead({
                 void runPrompt('What should I do right now?', 'autopilot');
               }
             }}
-            className="rounded-xl bg-white/8 px-3 py-2.5 text-left ring-1 ring-white/10 transition-colors hover:bg-white/14 cursor-pointer"
+            className="font-semibold text-white underline-offset-4 hover:underline cursor-pointer"
           >
-            <p className="pr-hero-card-muted text-[10.5px] font-medium">Next move (tap)</p>
-            <p className="mt-0.5 truncate text-xs font-semibold">
-              {brief.nextMoves[0]?.label || 'Start focus block'}
-            </p>
-          </button>
-          <button
-            type="button"
-            onClick={() => void runPrompt('Manage my missed tasks into my off days', 'rebalance')}
-            className="rounded-xl bg-white/8 px-3 py-2.5 text-left ring-1 ring-white/10 transition-colors hover:bg-white/14 cursor-pointer"
-          >
-            <p className="pr-hero-card-muted text-[10.5px] font-medium">Off-day safety net</p>
-            <p className="mt-0.5 truncate text-xs font-semibold">
-              {brief.missedCount > 0
-                ? `${brief.missedCount} missed → tap to rebalance`
-                : brief.nextOffDay
-                  ? `Clear · ${brief.nextOffDay.label}`
-                  : 'All clear · add an off day'}
-            </p>
+            Next: {brief.nextMoves[0]?.label || 'Start a focus block'}
           </button>
         </div>
 
@@ -406,8 +378,8 @@ export function HeliumCommandHead({
               type="text"
               value={input}
               onChange={(e) => setInput(e.target.value)}
-              placeholder='Tell Helium anything — "sort out everything", "I missed today, shift to off day", "am I on pace?"'
-              aria-label="Command Gemini Helium"
+              placeholder='Ask anything — “plan my day”, “I missed today”, “am I on pace?”'
+              aria-label="Command Personal Assistant"
               className="w-full min-h-[46px] rounded-2xl border border-white/18 bg-black/22 px-4 pr-20 text-sm text-white placeholder:text-white/55 focus:border-white/45 focus:outline-none shadow-inner"
             />
             <div className="absolute right-2 flex items-center gap-1">
@@ -422,7 +394,7 @@ export function HeliumCommandHead({
                       setSpeaking(false);
                     }
                   }}
-                  aria-label={autoSpeak ? 'Mute Helium voice replies' : 'Speak Helium replies'}
+                  aria-label={autoSpeak ? 'Mute voice replies' : 'Speak replies aloud'}
                   title={autoSpeak ? 'Voice replies ON' : 'Voice replies OFF'}
                   className={`inline-flex h-8 w-8 items-center justify-center rounded-xl transition-colors cursor-pointer ${
                     autoSpeak || speaking ? 'bg-white/24 text-white' : 'text-white/65 hover:bg-white/12 hover:text-white'
@@ -434,7 +406,7 @@ export function HeliumCommandHead({
               <button
                 type="button"
                 onClick={handleVoiceToggle}
-                aria-label={listening ? 'Stop listening' : 'Speak to Helium'}
+                aria-label={listening ? 'Stop listening' : 'Speak to your Personal Assistant'}
                 title={listening ? 'Listening… click to stop' : 'Speak command'}
                 className={`inline-flex h-8 w-8 items-center justify-center rounded-xl transition-colors cursor-pointer ${
                   listening ? 'bg-rose-500 text-white' : 'text-white/75 hover:bg-white/14 hover:text-white'
@@ -447,7 +419,7 @@ export function HeliumCommandHead({
 
           <button
             type="submit"
-            aria-label="Run Helium command"
+            aria-label="Send to Personal Assistant"
             disabled={busy || !input.trim()}
             className="pr-hero-card-btn inline-flex min-h-[46px] shrink-0 items-center justify-center gap-1.5 px-4 sm:px-5 text-xs font-bold disabled:opacity-45 cursor-pointer whitespace-nowrap"
           >
@@ -465,11 +437,11 @@ export function HeliumCommandHead({
           <button
             type="button"
             disabled={busy}
-            onClick={() => void runPrompt('Sort out everything — there is nothing to do myself.', 'autopilot')}
+            onClick={() => void runPrompt('Plan my day and preview any changes before applying them.', 'autopilot')}
             className="pr-hero-card-btn shrink-0 inline-flex min-h-[34px] items-center gap-1.5 px-3.5 text-xs font-semibold cursor-pointer whitespace-nowrap"
           >
             <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>Sort Out Everything</span>
+            <span>Plan my day — preview changes</span>
           </button>
           <button
             type="button"
@@ -478,27 +450,16 @@ export function HeliumCommandHead({
             className="pr-hero-card-btn-subtle shrink-0 inline-flex min-h-[34px] items-center gap-1.5 px-3.5 text-xs font-medium cursor-pointer whitespace-nowrap"
           >
             <Compass className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>Where Am I &amp; Pace?</span>
+            <span>Check my pace</span>
           </button>
           <button
             type="button"
             disabled={busy}
-            onClick={() => void runPrompt('I could not finish missed tasks — manage them in my off days.', 'rebalance')}
+            onClick={() => void runPrompt('Move my missed work to off days and preview the moves before applying them.', 'rebalance')}
             className="pr-hero-card-btn-subtle shrink-0 inline-flex min-h-[34px] items-center gap-1.5 px-3.5 text-xs font-medium cursor-pointer whitespace-nowrap"
           >
             <CalendarClock className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>Shift Missed → Off Days</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              const firstBlock = state.settings.customBlocks?.find((b) => !b.isRecovery)?.id || 'block1';
-              startTimer(firstBlock);
-            }}
-            className="pr-hero-card-btn-subtle shrink-0 inline-flex min-h-[34px] items-center gap-1.5 px-3.5 text-xs font-medium cursor-pointer whitespace-nowrap"
-          >
-            <Play className="h-3 w-3" aria-hidden="true" />
-            <span>Start Focus Now</span>
+            <span>Move missed work to off days — preview first</span>
           </button>
           {canUndoHelium && (
             <button
@@ -531,7 +492,7 @@ export function HeliumCommandHead({
                     onClick={onOpenAiEngines}
                     className="inline-flex items-center gap-1 text-[11px] font-semibold text-amber-200 hover:underline cursor-pointer"
                   >
-                    <span>Connect Gemini Helium Key</span>
+                    <span>Connect Personal Assistant Key</span>
                     <ArrowRight className="h-3 w-3" aria-hidden="true" />
                   </button>
                 )}
@@ -541,7 +502,7 @@ export function HeliumCommandHead({
                     setResult(null);
                     setActionsState([]);
                   }}
-                  aria-label="Clear Helium reply"
+                  aria-label="Clear Personal Assistant reply"
                   className="inline-flex items-center gap-1 text-[11px] text-white/75 hover:text-white cursor-pointer"
                 >
                   <RotateCcw className="h-3 w-3" aria-hidden="true" />
@@ -615,14 +576,31 @@ export function HeliumCommandHead({
                             <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
                             Done
                           </span>
+                        ) : act.status === 'dismissed' ? (
+                          <span className="shrink-0 text-white/60">Skipped</span>
                         ) : (
-                          <button
-                            type="button"
-                            onClick={() => handleApplyOne(act)}
-                            className="pr-pill shrink-0 bg-white/25 px-3 py-1 text-[10.5px] font-semibold text-white ring-1 ring-white/30 hover:bg-white/35 cursor-pointer"
-                          >
-                            Apply
-                          </button>
+                          <span className="inline-flex shrink-0 items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => handleApplyOne(act)}
+                              className="pr-pill bg-white/25 px-3 py-1 text-[10.5px] font-semibold text-white ring-1 ring-white/30 hover:bg-white/35 cursor-pointer"
+                            >
+                              Apply
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setActionsState((prev) =>
+                                  prev.map((a) =>
+                                    a.id === act.id ? { ...a, status: 'dismissed' } : a
+                                  )
+                                )
+                              }
+                              className="pr-pill px-2.5 py-1 text-[10.5px] font-medium text-white/75 hover:bg-white/15 hover:text-white cursor-pointer"
+                            >
+                              Skip
+                            </button>
+                          </span>
                         )}
                       </div>
                     );

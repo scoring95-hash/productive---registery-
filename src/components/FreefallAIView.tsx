@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useMemo, useState } from 'react';
 import {
   BookOpen,
   Bot,
@@ -9,29 +9,27 @@ import {
 } from 'lucide-react';
 import { useStudy } from '../context/StudyContext';
 import { getActiveAiInfo } from '../utils/localCatchUp';
-import {
-  AiProviderId,
-  loadOpenJarvisConfig,
-  saveOpenJarvisConfig,
-} from '../utils/openJarvis';
 import { subscribeWebEdge } from '../utils/webEdgeAI';
 import { HeliumOrb3D } from './HeliumOrb3D';
 import { AiAssistantTab } from './ai/AiAssistantTab';
-import { YouTubeStudioTab } from './ai/YouTubeStudioTab';
-import { NotebookLMTab } from './ai/NotebookLMTab';
-import { DesktopAppTab } from './ai/DesktopAppTab';
+import { getNextBestAction } from '../utils/nextAction';
+import { getTodayKey } from '../utils/storage';
+
+// Heavy studios load only when opened.
+const YouTubeStudioTab = lazy(() =>
+  import('./ai/YouTubeStudioTab').then((m) => ({ default: m.YouTubeStudioTab }))
+);
+const NotebookLMTab = lazy(() =>
+  import('./ai/NotebookLMTab').then((m) => ({ default: m.NotebookLMTab }))
+);
+const DesktopAppTab = lazy(() =>
+  import('./ai/DesktopAppTab').then((m) => ({ default: m.DesktopAppTab }))
+);
 
 type HubMode = 'chat' | 'youtube' | 'notebooklm' | 'openjarvis';
 
-const ENGINE_QUICK_LIST: Array<{ id: AiProviderId; label: string }> = [
-  { id: 'gemini', label: 'Gemini Helium' },
-  { id: 'local-coach', label: 'Local Coach' },
-  { id: 'browser-edge', label: 'WebGPU' },
-  { id: 'openjarvis', label: 'Local Server' },
-];
-
 export function FreefallAIView() {
-  const { state, setPlanImportOpen, showToast } = useStudy();
+  const { state, selectedDate, setActiveTab, setPlanImportOpen } = useStudy();
   const [mode, setMode] = useState<HubMode>(() => {
     try {
       const target = window.sessionStorage.getItem('pr-ai-section');
@@ -79,8 +77,22 @@ export function FreefallAIView() {
   }, []);
 
   const ws = state.settings.workspace;
-  const aiLabel = ws.navLabels.ai || 'AI';
+  const aiLabel =
+    !ws.navLabels.ai || ws.navLabels.ai.trim().toLowerCase() === 'ai'
+      ? 'Personal Assistant'
+      : ws.navLabels.ai;
   const youtubeCount = state.youtubeSources?.length ?? 0;
+  const contextSummary = useMemo(
+    () => getNextBestAction(state, selectedDate || getTodayKey()),
+    [state, selectedDate]
+  );
+  const nextTest = useMemo(
+    () =>
+      [...state.tests]
+        .filter((t) => t.status === 'Upcoming')
+        .sort((a, b) => a.scheduledDate.localeCompare(b.scheduledDate))[0],
+    [state.tests]
+  );
 
   const handleDailyBriefing = useCallback(() => {
     setMode('chat');
@@ -90,13 +102,6 @@ export function FreefallAIView() {
   const handleBriefingConsumed = useCallback(() => {
     setBriefingSignal(0);
   }, []);
-
-  const handleQuickEngineSwitch = (provider: AiProviderId, label: string) => {
-    const cfg = loadOpenJarvisConfig();
-    saveOpenJarvisConfig({ ...cfg, provider });
-    setActiveAi(getActiveAiInfo());
-    showToast(`Switched AI engine to ${label}.`, 'info');
-  };
 
   const tabs: Array<{
     id: HubMode;
@@ -116,7 +121,7 @@ export function FreefallAIView() {
       <div className="space-y-4">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
           <div className="flex items-start gap-3 min-w-0">
-            <HeliumOrb3D size="md" tone={activeAi.statusTone} label={`${activeAi.shortLabel} 3D Core`} className="mt-1" />
+            <HeliumOrb3D size="md" tone={activeAi.statusTone} label="Personal Assistant" className="mt-1" />
             <div className="min-w-0">
               <h1 className="pr-heading text-[28px] font-semibold tracking-[-0.025em] text-ink sm:text-[34px]">
                 {aiLabel}
@@ -124,6 +129,40 @@ export function FreefallAIView() {
               <p className="mt-0.5 text-sm text-ink-secondary">
                 {activeAi.label} · {activeAi.statusHint || 'Chat, plan your day, analyze videos, or run private AI.'}
               </p>
+              <div className="mt-2.5 flex flex-wrap gap-1.5 text-xs">
+                <button
+                  type="button"
+                  onClick={() => setActiveTab(contextSummary.action.tab)}
+                  className="pr-pill border border-line bg-surface px-3 py-1.5 font-medium text-ink-secondary transition-colors hover:border-line-strong hover:text-ink cursor-pointer"
+                >
+                  Next: {contextSummary.action.title}
+                </button>
+                {contextSummary.dueReviews > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('tests')}
+                    className="pr-pill border border-line bg-surface px-3 py-1.5 font-medium text-ink-secondary transition-colors hover:border-line-strong hover:text-ink cursor-pointer"
+                  >
+                    {contextSummary.dueReviews} review{contextSummary.dueReviews === 1 ? '' : 's'} due
+                  </button>
+                )}
+                {nextTest && (
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('tests')}
+                    className="pr-pill border border-line bg-surface px-3 py-1.5 font-medium text-ink-secondary transition-colors hover:border-line-strong hover:text-ink cursor-pointer"
+                  >
+                    {nextTest.title} · {nextTest.scheduledDate}
+                  </button>
+                )}
+                <span className="pr-pill inline-flex items-center gap-1.5 bg-surface-muted/70 px-3 py-1.5 font-medium text-ink-muted">
+                  <span
+                    aria-hidden="true"
+                    className={`h-1.5 w-1.5 rounded-full ${activeAi.ready ? 'bg-recovery' : 'bg-boards'}`}
+                  />
+                  {activeAi.shortLabel}
+                </span>
+              </div>
             </div>
           </div>
           <div className="flex flex-wrap items-center gap-2 shrink-0">
@@ -192,41 +231,6 @@ export function FreefallAIView() {
             })}
           </nav>
 
-          {/* 1-click inline engine switcher strip */}
-          <div
-            role="group"
-            aria-label="Quick AI engine switcher"
-            className="pr-scroll-x pr-segmented inline-flex max-w-full items-center gap-0.5 rounded-full p-1"
-          >
-            {ENGINE_QUICK_LIST.map((eng) => {
-              const active = activeAi.provider === eng.id;
-              return (
-                <button
-                  key={eng.id}
-                  type="button"
-                  aria-pressed={active}
-                  onClick={() => handleQuickEngineSwitch(eng.id, eng.label)}
-                  className={`pr-pill shrink-0 inline-flex min-h-[30px] items-center gap-1.5 px-3 py-1 text-[11px] transition-all whitespace-nowrap cursor-pointer ${
-                    active
-                      ? 'bg-surface text-ink font-semibold shadow-sm'
-                      : 'text-ink-muted font-medium hover:text-ink'
-                  }`}
-                >
-                  {eng.id === 'gemini' && (
-                    <span
-                      aria-hidden="true"
-                      className={`h-1.5 w-1.5 rounded-full ${
-                        activeAi.provider === 'gemini' && activeAi.ready
-                          ? 'bg-recovery'
-                          : 'bg-boards'
-                      }`}
-                    />
-                  )}
-                  <span>{eng.label}</span>
-                </button>
-              );
-            })}
-          </div>
         </div>
       </div>
 
@@ -238,6 +242,11 @@ export function FreefallAIView() {
           onOpenNotebookLM={() => setMode('notebooklm')}
         />
       )}
+      <Suspense
+        fallback={
+          <div aria-busy="true" className="pr-panel h-44 animate-pulse bg-surface-muted/50" />
+        }
+      >
       {mode === 'youtube' && (
         <YouTubeStudioTab
           onOpenNotebookLM={() => setMode('notebooklm')}
@@ -250,6 +259,7 @@ export function FreefallAIView() {
       {mode === 'openjarvis' && (
         <DesktopAppTab onOpenAssistant={() => setMode('chat')} />
       )}
+      </Suspense>
     </div>
   );
 }

@@ -13,7 +13,12 @@ export const ENCRYPTED_BACKUP_FORMAT = 'productive-registry-backup-enc-v1' as co
 export const ENCRYPTED_MONTH_FORMAT = 'productive-registry-month-enc-v1' as const;
 export const MAX_IMPORT_BYTES = 10 * 1024 * 1024; // 10 MB safety cap
 
-const PBKDF2_ITERATIONS = 210_000;
+// OWASP-recommended PBKDF2-HMAC-SHA256 work factor for new vaults/backups.
+// Existing records keep their stored iteration count and still unlock.
+const PBKDF2_ITERATIONS = 600_000;
+const MAX_PBKDF2_ITERATIONS = 1_200_000;
+export const MIN_PASSCODE_LENGTH = 8;
+export const MIN_BACKUP_PASSPHRASE_LENGTH = 10;
 const OPFS_MONTH_DIR = 'monthly-archives';
 const OPFS_MODEL_DIR = 'pr-litert-models';
 const IDB_MONTH_NAME = 'pr_monthly_vault_v1';
@@ -411,7 +416,7 @@ export function getStoredLockRecord(): StoredLockRecord | null {
       version: parsed.version,
       saltB64: parsed.saltB64,
       hashB64: parsed.hashB64,
-      iterations: Math.max(100_000, Math.min(500_000, parsed.iterations)),
+      iterations: Math.max(100_000, Math.min(MAX_PBKDF2_ITERATIONS, parsed.iterations)),
       autoLockMinutes: auto,
       vaultEncrypted: parsed.version === 2 && Boolean(parsed.vaultEncrypted),
       updatedAt: typeof parsed.updatedAt === 'string' ? parsed.updatedAt : '',
@@ -669,11 +674,15 @@ export async function decryptMonthTextIfNeeded(
 
 export async function setAppPasscode(
   passcode: string,
-  autoLockMinutes: AutoLockMinutes = 15
+  autoLockMinutes: AutoLockMinutes = 15,
+  opts?: { allowLegacyShortPasscode?: boolean }
 ): Promise<{ ok: boolean; error?: string }> {
   const clean = passcode.trim();
-  if (clean.length < 4) {
-    return { ok: false, error: 'Use at least 4 characters for your passcode.' };
+  if (!opts?.allowLegacyShortPasscode && clean.length < MIN_PASSCODE_LENGTH) {
+    return {
+      ok: false,
+      error: `Use at least ${MIN_PASSCODE_LENGTH} characters for your passcode — a short phrase you can remember beats a short PIN. Existing shorter passcodes still unlock.`,
+    };
   }
   if (!isWebCryptoAvailable()) {
     return { ok: false, error: 'Local security tools are unavailable in this browser context.' };
@@ -820,7 +829,9 @@ export async function unlockAppVault(
       return { ok: false, error: 'Incorrect passcode.' };
     }
 
-    const upgradeRes = await setAppPasscode(clean, record.autoLockMinutes);
+    const upgradeRes = await setAppPasscode(clean, record.autoLockMinutes, {
+      allowLegacyShortPasscode: true,
+    });
     if (upgradeRes.ok) {
       window.dispatchEvent(new Event('pr-vault-unlocked'));
       return { ok: true, upgraded: true };
@@ -922,31 +933,51 @@ export async function clearAppPasscode(): Promise<void> {
 
 // ---------- Persistent Cooldown (survives new tabs & reloads) ----------
 
-export function getLockCooldownState(): { attempts: number; lockedUntil: number } {
+export function getLockCooldownState(): {
+  attempts: number;
+  cycles: number;
+  lockedUntil: number;
+} {
   try {
     const raw =
       window.localStorage.getItem(LOCK_COOLDOWN_KEY) ||
       window.sessionStorage.getItem(LOCK_COOLDOWN_KEY);
-    if (!raw) return { attempts: 0, lockedUntil: 0 };
-    const parsed = JSON.parse(raw) as { attempts?: number; lockedUntil?: number };
+    if (!raw) return { attempts: 0, cycles: 0, lockedUntil: 0 };
+    const parsed = JSON.parse(raw) as {
+      attempts?: number;
+      cycles?: number;
+      lockedUntil?: number;
+    };
     const lockedUntil = Number.isFinite(parsed.lockedUntil) ? Number(parsed.lockedUntil) : 0;
     const attempts = Number.isFinite(parsed.attempts) ? Math.max(0, Number(parsed.attempts)) : 0;
+    const cycles = Number.isFinite(parsed.cycles) ? Math.max(0, Number(parsed.cycles)) : 0;
     if (lockedUntil > 0 && lockedUntil <= Date.now()) {
-      resetLockAttempts();
-      return { attempts: 0, lockedUntil: 0 };
+      // Cooldown expired; keep the cycle count so repeat failures escalate.
+      // Note: client cooldown slows casual guessing only — it cannot stop
+      // offline brute force against a copied vault, which is why the
+      // passcode length and PBKDF2 work factor matter.
+      return { attempts: 0, cycles, lockedUntil: 0 };
     }
-    return { attempts, lockedUntil };
+    return { attempts, cycles, lockedUntil };
   } catch {
-    return { attempts: 0, lockedUntil: 0 };
+    return { attempts: 0, cycles: 0, lockedUntil: 0 };
   }
 }
 
-export function recordFailedUnlockAttempt(): { attempts: number; lockedUntil: number } {
+export function recordFailedUnlockAttempt(): {
+  attempts: number;
+  cycles: number;
+  lockedUntil: number;
+} {
   const current = getLockCooldownState();
   const attempts = current.attempts + 1;
-  const lockedUntil =
-    attempts >= MAX_FAILED_ATTEMPTS ? Date.now() + COOLDOWN_SECONDS * 1000 : 0;
-  const next = { attempts: attempts >= MAX_FAILED_ATTEMPTS ? 0 : attempts, lockedUntil };
+  const hitLimit = attempts >= MAX_FAILED_ATTEMPTS;
+  const cycles = hitLimit ? current.cycles + 1 : current.cycles;
+  const cooldownSec = hitLimit
+    ? Math.min(COOLDOWN_SECONDS * 2 ** (cycles - 1), 900)
+    : 0;
+  const lockedUntil = hitLimit ? Date.now() + cooldownSec * 1000 : 0;
+  const next = { attempts: hitLimit ? 0 : attempts, cycles, lockedUntil };
   try {
     window.localStorage.setItem(LOCK_COOLDOWN_KEY, JSON.stringify(next));
     window.sessionStorage.removeItem(LOCK_COOLDOWN_KEY);
@@ -994,8 +1025,10 @@ export async function encryptWorkspaceBackup(
   passphrase: string
 ): Promise<EncryptedWorkspaceBackup> {
   const clean = passphrase.trim();
-  if (clean.length < 6) {
-    throw new Error('Use at least 6 characters for a backup passphrase.');
+  if (clean.length < MIN_BACKUP_PASSPHRASE_LENGTH) {
+    throw new Error(
+      `Use at least ${MIN_BACKUP_PASSPHRASE_LENGTH} characters for a backup passphrase — a memorable phrase is best. Older backups still restore with their original passphrase.`
+    );
   }
   const salt = crypto.getRandomValues(new Uint8Array(16));
   const key = await deriveAesKey(clean, salt, PBKDF2_ITERATIONS, ['encrypt']);
@@ -1015,7 +1048,7 @@ export async function decryptWorkspaceBackup<T>(
   passphrase: string
 ): Promise<T> {
   const salt = base64ToBytes(envelope.saltB64);
-  const iterations = Math.max(100_000, Math.min(500_000, envelope.iterations));
+  const iterations = Math.max(100_000, Math.min(MAX_PBKDF2_ITERATIONS, envelope.iterations));
   const key = await deriveAesKey(passphrase.trim(), salt, iterations, ['decrypt']);
   const plainText = await aesDecryptString(key, envelope.ivB64, envelope.ciphertextB64);
   const parsed = JSON.parse(plainText);
@@ -1279,15 +1312,18 @@ export async function clearCachedModelsData(): Promise<void> {
 
 const DANGEROUS_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 
-export function stripDangerousKeys<T>(value: T): T {
+export function stripDangerousKeys<T>(value: T, depth = 0): T {
+  if (depth > 32) return null as T;
   if (Array.isArray(value)) {
-    return value.map((item) => stripDangerousKeys(item)) as unknown as T;
+    return value
+      .slice(0, 50000)
+      .map((item) => stripDangerousKeys(item, depth + 1)) as unknown as T;
   }
   if (value && typeof value === 'object') {
     const out: Record<string, unknown> = {};
     for (const [key, val] of Object.entries(value as Record<string, unknown>)) {
       if (DANGEROUS_KEYS.has(key)) continue;
-      out[key] = stripDangerousKeys(val);
+      out[key] = stripDangerousKeys(val, depth + 1);
     }
     return out as T;
   }

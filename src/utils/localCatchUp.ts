@@ -103,7 +103,7 @@ export function getActiveAiInfo(): ActiveAiInfo {
       isLocal: true,
       ready,
       statusTone: ready ? 'local' : 'warning',
-      statusHint: ready ? 'Running privately in this browser.' : 'Load an on-device model in AI → Engines.',
+      statusHint: ready ? 'Running privately in this browser.' : 'Load an on-device model in Assistant → Engines.',
     };
   }
 
@@ -127,7 +127,7 @@ export function getActiveAiInfo(): ActiveAiInfo {
     return {
       provider: 'gemini',
       label: meta.label,
-      shortLabel: ready ? GEMINI_HELIUM_LABEL : `Helium (${meta.shortLabel})`,
+      shortLabel: ready ? GEMINI_HELIUM_LABEL : `Personal Assistant (${meta.shortLabel})`,
       isLocal: false,
       ready,
       statusTone: meta.tone,
@@ -482,7 +482,7 @@ export async function runUnifiedCatchUp(input: CatchUpInput): Promise<CatchUpSna
     }
   }
 
-  // 2.5 System Gemini Helium (server-side /api/ai/catchup)
+  // 2.5 System Personal Assistant (server-side /api/ai/catchup)
   if (cfg.provider === 'gemini') {
     try {
       const payload = await sendGeminiHeliumCatchUp(input as unknown as Record<string, unknown>);
@@ -490,7 +490,7 @@ export async function runUnifiedCatchUp(input: CatchUpInput): Promise<CatchUpSna
     } catch {
       return {
         ...base,
-        engineLabel: 'Local Coach · On-device (Gemini Helium unavailable)',
+        engineLabel: 'Local Coach · On-device (Personal Assistant unavailable)',
       };
     }
   }

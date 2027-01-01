@@ -38,19 +38,9 @@ import {
 } from '../utils/privacyCrypto';
 import { HeliumOrb3D } from './HeliumOrb3D';
 
-function openAiEngines(setActiveTab: (tab: NavTab) => void): void {
-  try {
-    window.sessionStorage.setItem('pr-ai-section', 'openjarvis');
-  } catch {
-    // Ignore restricted storage
-  }
-  setActiveTab('ai');
-  window.dispatchEvent(new Event('pr-ai-navigate'));
-}
-
-const PRIMARY_TABS: NavTab[] = ['overview', 'today', 'syllabus', 'tests', 'grill', 'ai'];
-const MOBILE_PRIMARY_TABS: NavTab[] = ['overview', 'today', 'syllabus', 'tests'];
-const MOBILE_MORE_TABS: NavTab[] = ['grill', 'ai', 'customize'];
+const PRIMARY_TABS: NavTab[] = ['overview', 'today', 'syllabus', 'tests', 'grill'];
+const MOBILE_PRIMARY_TABS: NavTab[] = ['overview', 'today', 'ai', 'tests'];
+const MOBILE_MORE_TABS: NavTab[] = ['syllabus', 'grill', 'customize'];
 
 const TAB_ICONS: Record<NavTab, React.ComponentType<{ className?: string }>> = {
   overview: LayoutGrid,
@@ -64,6 +54,8 @@ const TAB_ICONS: Record<NavTab, React.ComponentType<{ className?: string }>> = {
 
 function makeShortLabel(label: string): string {
   const trimmed = label.trim();
+  // Keep short canonical labels identical on mobile and desktop.
+  if (trimmed.length <= 12) return trimmed;
   const beforeAmp = trimmed.split('&')[0]?.trim() || trimmed;
   const beforeParen = beforeAmp.split('(')[0]?.trim() || beforeAmp;
   return beforeParen.length > 10 ? `${beforeParen.slice(0, 9)}…` : beforeParen;
@@ -122,8 +114,11 @@ export function SidebarNav() {
     ? nextBlock.title.split('·')[0]?.trim() || 'Focus Block'
     : 'Focus Session';
 
-  const getLabel = (id: NavTab) =>
-    ws.navLabels[id] || (id === 'overview' ? 'Overview' : id === 'ai' ? 'AI' : id);
+  const getLabel = (id: NavTab) => {
+    const label = ws.navLabels[id];
+    if (id === 'ai' && (!label || label.trim().toLowerCase() === 'ai')) return 'Assistant';
+    return label || (id === 'overview' ? 'Overview' : id);
+  };
 
   const appDisplayName = ws.appName || 'Productive Registry';
   const monogram = appDisplayName
@@ -160,23 +155,20 @@ export function SidebarNav() {
         <div className="space-y-2.5">
           <button
             type="button"
-            onClick={() => {
-              setActiveTab('overview');
-              window.setTimeout(() => {
-                window.dispatchEvent(new Event('pr-focus-helium-head'));
-              }, 80);
-            }}
-            className="pr-hero-card flex w-full items-center gap-2.5 px-3 py-2.5 text-left hover:brightness-110 cursor-pointer"
+            onClick={() => setActiveTab('ai')}
+            aria-current={activeTab === 'ai' ? 'page' : undefined}
+            title={activeAi.statusHint || activeAi.label}
+            className={`pr-hero-card flex w-full items-center gap-2.5 px-3 py-2.5 text-left hover:brightness-110 cursor-pointer ${
+              activeTab === 'ai' ? 'ring-2 ring-primary/50' : ''
+            }`}
           >
             <HeliumOrb3D size="sm" tone={activeAi.statusTone} />
             <span className="min-w-0 flex-1">
               <span className="block truncate text-[12.5px] font-bold tracking-tight">
-                Helium Command
+                Personal Assistant
               </span>
               <span className="pr-hero-card-muted block truncate text-[10px]">
-                {activeAi.provider === 'gemini' && activeAi.ready
-                  ? 'Live · runs entire app'
-                  : 'Autopilot head · ⌘K'}
+                {activeAi.provider === 'gemini' && activeAi.ready ? 'Live · runs entire app' : 'Autopilot head · ⌘K'}
               </span>
             </span>
           </button>
@@ -273,35 +265,6 @@ export function SidebarNav() {
 
         {/* Bottom Utility Links */}
         <div className="space-y-1.5 border-t border-line/70 pt-3">
-          <button
-            type="button"
-            onClick={() => openAiEngines(setActiveTab)}
-            title={activeAi.statusHint || activeAi.label}
-            className="pr-card flex w-full items-center gap-2.5 bg-surface-muted/45 px-2.5 py-2 text-left hover:border-line-strong cursor-pointer"
-          >
-            <HeliumOrb3D size="sm" tone={activeAi.statusTone} />
-            <span className="min-w-0 flex-1">
-              <span className="block truncate text-[12px] font-semibold text-ink">
-                {activeAi.provider === 'gemini' ? 'Gemini Helium' : activeAi.shortLabel}
-              </span>
-              <span
-                className={`block truncate text-[10.5px] font-medium ${
-                  activeAi.statusTone === 'ready'
-                    ? 'text-recovery'
-                    : activeAi.statusTone === 'warning'
-                      ? 'text-boards'
-                      : 'text-ink-muted'
-                }`}
-              >
-                {activeAi.provider === 'gemini'
-                  ? activeAi.ready
-                    ? 'Ready · tap for settings'
-                    : 'Add key · tap to set up'
-                  : 'Tap to switch engine'}
-              </span>
-            </span>
-          </button>
-
           <div className="flex items-center justify-between gap-2 px-2.5 py-1.5">
             <span className="text-[11px] font-medium text-ink-muted">Theme</span>
             <div className="flex items-center gap-1.5" role="group" aria-label="Quick theme switcher">
@@ -400,7 +363,9 @@ export function SidebarNav() {
   );
 }
 
-export function TopBar({ onOpenQuickAi }: { onOpenQuickAi?: () => void }) {
+export function TopBar(_props: { onOpenQuickAi?: () => void }) {
+  // Quick-ask stays on ⌘J / command palette; the top bar no longer
+  // repeats an assistant prompt next to the sidebar/bottom-nav entry.
   const {
     state,
     activeTab,
@@ -416,34 +381,21 @@ export function TopBar({ onOpenQuickAi }: { onOpenQuickAi?: () => void }) {
   } = useStudy();
 
   const [moreOpen, setMoreOpen] = useState(false);
-  const [activeAi, setActiveAi] = useState(() => getActiveAiInfo());
   const [lockEnabled, setLockEnabled] = useState(() => hasAppPasscode());
   const [discreet, setDiscreet] = useState(() => getPrivacyPrefs().discreetMode);
 
   useEffect(() => {
-    const sync = () => setActiveAi(getActiveAiInfo());
     const syncLock = () => setLockEnabled(hasAppPasscode());
     const syncPrefs = () => {
       setDiscreet(getPrivacyPrefs().discreetMode);
-      sync();
     };
-    const unsub = subscribeWebEdge(sync);
-    window.addEventListener('pr-openjarvis-config-updated', sync);
-    window.addEventListener('pr-gemini-status-updated', sync);
-    window.addEventListener('pr-gemini-config-updated', sync);
     window.addEventListener('pr-privacy-lock-updated', syncLock);
     window.addEventListener('pr-privacy-prefs-updated', syncPrefs);
-    window.addEventListener('storage', sync);
     window.addEventListener('storage', syncLock);
     window.addEventListener('storage', syncPrefs);
     return () => {
-      unsub();
-      window.removeEventListener('pr-openjarvis-config-updated', sync);
-      window.removeEventListener('pr-gemini-status-updated', sync);
-      window.removeEventListener('pr-gemini-config-updated', sync);
       window.removeEventListener('pr-privacy-lock-updated', syncLock);
       window.removeEventListener('pr-privacy-prefs-updated', syncPrefs);
-      window.removeEventListener('storage', sync);
       window.removeEventListener('storage', syncLock);
       window.removeEventListener('storage', syncPrefs);
     };
@@ -461,8 +413,11 @@ export function TopBar({ onOpenQuickAi }: { onOpenQuickAi?: () => void }) {
   const ws = state.settings.workspace;
   const dark = isDarkTheme(normalizeThemeId(state.settings.theme));
 
-  const getLabel = (id: NavTab) =>
-    ws.navLabels[id] || (id === 'overview' ? 'Overview' : id === 'ai' ? 'AI' : id);
+  const getLabel = (id: NavTab) => {
+    const label = ws.navLabels[id];
+    if (id === 'ai' && (!label || label.trim().toLowerCase() === 'ai')) return 'Assistant';
+    return label || (id === 'overview' ? 'Overview' : id);
+  };
 
   const activeLabel = getLabel(activeTab);
   const moreActive = MOBILE_MORE_TABS.includes(activeTab);
@@ -564,19 +519,6 @@ export function TopBar({ onOpenQuickAi }: { onOpenQuickAi?: () => void }) {
               </button>
             )}
 
-            {onOpenQuickAi && (
-              <button
-                type="button"
-                onClick={onOpenQuickAi}
-                aria-label={`Ask ${activeAi.provider === 'gemini' ? 'Gemini Helium' : ws.navLabels.ai || 'AI'} (${activeAi.label})`}
-                title={`${activeAi.label} (⌘J)`}
-                className="pr-pill inline-flex h-9 items-center gap-2 border border-line/70 bg-surface/85 px-3 text-xs font-medium text-ink transition-all hover:border-line-strong hover:bg-surface cursor-pointer whitespace-nowrap"
-              >
-                <HeliumOrb3D size="xs" tone={activeAi.statusTone} />
-                <span>{activeAi.provider === 'gemini' ? 'Gemini Helium' : `Ask ${ws.navLabels.ai || 'AI'}`}</span>
-              </button>
-            )}
-
             <button
               type="button"
               onClick={() => openQuickLog('lecture')}
@@ -639,17 +581,6 @@ export function TopBar({ onOpenQuickAi }: { onOpenQuickAi?: () => void }) {
             >
               <Search className="h-4 w-4" aria-hidden="true" />
             </button>
-
-            {onOpenQuickAi && (
-              <button
-                type="button"
-                onClick={onOpenQuickAi}
-                aria-label={`Ask ${activeAi.provider === 'gemini' ? 'Gemini Helium' : ws.navLabels.ai || 'AI'}`}
-                className="pr-pill relative inline-flex h-9 w-9 items-center justify-center border border-line bg-surface text-ink-secondary active:scale-95 hover:text-ink cursor-pointer"
-              >
-                <HeliumOrb3D size="xs" tone={activeAi.statusTone} />
-              </button>
-            )}
 
             <button
               type="button"
@@ -793,10 +724,12 @@ export function TopBar({ onOpenQuickAi }: { onOpenQuickAi?: () => void }) {
                 const active = activeTab === id;
                 const subtitle =
                   id === 'ai'
-                    ? 'Gemini Helium, YouTube, Notes & Engines'
+                    ? 'Personal Assistant, YouTube, Notes & Engines'
                     : id === 'customize'
-                      ? 'Themes, 3D depth, tracks & setup'
-                      : 'Active recall practice';
+                      ? 'Themes, templates, privacy & setup'
+                      : id === 'syllabus'
+                        ? 'Roadmap, chapters & weekly plan'
+                        : 'Active recall practice';
                 return (
                   <button
                     key={id}

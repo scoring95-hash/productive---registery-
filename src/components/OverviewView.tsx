@@ -28,6 +28,8 @@ import { getActiveAiInfo, runUnifiedCatchUp } from '../utils/localCatchUp';
 import { HeliumCommandHead } from './HeliumCommandHead';
 import { subscribeWebEdge } from '../utils/webEdgeAI';
 import { PlanMetaBudgetPanel } from './PlanMetaBudgetPanel';
+import { WeeklyReviewPanel } from './WeeklyReviewPanel';
+import { ConfirmDialog } from './ConfirmDialog';
 import {
   computeDayTotals,
   computeStreak,
@@ -111,6 +113,7 @@ export function OverviewView() {
   const [quickStartUndoVisible, setQuickStartUndoVisible] = useState(false);
   const quickStartUndoTimerRef = useRef<number | null>(null);
   const [trackMenuOpen, setTrackMenuOpen] = useState(false);
+  const [pendingProfileId, setPendingProfileId] = useState<string | null>(null);
   const [quickProfileIds, setQuickProfileIds] = useState<string[]>(() =>
     getQuickProfileIds(WORKSPACE_BLUEPRINTS.map((b) => b.id), 3)
   );
@@ -190,21 +193,42 @@ export function OverviewView() {
     };
   }, [trackMenuOpen]);
 
-  const handleQuickApplyProfile = (profileId: string) => {
+  const hasMeaningfulData =
+    state.chapters.length > 0 ||
+    state.errorLog.length > 0 ||
+    (state.goals?.length ?? 0) > 0 ||
+    (state.scheduledTasks?.length ?? 0) > 0 ||
+    Object.keys(state.dailyLogs).length > 1;
+
+  // True first run: guide one setup path instead of zero-value cards.
+  const isFirstRun = !state.onboardingTemplateId && !hasMeaningfulData;
+
+  const applyProfileNow = (profileId: string) => {
     recordProfileUsage(profileId);
     setQuickProfileIds(getQuickProfileIds(WORKSPACE_BLUEPRINTS.map((b) => b.id), 3));
     setTrackMenuOpen(false);
+    setPendingProfileId(null);
     applyBlueprint(profileId);
+  };
+
+  const handleQuickApplyProfile = (profileId: string) => {
+    // Templates replace the workspace, so confirm when there is data to lose.
+    if (hasMeaningfulData) {
+      setTrackMenuOpen(false);
+      setPendingProfileId(profileId);
+      return;
+    }
+    applyProfileNow(profileId);
   };
 
   const quickShortNames: Record<string, string> = {
     'school-junior': 'Class 1–5',
-    'school-middle': 'School',
-    'jee-prep': 'JEE',
+    'school-middle': 'School student',
+    'jee-prep': 'JEE student',
     'neet-prep': 'NEET',
     'class-11-12': 'Class 11–12',
     'college-higher': 'College',
-    'skilled-worker': 'Work & Craft',
+    'skilled-worker': 'Professional',
     'coding-career': 'Coding',
     'personal-goals': 'Personal',
     'blank-custom': 'Blank',
@@ -1112,8 +1136,13 @@ export function OverviewView() {
         >
           <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between md:gap-6">
             <div className="flex flex-wrap items-center gap-x-3 gap-y-2 min-w-0">
-              <span className="text-xs font-semibold text-ink whitespace-nowrap">
-                Start with a track
+              <span className="min-w-0">
+                <span className="block text-xs font-semibold text-ink">
+                  Start with a template
+                </span>
+                <span className="block text-[11px] text-ink-muted">
+                  Sets up subjects, focus blocks and labels. Change anything later.
+                </span>
               </span>
               <div className="flex flex-wrap items-center gap-1">
                 {quickProfiles.map((bp) => (
@@ -1213,6 +1242,33 @@ export function OverviewView() {
               </button>
             </div>
           </div>
+          {isFirstRun && (
+            <ol className="mt-3 grid gap-2 border-t border-line/60 pt-3 text-xs text-ink-secondary sm:grid-cols-3">
+              <li>
+                <span className="font-semibold text-ink">1. Pick a template</span>
+                <span className="block text-ink-muted">Subjects, focus blocks and labels are set up for you.</span>
+              </li>
+              <li>
+                <span className="font-semibold text-ink">2. Check today&apos;s capacity</span>
+                <span className="block text-ink-muted">
+                  Then adjust sleep and planned hours so the day stays realistic.{' '}
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('today')}
+                    className="font-medium text-ink underline-offset-4 hover:underline cursor-pointer"
+                  >
+                    Open Today
+                  </button>
+                </span>
+              </li>
+              <li>
+                <span className="font-semibold text-ink">3. Assistant is ready</span>
+                <span className="block text-ink-muted">
+                  {activeAi.statusHint || 'Chat, plan your day, analyze videos, or run private AI.'}
+                </span>
+              </li>
+            </ol>
+          )}
         </section>
       )}
 
@@ -1310,6 +1366,8 @@ export function OverviewView() {
           </button>
         </div>
       )}
+
+      <WeeklyReviewPanel />
 
       {/* Phase Overview Strip */}
       {phaseOverview.length > 0 && (
@@ -1434,7 +1492,7 @@ export function OverviewView() {
                   }}
                   className="pr-pill inline-flex items-center gap-1 border border-boards/40 bg-boards-soft/70 px-3 py-1.5 text-[11px] font-semibold text-boards hover:bg-boards-soft cursor-pointer"
                 >
-                  <span>Set up Gemini Helium →</span>
+                  <span>Add a Gemini key (optional) →</span>
                 </button>
               )}
               <button
@@ -1442,7 +1500,7 @@ export function OverviewView() {
                 onClick={() => setActiveTab('ai')}
                 className="pr-pill inline-flex items-center gap-1 border border-line bg-surface px-3 py-1.5 text-[11px] font-medium text-ink-secondary hover:bg-surface-muted hover:text-ink cursor-pointer"
               >
-                <span>Open {ws.navLabels.ai || 'AI'}</span>
+                <span>Open Assistant</span>
                 <ArrowUpRight className="h-3 w-3" aria-hidden="true" />
               </button>
               <button
@@ -2334,6 +2392,17 @@ export function OverviewView() {
           </>
         )}
       </section>
+      <ConfirmDialog
+        open={Boolean(pendingProfileId)}
+        title={`Switch to “${WORKSPACE_BLUEPRINTS.find((b) => b.id === pendingProfileId)?.name || 'this template'}”?`}
+        description="This replaces your current logs, roadmap, labels and settings with a clean starter template. Export a backup first from Customize if you want to keep your current workspace."
+        confirmLabel="Switch template"
+        destructive
+        onCancel={() => setPendingProfileId(null)}
+        onConfirm={() => {
+          if (pendingProfileId) applyProfileNow(pendingProfileId);
+        }}
+      />
     </div>
   );
 }

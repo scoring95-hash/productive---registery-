@@ -43,6 +43,7 @@ import { NumberInput } from './NumberInput';
 import { HabitChecklistPanel } from './HabitChecklistPanel';
 import { TodayScheduledTasks } from './TodayScheduledTasks';
 import { LocalAiStrip } from './LocalAiStrip';
+import { NextBestActionCard } from './NextBestActionCard';
 import { suggestTodayFocus, TodayFocusSuggestion } from '../utils/localAiAssist';
 
 function makeButtonLabel(label: string, fallback: string): string {
@@ -294,9 +295,6 @@ export function TodayView() {
     (t) => activeLog.mvdChecks[t.id]
   ).length;
   const openErrorsCount = state.errorLog.filter((e) => e.status === 'Revisit').length;
-  const bridgeLeftCount = state.chapters.filter(
-    (c) => c.classLevel === 11 && c.isBridge && c.status !== 'Done'
-  ).length;
 
   const hasRightColumn =
     features.showSessionDesk || features.showTechBudget || features.showWeeklyTargets;
@@ -403,7 +401,7 @@ export function TodayView() {
             ) : (
               <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
             )}
-            <span>{aiBusy ? 'Thinking…' : 'AI Plan'}</span>
+            <span>{aiBusy ? 'Thinking…' : 'Assistant plan'}</span>
           </button>
 
           <div ref={optionsMenuRef} className="relative">
@@ -466,6 +464,8 @@ export function TodayView() {
         </div>
       </section>
 
+      <NextBestActionCard />
+
       {aiSuggestion && (
         <LocalAiStrip
           headline={aiSuggestion.headline}
@@ -493,66 +493,6 @@ export function TodayView() {
               : undefined
           }
         />
-      )}
-
-      {/* 4-Card Discipline Strip */}
-      {features.showPeosStrip && (
-        <section
-          aria-label="Progress Summary"
-          className="grid grid-cols-2 gap-3.5 sm:grid-cols-4 sm:gap-4"
-        >
-          {[
-            {
-              pillar: focusBlocks[0]?.peosLabel || ws.blocks.block1.peosLabel || 'Prepare',
-              metric: `${bridgeLeftCount} left`,
-              detail: `${ws.bridgeTagLabel} ${ws.itemPlural} in ${ws.groupALabel}`,
-              action: () => setActiveTab('syllabus'),
-            },
-            {
-              pillar: focusBlocks[1]?.peosLabel || ws.blocks.block2.peosLabel || 'Evaluate',
-              metric: `${activeLog.pwLectures.filter((l) => l.dppSolved).length}/${activeLog.pwLectures.length} paired`,
-              detail: `${ws.sessionPlural} & ${ws.milestoneLabel}s`,
-              action: () => setActiveTab('tests'),
-            },
-            {
-              pillar: focusBlocks[2]?.peosLabel || ws.blocks.block3.peosLabel || 'Overcome',
-              metric: `${openErrorsCount} open`,
-              detail: `Revisit in ${ws.errorLogTitle}`,
-              action: () => setActiveTab('tests'),
-            },
-            {
-              pillar: ws.succeedLabel || 'Succeed',
-              metric: `${formatMinutesAsClock(dayTotals.totalStudyMin)} today`,
-              detail: activeLog.mvdActive
-                ? 'Light Day mode active'
-                : `Min: ${state.settings.streakMinStudyMin}m / day`,
-              action: () => setActiveTab('customize'),
-            },
-          ].map((item) => (
-            <button
-              key={item.pillar}
-              type="button"
-              onClick={item.action}
-              className="group pr-panel hud-peos-card relative overflow-hidden px-4 py-4 text-left transition-all duration-200 hover:-translate-y-0.5 hover:border-line-strong cursor-pointer sm:px-5 sm:py-5"
-            >
-              <div className="flex items-center justify-between gap-2">
-                <span className="pr-kpi-label block text-[11px] font-medium uppercase tracking-[0.07em] text-ink-muted">
-                  {item.pillar}
-                </span>
-                <ArrowUpRight
-                  className="h-3.5 w-3.5 shrink-0 text-ink-muted/70 opacity-0 -translate-x-0.5 translate-y-0.5 transition-all duration-200 group-hover:opacity-100 group-hover:translate-x-0 group-hover:translate-y-0"
-                  aria-hidden="true"
-                />
-              </div>
-              <span className="pr-kpi-value mt-2 block font-sans text-[22px] font-semibold leading-tight tracking-[-0.025em] tabular-nums text-ink sm:text-[26px]">
-                {item.metric}
-              </span>
-              <p className="pr-kpi-detail mt-1.5 truncate text-[11px] font-normal text-ink-secondary sm:text-xs">
-                {item.detail}
-              </p>
-            </button>
-          ))}
-        </section>
       )}
 
       {/* Collapsible 24-Hour Daily Budget (quiet one-line summary until expanded) */}

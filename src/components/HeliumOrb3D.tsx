@@ -19,7 +19,7 @@ const SIZE_MAP: Record<HeliumOrbSize, string> = {
 };
 
 /**
- * Pure CSS 3D layered Gemini Helium Core orb.
+ * Pure CSS 3D layered Personal Assistant Core orb.
  * Runs entirely on GPU compositor transforms (zero WebGL overhead) and adapts
  * cleanly to every light/dark palette, 3D depth mode, and reduced-motion setting.
  */

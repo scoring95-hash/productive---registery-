@@ -2,9 +2,9 @@ const PROFILE_USAGE_KEY = 'productive_registry_profile_usage_v1';
 const QUICK_START_DISMISSED_KEY = 'productive_registry_quick_start_dismissed_v1';
 
 export const DEFAULT_POPULAR_PROFILE_IDS = [
+  'jee-prep',
   'school-middle',
-  'college-higher',
-  'personal-goals',
+  'skilled-worker',
 ] as const;
 
 export function getProfileUsage(): Record<string, number> {

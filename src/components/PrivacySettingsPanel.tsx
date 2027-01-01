@@ -55,7 +55,7 @@ const AUTO_LOCK_OPTIONS: Array<{ value: AutoLockMinutes; label: string }> = [
 ];
 
 export function PrivacySettingsPanel({ onLockNow }: PrivacySettingsPanelProps) {
-  const { state, importJsonState, resetAllData, showToast } = useStudy();
+  const { state, importJsonState, markBackupExported, resetAllData, showToast } = useStudy();
   const [lockedEnabled, setLockedEnabled] = useState<boolean>(() => hasAppPasscode());
   const [vaultEncrypted, setVaultEncrypted] = useState<boolean>(() => isVaultEncryptionEnabled());
   const [autoLockMin, setAutoLockMinState] = useState<AutoLockMinutes>(() => getAutoLockMinutes());
@@ -140,8 +140,8 @@ export function PrivacySettingsPanel({ onLockNow }: PrivacySettingsPanelProps) {
       }
     }
 
-    if (newPin.trim().length < 4) {
-      setFormError('Use at least 4 characters for your passcode.');
+    if (newPin.trim().length < 8) {
+      setFormError('Use at least 8 characters — a short memorable phrase beats a PIN.');
       return;
     }
     if (newPin !== confirmPin) {
@@ -203,8 +203,8 @@ export function PrivacySettingsPanel({ onLockNow }: PrivacySettingsPanelProps) {
   const handleExportEncryptedBackup = async (e: React.FormEvent) => {
     e.preventDefault();
     setBackupError(null);
-    if (backupPassphrase.trim().length < 6) {
-      setBackupError('Use at least 6 characters for your backup passphrase.');
+    if (backupPassphrase.trim().length < 10) {
+      setBackupError('Use at least 10 characters — a memorable phrase is best.');
       return;
     }
     setBackupBusy(true);
@@ -220,6 +220,7 @@ export function PrivacySettingsPanel({ onLockNow }: PrivacySettingsPanelProps) {
       a.click();
       document.body.removeChild(a);
       URL.revokeObjectURL(url);
+      markBackupExported();
       setBackupPassphrase('');
       setBackupOpen(false);
       showToast('Saved password-protected workspace backup.', 'success');
@@ -431,7 +432,7 @@ export function PrivacySettingsPanel({ onLockNow }: PrivacySettingsPanelProps) {
             <p className="mt-0.5 text-[11px] text-ink-muted">
               {lockedEnabled
                 ? vaultEncrypted
-                  ? 'Active — encrypts workspace data, chats, notes, AI config, and saved monthly files at rest in your browser. Syncs locks across open tabs and persists cooldown after 5 wrong tries.'
+                  ? 'Active — encrypts workspace data, chats, notes, AI config, and saved monthly files at rest in your browser. Syncs locks across open tabs and escalating cooldown after repeated wrong tries. A longer passcode matters: cooldown cannot stop offline guessing against a copied vault.'
                   : 'Active — locks your whole app on reload, idle timer, or tab switch. Unlock once to upgrade automatically to AES-256-GCM vault encryption.'
                 : 'Require a local passcode and encrypt workspace data, chats, notes, AI config, and saved monthly files at rest with AES-256-GCM.'}
             </p>
@@ -540,12 +541,12 @@ export function PrivacySettingsPanel({ onLockNow }: PrivacySettingsPanelProps) {
             )}
             <div className="space-y-1">
               <label className="text-[11px] font-medium text-ink-secondary">
-                New passcode (min 4)
+                New passcode (min 8 — a phrase is stronger)
               </label>
               <input
                 type="password"
                 required
-                minLength={4}
+                minLength={8}
                 value={newPin}
                 onChange={(e) => setNewPin(e.target.value)}
                 className="pr-control w-full px-3 py-2 text-xs text-ink"
@@ -558,7 +559,7 @@ export function PrivacySettingsPanel({ onLockNow }: PrivacySettingsPanelProps) {
               <input
                 type="password"
                 required
-                minLength={4}
+                minLength={8}
                 value={confirmPin}
                 onChange={(e) => setConfirmPin(e.target.value)}
                 className="pr-control w-full px-3 py-2 text-xs text-ink"
@@ -741,12 +742,12 @@ export function PrivacySettingsPanel({ onLockNow }: PrivacySettingsPanelProps) {
             >
               <div className="flex-1 space-y-1">
                 <label className="text-[11px] font-medium text-ink-secondary">
-                  Backup passphrase (min 6 characters — remember this to restore)
+                  Backup passphrase (min 10 characters — a phrase; remember this to restore)
                 </label>
                 <input
                   type="password"
                   required
-                  minLength={6}
+                  minLength={10}
                   value={backupPassphrase}
                   onChange={(e) => setBackupPassphrase(e.target.value)}
                   placeholder="Choose a strong passphrase"
@@ -833,9 +834,9 @@ export function PrivacySettingsPanel({ onLockNow }: PrivacySettingsPanelProps) {
           </p>
         </div>
         <div className="px-4 py-3">
-          <p className="text-xs font-semibold text-ink">Gemini Helium &amp; Vault Boundary</p>
+          <p className="text-xs font-semibold text-ink">Personal Assistant &amp; Vault Boundary</p>
           <p className="mt-0.5 text-[11px] leading-relaxed text-ink-muted">
-            When Gemini Helium is active, prompts go to <code className="font-mono">/api/ai/*</code> or directly to Google&apos;s API using your vault-encrypted key. Strict Offline Shield blocks all of them.
+            When Personal Assistant is active, prompts go to <code className="font-mono">/api/ai/*</code> or directly to Google&apos;s API using your vault-encrypted key. Strict Offline Shield blocks all of them.
           </p>
         </div>
         <div className="px-4 py-3">
