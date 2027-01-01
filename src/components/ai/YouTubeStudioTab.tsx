@@ -54,6 +54,33 @@ interface YouTubeDraft {
   citations: AiCitation[];
 }
 
+const YT_SESSION_KEY = 'pr_yt_session_draft_v1';
+
+interface SavedYtSession {
+  ytUrl: string;
+  ytSubject: string;
+  ytChapter: string;
+  ytTitleEdit: string;
+  ytTranscript: string;
+  playerStartSec: number;
+  watchSec: number;
+  splitMode: boolean;
+  useStandardPlayer: boolean;
+  activeLibraryId: string | null;
+  ytDraft: YouTubeDraft | null;
+}
+
+function loadYtSession(): Partial<SavedYtSession> | null {
+  try {
+    const raw = window.sessionStorage.getItem(YT_SESSION_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? (parsed as Partial<SavedYtSession>) : null;
+  } catch {
+    return null;
+  }
+}
+
 export function YouTubeStudioTab({
   onOpenNotebookLM,
 }: {
@@ -91,31 +118,78 @@ export function YouTubeStudioTab({
   const subjects = ws.subjects.length > 0 ? ws.subjects : ['General'];
   const youtubeSources = state.youtubeSources ?? [];
 
-  const [ytUrl, setYtUrl] = useState('');
-  const [ytSubject, setYtSubject] = useState(subjects[0]);
-  const [ytChapter, setYtChapter] = useState('');
-  const [ytTitleEdit, setYtTitleEdit] = useState('');
-  const [ytTranscript, setYtTranscript] = useState('');
-  const [stampInput, setStampInput] = useState('00:00');
+  const initialSession = useMemo(() => loadYtSession(), []);
+
+  const [ytUrl, setYtUrl] = useState(() => initialSession?.ytUrl || '');
+  const [ytSubject, setYtSubject] = useState(() => initialSession?.ytSubject || subjects[0]);
+  const [ytChapter, setYtChapter] = useState(() => initialSession?.ytChapter || '');
+  const [ytTitleEdit, setYtTitleEdit] = useState(() => initialSession?.ytTitleEdit || '');
+  const [ytTranscript, setYtTranscript] = useState(() => initialSession?.ytTranscript || '');
+  const [stampInput, setStampInput] = useState(() =>
+    formatSecondsToTimestamp(initialSession?.watchSec || initialSession?.playerStartSec || 0)
+  );
   const [stampText, setStampText] = useState('');
-  const [playerStartSec, setPlayerStartSec] = useState(0);
+  const [playerStartSec, setPlayerStartSec] = useState(() => initialSession?.playerStartSec || 0);
   const [playerAutoplay, setPlayerAutoplay] = useState(false);
-  const [splitMode, setSplitMode] = useState(false);
+  const [splitMode, setSplitMode] = useState(() => Boolean(initialSession?.splitMode));
+  const [useStandardPlayer, setUseStandardPlayer] = useState(() =>
+    Boolean(initialSession?.useStandardPlayer)
+  );
+  const [searchTopic, setSearchTopic] = useState<string | null>(null);
+  const [loadingMeta, setLoadingMeta] = useState(false);
+  const userEditedTitleRef = useRef(false);
 
   // Built-in lightweight watch stopwatch so "Now" stamps real elapsed time
-  const [watchSec, setWatchSec] = useState(0);
+  const [watchSec, setWatchSec] = useState(() => initialSession?.watchSec || 0);
   const [watchRunning, setWatchRunning] = useState(false);
   const notesRef = useRef<HTMLTextAreaElement | null>(null);
 
   const [ytError, setYtError] = useState<string | null>(null);
+  const [ytAnalyzeError, setYtAnalyzeError] = useState<string | null>(null);
   const [ytNotice, setYtNotice] = useState<string | null>(null);
   const [ytCardsSentFor, setYtCardsSentFor] = useState<string | null>(null);
   const [ytLibFilter, setYtLibFilter] = useState<WatchFilter>('all');
   const [ytSubjectFilter, setYtSubjectFilter] = useState<string>('all');
   const [ytLibSearch, setYtLibSearch] = useState('');
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
-  const [activeLibraryId, setActiveLibraryId] = useState<string | null>(null);
-  const [ytDraft, setYtDraft] = useState<YouTubeDraft | null>(null);
+  const [activeLibraryId, setActiveLibraryId] = useState<string | null>(
+    () => initialSession?.activeLibraryId || null
+  );
+  const [ytDraft, setYtDraft] = useState<YouTubeDraft | null>(() => initialSession?.ytDraft || null);
+
+  // Persist active draft across AI sub-tabs (Notes / Assistant / YouTube)
+  useEffect(() => {
+    try {
+      const payload: SavedYtSession = {
+        ytUrl,
+        ytSubject,
+        ytChapter,
+        ytTitleEdit,
+        ytTranscript,
+        playerStartSec,
+        watchSec,
+        splitMode,
+        useStandardPlayer,
+        activeLibraryId,
+        ytDraft,
+      };
+      window.sessionStorage.setItem(YT_SESSION_KEY, JSON.stringify(payload));
+    } catch {
+      // Ignore restricted sessionStorage
+    }
+  }, [
+    ytUrl,
+    ytSubject,
+    ytChapter,
+    ytTitleEdit,
+    ytTranscript,
+    playerStartSec,
+    watchSec,
+    splitMode,
+    useStandardPlayer,
+    activeLibraryId,
+    ytDraft,
+  ]);
 
   useEffect(() => {
     if (!watchRunning) return;
@@ -147,18 +221,69 @@ export function YouTubeStudioTab({
     setStampInput(formatSecondsToTimestamp(startAt));
   };
 
+  const fetchRealTitle = async (canonicalUrl: string, expectedVideoId: string) => {
+    if (isStrictOfflineEnabled()) return;
+    setLoadingMeta(true);
+    try {
+      const resp = await fetch('/api/youtube/oembed', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ url: canonicalUrl }),
+      });
+      if (!resp.ok) return;
+      const meta = (await resp.json()) as {
+        videoId?: string;
+        title?: string;
+        author?: string;
+        thumbnailUrl?: string;
+      };
+      if (
+        meta?.title &&
+        meta.videoId === expectedVideoId &&
+        !/^Video\s*·\s*/i.test(meta.title) &&
+        !userEditedTitleRef.current
+      ) {
+        setYtDraft((prev) =>
+          prev && prev.videoId === expectedVideoId
+            ? {
+                ...prev,
+                title: meta.title!,
+                author: meta.author || prev.author,
+                thumbnailUrl: meta.thumbnailUrl || prev.thumbnailUrl,
+              }
+            : prev
+        );
+        setYtTitleEdit((prev) => (prev.startsWith('Video · ') ? meta.title! : prev));
+      }
+    } catch {
+      // Non-fatal: keep local fallback title
+    } finally {
+      setLoadingMeta(false);
+    }
+  };
+
   const handleLoadUrl = () => {
     const raw = ytUrl.trim();
     if (!raw) return;
     setYtError(null);
+    setYtAnalyzeError(null);
     setYtNotice(null);
+    setSearchTopic(null);
     setYtCardsSentFor(null);
+    userEditedTitleRef.current = false;
 
     const { title: inlineTitle, parsed } = parseTitleAndYouTubeInput(raw);
     if (!parsed.isValid) {
-      setYtError(
-        'Could not recognize that link. Paste a watch, youtu.be, Shorts, live, playlist URL, 11-char ID, or "Title | URL".'
-      );
+      // Treat plain text without URL/domain syntax as a topic search helper instead of only failing
+      const looksLikeUrl = /https?:\/\/|youtube\.|youtu\.be/i.test(raw);
+      if (!looksLikeUrl && raw.length >= 2) {
+        setSearchTopic(raw);
+        setYtError(null);
+      } else {
+        setYtError(
+          'Could not recognize that link. Paste a watch, youtu.be, Shorts, live, playlist URL, 11-char ID, or "Title | URL".'
+        );
+      }
       return;
     }
 
@@ -195,20 +320,23 @@ export function YouTubeStudioTab({
       citations: [],
     });
     setYtTitleEdit(initialTitle);
-    setYtChapter(inlineTitle || '');
+    setYtChapter('');
     setYtTranscript('');
     setPlayerStartSec(parsed.startSeconds);
     setPlayerAutoplay(false);
     resetStopwatch(parsed.startSeconds);
     setActiveLibraryId(null);
     setYtNotice(
-      'Ready! Rename the title below if you like, press Play on the stopwatch as you watch, and stamp clickable notes.'
+      'Ready! Rename the title below if you like, press Sync as you watch, and stamp clickable notes.'
     );
+    if (parsed.videoId && !inlineTitle) {
+      void fetchRealTitle(canonical, parsed.videoId);
+    }
   };
 
   const handleSaveCurrent = () => {
     if (!ytDraft) return;
-    const cleanTitle = ytTitleEdit.trim() || ytChapter.trim() || ytDraft.title;
+    const cleanTitle = ytTitleEdit.trim() || ytDraft.title;
     const savedId = addYouTubeSource({
       videoId: ytDraft.videoId,
       url: ytDraft.url,
@@ -216,7 +344,7 @@ export function YouTubeStudioTab({
       author: ytDraft.author,
       thumbnailUrl: ytDraft.thumbnailUrl,
       subject: ytSubject,
-      chapter: ytChapter.trim() || cleanTitle,
+      chapter: ytChapter.trim(),
       userNotes: ytTranscript.trim(),
       summary: ytDraft.summary,
       keyConcepts: ytDraft.keyConcepts,
@@ -232,6 +360,7 @@ export function YouTubeStudioTab({
   };
 
   const handleTitleChange = (val: string) => {
+    userEditedTitleRef.current = true;
     setYtTitleEdit(val);
     if (activeLibraryId && val.trim()) {
       updateYouTubeSource(activeLibraryId, { title: val.trim() });
@@ -255,6 +384,9 @@ export function YouTubeStudioTab({
 
   const handleTranscriptChange = (val: string) => {
     setYtTranscript(val);
+    if (ytAnalyzeError && val.trim().length >= 30) {
+      setYtAnalyzeError(null);
+    }
     if (activeLibraryId) {
       updateYouTubeSource(activeLibraryId, { userNotes: val });
     }
@@ -264,13 +396,16 @@ export function YouTubeStudioTab({
     if (!ytDraft) return;
     const text = ytTranscript.trim();
     if (text.length < 30) {
-      setYtError('Add at least a short transcript or a few timestamped notes first so I can extract key points & flashcards.');
+      setYtAnalyzeError(
+        'Add at least a short transcript or a few timestamped notes (30+ chars) so I can extract key points & flashcards.'
+      );
       notesRef.current?.focus();
       return;
     }
     setYtError(null);
+    setYtAnalyzeError(null);
     setYtCardsSentFor(null);
-    const displayTitle = ytTitleEdit.trim() || ytChapter.trim() || ytDraft.title;
+    const displayTitle = ytTitleEdit.trim() || ytDraft.title;
     const source: NotebookSourceItem = {
       id: ytDraft.videoId,
       title: displayTitle,
@@ -307,7 +442,7 @@ export function YouTubeStudioTab({
       updateYouTubeSource(activeLibraryId, {
         title: displayTitle,
         subject: ytSubject,
-        chapter: ytChapter.trim() || displayTitle,
+        chapter: ytChapter.trim(),
         userNotes: text,
         summary: updated.summary,
         keyConcepts: updated.keyConcepts,
@@ -353,6 +488,7 @@ export function YouTubeStudioTab({
   const handleSelectSaved = (v: YouTubeSource, startOverride?: number) => {
     const parsed = parseYouTubeUrl(v.url);
     const resumeAt = startOverride ?? v.lastTimestampSec ?? parsed.startSeconds ?? 0;
+    userEditedTitleRef.current = true;
     setActiveLibraryId(v.id);
     setYtUrl(v.url);
     setYtSubject(v.subject);
@@ -362,8 +498,10 @@ export function YouTubeStudioTab({
     setPlayerStartSec(resumeAt);
     resetStopwatch(resumeAt);
     setPlayerAutoplay(false);
+    setSearchTopic(null);
     setYtCardsSentFor(null);
     setYtError(null);
+    setYtAnalyzeError(null);
     setYtNotice(null);
     setYtDraft({
       videoId: v.videoId,
@@ -388,6 +526,7 @@ export function YouTubeStudioTab({
       setYtDraft(null);
       setYtUrl('');
       setYtTranscript('');
+      setYtChapter('');
       resetStopwatch(0);
     }
   };
@@ -416,11 +555,11 @@ export function YouTubeStudioTab({
   const handleAskQuickAi = () => {
     if (!ytDraft) return;
     const title = ytTitleEdit.trim() || ytDraft.title;
-    const snippet = ytTranscript.trim().slice(0, 320);
+    const snippet = ytTranscript.trim().slice(0, 500);
     window.dispatchEvent(
       new CustomEvent('pr-open-quick-ai', {
         detail: snippet
-          ? `Quiz me and summarize key ideas from "${title}": ${snippet}`
+          ? `Summarize & quiz my notes for "${title}": ${snippet}`
           : `Give me 3 focus questions to keep in mind while watching "${title}" (${ytSubject}).`,
       })
     );
@@ -429,8 +568,14 @@ export function YouTubeStudioTab({
   const embedUrl = useMemo(() => {
     if (!ytDraft) return null;
     const realId = ytDraft.videoId.startsWith('pl-') ? undefined : ytDraft.videoId;
-    return buildYouTubeEmbedUrl(realId, ytDraft.playlistId, playerStartSec, playerAutoplay);
-  }, [ytDraft, playerStartSec, playerAutoplay]);
+    return buildYouTubeEmbedUrl(
+      realId,
+      ytDraft.playlistId,
+      playerStartSec,
+      playerAutoplay,
+      useStandardPlayer
+    );
+  }, [ytDraft, playerStartSec, playerAutoplay, useStandardPlayer]);
 
   const savedEntry = ytDraft ? youtubeSources.find((v) => v.videoId === ytDraft.videoId) : undefined;
   const isSaved = Boolean(savedEntry);
@@ -461,7 +606,9 @@ export function YouTubeStudioTab({
       {/* Editable Title, Subject & Chapter Tag */}
       <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-12">
         <label className="space-y-1 text-[11px] font-medium text-ink-secondary sm:col-span-6">
-          <span>Title {isSaved ? '(auto-saved)' : ''}</span>
+          <span>
+            Title {loadingMeta ? '(loading title…)' : isSaved ? '(auto-saved)' : ''}
+          </span>
           <input
             value={ytTitleEdit}
             onChange={(e) => handleTitleChange(e.target.value)}
@@ -660,6 +807,11 @@ export function YouTubeStudioTab({
           </a>
         )}
       </div>
+      {ytAnalyzeError && (
+        <p role="alert" className="pr-card border-alert/40 bg-alert-soft px-3 py-2 text-xs text-alert">
+          {ytAnalyzeError}
+        </p>
+      )}
     </div>
   ) : null;
 
@@ -706,7 +858,7 @@ export function YouTubeStudioTab({
                   handleLoadUrl();
                 }
               }}
-              placeholder='Paste link, ID, or "Title | https://youtu.be/…"'
+              placeholder='Paste link, "Title | URL", or type a topic to search…'
               className="pr-control flex-1 px-3 py-2 text-sm"
             />
             <button
@@ -749,6 +901,28 @@ export function YouTubeStudioTab({
             </div>
           )}
 
+          {searchTopic && (
+            <div className="pr-card flex flex-col gap-3 border-primary/35 bg-primary-soft/25 p-3.5 sm:flex-row sm:items-center sm:justify-between">
+              <div className="min-w-0">
+                <p className="text-xs font-semibold text-ink">
+                  Search YouTube for “{searchTopic}”
+                </p>
+                <p className="mt-0.5 text-[11px] text-ink-secondary">
+                  Copy any lecture link from YouTube and paste it above to watch distraction-free with timestamp notes.
+                </p>
+              </div>
+              <a
+                href={`https://www.youtube.com/results?search_query=${encodeURIComponent(searchTopic)}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="pr-pill inline-flex shrink-0 items-center justify-center gap-1.5 bg-primary px-3.5 py-2 text-xs font-semibold text-primary-ink hover:bg-primary-hover whitespace-nowrap"
+              >
+                <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Open YouTube Search</span>
+              </a>
+            </div>
+          )}
+
           {ytNotice && (
             <p className="pr-card border-primary/30 bg-primary-soft/35 px-3 py-2 text-xs text-ink-secondary">
               {ytNotice}
@@ -770,14 +944,18 @@ export function YouTubeStudioTab({
                       <p className="text-[11px]">You can still edit notes, cues, and flashcards offline below.</p>
                     </div>
                   ) : (
-                    <div className="overflow-hidden rounded-[var(--radius-card)] border border-line bg-black aspect-video shadow-sm">
+                    <div
+                      className={`overflow-hidden rounded-[var(--radius-card)] border border-line bg-black shadow-sm aspect-video ${
+                        splitMode ? '' : 'lg:max-h-[46vh] lg:w-full'
+                      }`}
+                    >
                       <iframe
                         key={embedUrl}
                         title={ytTitleEdit || ytDraft.title}
                         src={embedUrl}
                         className="h-full w-full"
                         referrerPolicy="strict-origin-when-cross-origin"
-                        allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+                        allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
                         allowFullScreen
                       />
                     </div>
@@ -849,7 +1027,46 @@ export function YouTubeStudioTab({
                       <span>Log {watchSec >= 300 ? `${Math.round(watchSec / 60)}m` : 'Session'}</span>
                     </button>
                   </div>
+                  <button
+                    type="button"
+                    onClick={() => setUseStandardPlayer((v) => !v)}
+                    title={
+                      useStandardPlayer
+                        ? 'Using standard youtube.com player — click to switch back to privacy-enhanced youtube-nocookie.com'
+                        : 'Video blocked in Brave or another browser? Click to switch to the standard youtube.com player'
+                    }
+                    className="pr-pill inline-flex min-h-[32px] items-center gap-1 border border-line bg-surface px-2.5 py-1 text-[11px] font-medium text-ink-muted hover:border-line-strong hover:text-ink cursor-pointer whitespace-nowrap"
+                  >
+                    <span>{useStandardPlayer ? 'Standard player' : 'Privacy player'}</span>
+                  </button>
                 </div>
+                {!offlineShield && (
+                  <p className="text-[11px] text-ink-muted">
+                    Blank or blocked in Brave? Tap{' '}
+                    <button
+                      type="button"
+                      onClick={() => setUseStandardPlayer((v) => !v)}
+                      className="font-medium text-ink-secondary underline underline-offset-2 hover:text-ink cursor-pointer"
+                    >
+                      {useStandardPlayer ? 'Privacy player' : 'Standard player'}
+                    </button>
+                    {safeExternalUrl(ytDraft.url) && (
+                      <>
+                        {' '}
+                        or{' '}
+                        <a
+                          href={safeExternalUrl(ytDraft.url) || '#'}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="font-medium text-ink-secondary underline underline-offset-2 hover:text-ink"
+                        >
+                          open on YouTube
+                        </a>
+                      </>
+                    )}
+                    .
+                  </p>
+                )}
               </div>
 
               <div className={splitMode ? 'lg:col-span-5' : ''}>{notesPane}</div>

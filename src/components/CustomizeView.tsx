@@ -577,55 +577,51 @@ export function CustomizeView() {
                       : 'bg-surface ring-1 ring-line/75 hover:ring-line-strong hover:shadow-md'
                   }`}
                 >
-                  {/* Miniature live workspace preview: floating top bar + full-width canvas */}
+                  {/* Miniature live workspace preview */}
                   <div
-                    className="relative flex h-28 w-full flex-col gap-2 overflow-hidden border-b p-3 transition-transform duration-300"
+                    className="relative h-28 w-full overflow-hidden border-b p-3.5 transition-transform duration-300"
                     style={{
                       backgroundColor: p.canvas,
-                      backgroundImage: `radial-gradient(85% 95% at 50% -10%, ${p.ambient} 0%, transparent 72%)`,
+                      backgroundImage: `radial-gradient(85% 95% at 10% 0%, ${p.ambient} 0%, transparent 72%)`,
                       borderColor: p.border,
                     }}
                     aria-hidden="true"
                   >
-                    {/* Mini floating top navigation capsule */}
-                    <div
-                      className="flex h-6 w-full shrink-0 items-center justify-between gap-2 rounded-lg border px-2"
-                      style={{
-                        backgroundColor: p.surface,
-                        borderColor: p.border,
-                      }}
-                    >
-                      <span
-                        className="h-2.5 w-2.5 rounded-[4px]"
-                        style={{ backgroundColor: p.primary }}
-                      />
-                      <div className="flex items-center gap-1">
+                    <div className="flex h-full gap-2.5">
+                      {/* Mini sidebar rail */}
+                      <div
+                        className="flex w-8 shrink-0 flex-col items-center gap-1.5 rounded-lg border py-2"
+                        style={{
+                          backgroundColor: p.surface,
+                          borderColor: p.border,
+                        }}
+                      >
                         <span
-                          className="h-1.5 w-5 rounded-full opacity-90"
+                          className="h-2.5 w-2.5 rounded-full"
                           style={{ backgroundColor: p.primary }}
                         />
                         <span
-                          className="h-1.5 w-4 rounded-full opacity-25"
+                          className="h-1 w-4 rounded-full opacity-35"
                           style={{ backgroundColor: p.ink }}
                         />
                         <span
-                          className="h-1.5 w-4 rounded-full opacity-25"
+                          className="h-1 w-4 rounded-full opacity-20"
                           style={{ backgroundColor: p.ink }}
+                        />
+                        <span
+                          className="mt-auto h-1 w-3 rounded-full"
+                          style={{ backgroundColor: p.accent }}
                         />
                       </div>
-                      <span
-                        className="h-2.5 w-5 rounded-full"
-                        style={{ backgroundColor: p.primary }}
-                      />
-                    </div>
 
-                    {/* Mini full-width main grid */}
-                    <div className="flex min-w-0 flex-1 flex-col gap-1.5">
-                      <div className="flex items-center justify-between gap-2 px-0.5">
-                        <span
-                          className="h-1.5 w-14 rounded-full opacity-75"
-                          style={{ backgroundColor: p.ink }}
-                        />
+                      {/* Mini main grid */}
+                      <div className="flex min-w-0 flex-1 flex-col gap-1.5">
+                        {/* Mini header bar */}
+                        <div className="flex items-center justify-between gap-2 px-0.5">
+                          <span
+                            className="h-1.5 w-14 rounded-full opacity-75"
+                            style={{ backgroundColor: p.ink }}
+                          />
                           <div className="flex items-center gap-1">
                             <span
                               className="h-2 w-2 rounded-full"
@@ -688,6 +684,7 @@ export function CustomizeView() {
                           </div>
                         </div>
                       </div>
+                    </div>
 
                     {/* Selected check badge pinned softly inside preview */}
                     {selected && (

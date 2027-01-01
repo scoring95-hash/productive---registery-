@@ -7,7 +7,7 @@ import React, { useEffect, useState } from 'react';
 import { AlertTriangle } from 'lucide-react';
 import { NavTab } from './types/study';
 import { StudyProvider, useStudy } from './context/StudyContext';
-import { TopBar } from './components/TopBar';
+import { SidebarNav, TopBar } from './components/TopBar';
 import { OverviewView } from './components/OverviewView';
 import { TodayView } from './components/TodayView';
 import { SyllabusRoadmapView } from './components/SyllabusRoadmapView';
@@ -42,7 +42,7 @@ function StudyShell() {
   const ws = state.settings.workspace;
   const appName = ws.appName || 'Productive Registry';
 
-  // Ensure every tab switch lands cleanly at the top below the floating header
+  // Ensure every tab switch lands cleanly at the top
   useEffect(() => {
     window.scrollTo({ top: 0, left: 0, behavior: 'auto' });
   }, [activeTab]);
@@ -202,39 +202,41 @@ function StudyShell() {
   }
 
   return (
-    <div className="flex min-h-screen flex-col text-ink transition-colors duration-150">
+    <div className="flex min-h-screen text-ink transition-colors duration-150">
       <a href="#main-content" className="pr-skip-link">
         Skip to main content
       </a>
 
-      <TopBar
-        onOpenQuickAi={() => {
-          setQuickAiPrompt(null);
-          setQuickAiOpen(true);
-        }}
-      />
+      <SidebarNav />
 
-      {storageWarning && (
-        <div
-          role="alert"
-          className="mt-3 px-4 sm:px-6 lg:px-8"
-        >
-          <div className="mx-auto flex max-w-[1380px] items-center gap-2 rounded-xl border border-alert/40 bg-alert-soft px-4 py-2.5 text-xs text-alert">
-            <AlertTriangle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-            <span>
-              Unable to save locally ({storageWarning}). Export a backup copy in{' '}
-              {ws.navLabels.customize} so you don’t lose your work.
-            </span>
+      <div className="flex min-w-0 flex-1 flex-col">
+        <TopBar
+          onOpenQuickAi={() => {
+            setQuickAiPrompt(null);
+            setQuickAiOpen(true);
+          }}
+        />
+
+        {storageWarning && (
+          <div
+            role="alert"
+            className="border-b border-alert/40 bg-alert-soft px-4 py-2.5 text-xs text-alert sm:px-8 lg:px-10"
+          >
+            <div className="mx-auto flex max-w-[1340px] items-center gap-2">
+              <AlertTriangle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <span>
+                Unable to save locally ({storageWarning}). Export a backup copy in{' '}
+                {ws.navLabels.customize} so you don’t lose your work.
+              </span>
+            </div>
           </div>
-        </div>
-      )}
+        )}
 
-      <main
-        id="main-content"
-        tabIndex={-1}
-        className="mx-auto w-full max-w-[1380px] flex-1 px-4 pb-28 pt-5 sm:px-6 sm:pt-7 lg:px-8 lg:pb-14 lg:pt-8"
-      >
-        <div key={activeTab} className="pr-view-enter">
+        <main
+          id="main-content"
+          tabIndex={-1}
+          className="mx-auto w-full max-w-[1340px] flex-1 px-4 pb-28 pt-5 sm:px-8 sm:pt-7 lg:px-10 lg:pb-16"
+        >
           {activeTab === 'overview' && <OverviewView />}
           {activeTab === 'today' && <TodayView />}
           {activeTab === 'syllabus' && <SyllabusRoadmapView />}
@@ -242,21 +244,14 @@ function StudyShell() {
           {activeTab === 'grill' && <GrillMeView />}
           {activeTab === 'ai' && <FreefallAIView />}
           {activeTab === 'customize' && <CustomizeView />}
-        </div>
-      </main>
+        </main>
 
-      <footer className="hidden px-8 pb-8 pt-2 lg:block">
-        <div className="mx-auto flex max-w-[1380px] items-center justify-between gap-4 border-t border-line/60 pt-4 text-[11px] text-ink-muted">
-          <span className="inline-flex items-center gap-2">
-            <span className="font-editorial text-[12px] text-ink-secondary">{appName}</span>
-            <span aria-hidden="true">·</span>
-            <span>Local-first &amp; private</span>
-          </span>
-          <span className="font-mono text-[10.5px] tracking-wide">
-            ⌘K Search &amp; AI · ⌘J Quick AI · Alt+L Log · Alt+1–7 Views · Alt+P Discreet
-          </span>
-        </div>
-      </footer>
+        <footer className="hidden lg:block px-10 pb-8 pt-2">
+          <div className="mx-auto max-w-[1340px] border-t border-line/50 pt-4 text-[11px] text-ink-muted">
+            {appName} · Local &amp; private · ⌘K search &amp; AI · ⌘J quick AI · Alt+L quick log · Alt+1–7 views · Alt+P discreet
+          </div>
+        </footer>
+      </div>
 
       <QuickLogModal />
       <AiPlanImportModal />

@@ -1050,9 +1050,10 @@ dialog.pr-dialog::backdrop {
   }
 }
 
-/* Whole-app Discreet Mode (Alt+P): blurs cards, sections, dialogs, palette, and timer readouts on shared screens; hover or focus reveals */
+/* Whole-app Discreet Mode (Alt+P): blurs cards, sections, sidebar nav, dialogs, palette, and timer readouts on shared screens; hover or focus reveals */
 :root[data-privacy-blur="true"] main section,
 :root[data-privacy-blur="true"] main article,
+:root[data-privacy-blur="true"] aside nav,
 :root[data-privacy-blur="true"] [role="dialog"]:not([aria-label="Workspace locked"]) > div,
 :root[data-privacy-blur="true"] [role="status"],
 :root[data-privacy-blur="true"] header .font-mono {
@@ -1064,6 +1065,8 @@ dialog.pr-dialog::backdrop {
 :root[data-privacy-blur="true"] main section:focus-within,
 :root[data-privacy-blur="true"] main article:hover,
 :root[data-privacy-blur="true"] main article:focus-within,
+:root[data-privacy-blur="true"] aside nav:hover,
+:root[data-privacy-blur="true"] aside nav:focus-within,
 :root[data-privacy-blur="true"] [role="dialog"]:not([aria-label="Workspace locked"]) > div:hover,
 :root[data-privacy-blur="true"] [role="dialog"]:not([aria-label="Workspace locked"]) > div:focus-within,
 :root[data-privacy-blur="true"] [role="status"]:hover,
