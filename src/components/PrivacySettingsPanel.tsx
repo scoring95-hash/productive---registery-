@@ -437,7 +437,7 @@ export function PrivacySettingsPanel({ onLockNow }: PrivacySettingsPanelProps) {
             </p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap shrink-0 items-center gap-2">
             {cryptoOk && (
               <button
                 type="button"
@@ -446,9 +446,9 @@ export function PrivacySettingsPanel({ onLockNow }: PrivacySettingsPanelProps) {
                   setRemovingPin(false);
                   setFormOpen((v) => !v);
                 }}
-                className="pr-pill inline-flex min-h-[36px] items-center gap-1.5 bg-primary px-4 py-1.5 text-xs font-semibold text-primary-ink hover:bg-primary-hover cursor-pointer"
+                className="pr-pill inline-flex shrink-0 min-h-[36px] items-center gap-1.5 bg-primary px-4 py-1.5 text-xs font-semibold text-primary-ink whitespace-nowrap hover:bg-primary-hover cursor-pointer"
               >
-                <Lock className="h-3.5 w-3.5" aria-hidden="true" />
+                <Lock className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                 <span>{lockedEnabled ? 'Change Passcode' : 'Set Passcode'}</span>
               </button>
             )}
@@ -460,9 +460,9 @@ export function PrivacySettingsPanel({ onLockNow }: PrivacySettingsPanelProps) {
                   setFormOpen(false);
                   setRemovingPin((v) => !v);
                 }}
-                className="pr-pill inline-flex min-h-[36px] items-center gap-1.5 border border-line bg-surface px-3.5 py-1.5 text-xs font-medium text-ink-secondary hover:text-ink cursor-pointer"
+                className="pr-pill inline-flex shrink-0 min-h-[36px] items-center gap-1.5 border border-line bg-surface px-3.5 py-1.5 text-xs font-medium text-ink-secondary whitespace-nowrap hover:text-ink cursor-pointer"
               >
-                <Unlock className="h-3.5 w-3.5" aria-hidden="true" />
+                <Unlock className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                 <span>Turn Off</span>
               </button>
             )}

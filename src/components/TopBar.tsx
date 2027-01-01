@@ -431,11 +431,11 @@ export function TopBar({ onOpenQuickAi }: { onOpenQuickAi?: () => void }) {
               type="button"
               onClick={() => window.dispatchEvent(new Event('pr-open-command-palette'))}
               aria-label="Open command palette"
-              title="Search & jump anywhere (⌘K)"
+              title="Search commands or ask AI (⌘K)"
               className="pr-pill inline-flex h-9 items-center gap-2 border border-line/80 bg-surface/80 px-3 text-xs text-ink-muted transition-colors hover:border-line-strong hover:text-ink cursor-pointer"
             >
               <Search className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-              <span className="hidden xl:inline whitespace-nowrap">Search…</span>
+              <span className="hidden xl:inline whitespace-nowrap">Search or ask…</span>
               <span className="font-mono text-[10px] opacity-80">⌘K</span>
             </button>
 
@@ -475,11 +475,14 @@ export function TopBar({ onOpenQuickAi }: { onOpenQuickAi?: () => void }) {
                 type="button"
                 onClick={onOpenQuickAi}
                 aria-label={`Ask ${ws.navLabels.ai || 'AI'} (${activeAi.shortLabel})`}
-                title={`Ask ${activeAi.shortLabel} (Ctrl/Cmd + J)`}
+                title={`Ask ${ws.navLabels.ai || 'AI'} · ${activeAi.shortLabel} (⌘J)`}
                 className="pr-pill inline-flex h-9 items-center gap-1.5 px-3 text-xs font-medium text-ink-secondary transition-colors hover:bg-surface-muted/80 hover:text-ink cursor-pointer whitespace-nowrap"
               >
                 <Sparkles className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
-                <span>Ask AI</span>
+                <span>Ask {ws.navLabels.ai || 'AI'}</span>
+                {activeAi.provider !== 'local-coach' && activeAi.ready && (
+                  <span className="h-1.5 w-1.5 rounded-full bg-recovery" aria-hidden="true" />
+                )}
               </button>
             )}
 
