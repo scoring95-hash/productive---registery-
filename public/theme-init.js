@@ -24,13 +24,17 @@
     } else {
       document.documentElement.classList.remove('dark');
     }
+    var finish = localStorage.getItem('productive_registry_finish_v1');
+    if (finish === 'porcelain' || finish === 'hairline' || finish === 'frosted') {
+      document.documentElement.setAttribute('data-finish', finish);
+    }
     var metaColor = {
-      calm: '#EBEBED',
-      paper: '#F7F7F8',
-      night: '#111113',
-      cyan: '#ECEFF3',
-      magenta: '#EFEEF2',
-      lime: '#ECF0EE',
+      calm: '#F6F4F0',
+      paper: '#F8F3EC',
+      night: '#0B0B0E',
+      cyan: '#F4F7FA',
+      magenta: '#F7F4F4',
+      lime: '#F2F4F2',
     };
     var meta = document.querySelector('meta[name="theme-color"]');
     if (meta && metaColor[chosen]) meta.setAttribute('content', metaColor[chosen]);

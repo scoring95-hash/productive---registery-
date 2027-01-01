@@ -262,10 +262,10 @@ export function TestsErrorLogView() {
   const openCount = state.errorLog.filter((e) => e.status === 'Revisit').length;
 
   return (
-    <div className="space-y-6 animate-soft-in">
+    <div className="space-y-7 animate-soft-in">
       <section className="flex flex-col gap-3.5 sm:flex-row sm:items-end sm:justify-between">
         <div>
-          <h1 className="pr-heading text-[26px] font-bold tracking-[-0.03em] text-ink sm:text-[32px]">
+          <h1 className="pr-heading text-[28px] font-semibold tracking-[-0.025em] text-ink sm:text-[34px]">
             {ws.navLabels.tests}
           </h1>
           <p className="mt-1 text-xs text-ink-muted">

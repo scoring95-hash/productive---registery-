@@ -306,10 +306,10 @@ export function GrillMeView() {
     queue.length > 0 ? Math.round((gotItIds.length / queue.length) * 100) : 0;
 
   return (
-    <div className="space-y-6 animate-soft-in">
+    <div className="space-y-7 animate-soft-in">
       <section className="flex flex-col gap-3.5 sm:flex-row sm:items-end sm:justify-between">
         <div>
-          <h1 className="pr-heading text-[26px] font-bold tracking-[-0.03em] text-ink sm:text-[32px]">
+          <h1 className="pr-heading text-[28px] font-semibold tracking-[-0.025em] text-ink sm:text-[34px]">
             {ws.grillTitle}
           </h1>
           <p className="mt-1 text-xs text-ink-muted">

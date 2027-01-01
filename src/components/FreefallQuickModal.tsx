@@ -21,6 +21,7 @@ import {
   loadAiThreads,
   saveAiThreads,
 } from '../utils/aiChatStorage';
+import { getThemeMeta } from '../data/themes';
 import { getActiveAiInfo } from '../utils/localCatchUp';
 import { loadOpenJarvisConfig, saveOpenJarvisConfig, sendOpenJarvisChat } from '../utils/openJarvis';
 import { LocalUiAction, runLocalCoach } from '../utils/localCoach';
@@ -33,6 +34,10 @@ import {
   stopLocalSpeech,
 } from '../utils/localVoice';
 import { streamWebEdgeChat, subscribeWebEdge } from '../utils/webEdgeAI';
+import {
+  GEMINI_HELIUM_LABEL,
+  sendGeminiHeliumChat,
+} from '../utils/geminiHelium';
 import { SimpleMarkdown } from './SimpleMarkdown';
 import {
   getSpeechRecognitionCtor,
@@ -252,7 +257,28 @@ export function FreefallQuickModal({
           uiActions = res.uiActions;
         };
 
-        if (requestedProvider === 'browser-edge') {
+        if (requestedProvider === 'gemini') {
+          try {
+            const res = await sendGeminiHeliumChat({
+              message: text,
+              history: history.map((m) => ({ role: m.role, content: m.content })),
+              workspaceContext,
+              assistantMode: 'general',
+              dryRun: false,
+              signal: controller.signal,
+            });
+            replyText = res.reply;
+            proposed = res.proposedActions;
+            engineLabel = `${GEMINI_HELIUM_LABEL} · System AI`;
+          } catch (gemErr) {
+            if (gemErr instanceof DOMException && gemErr.name === 'AbortError') return;
+            runLocalFallback(
+              gemErr instanceof Error
+                ? `${gemErr.message} Answered with Local Coach.`
+                : 'Gemini Helium unavailable — answered instantly with Local Coach.'
+            );
+          }
+        } else if (requestedProvider === 'browser-edge') {
           try {
             const res = await streamWebEdgeChat({
               systemPrompt: `You are ${aiLabel}, an on-device assistant inside ${ws.appName}. Active screen: ${activeTab}. Be concise and practical. Context: ${JSON.stringify(workspaceContext).slice(0, 2200)}`,
@@ -440,7 +466,7 @@ export function FreefallQuickModal({
   const handleUiAction = (act: LocalUiAction) => {
     if (act.kind === 'setTheme' && act.theme) {
       setTheme(act.theme);
-      showToast(act.theme === 'night' ? 'Switched to Soft Charcoal.' : 'Switched to Minimal Studio.', 'info');
+      showToast(`Switched to ${getThemeMeta(act.theme).name}.`, 'info');
     } else if (act.kind === 'toggleDiscreet') {
       const next = !getPrivacyPrefs().discreetMode;
       updatePrivacyPrefs({ discreetMode: next });

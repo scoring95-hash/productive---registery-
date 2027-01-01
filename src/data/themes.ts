@@ -18,12 +18,12 @@ export interface ThemeMeta {
   id: ThemeId;
   name: string;
   mode:
-    | 'main · monochrome'
+    | 'main · alabaster slate'
     | 'light · warm ivory'
     | 'dark · obsidian gold'
-    | 'light · espresso linen'
-    | 'dark · midnight slate'
-    | 'dark · forest velvet';
+    | 'light · porcelain sky'
+    | 'light · cashmere rose'
+    | 'light · eucalyptus stone';
   description: string;
   swatches: [string, string, string]; // canvas, primary, accent
   themeColor: string;
@@ -39,23 +39,23 @@ export const THEMES: ThemeMeta[] = [
   {
     id: 'calm',
     name: 'Minimal Studio',
-    mode: 'main · monochrome',
-    description: 'Gallery pearl, crisp alabaster surfaces, smoked obsidian, and brushed bronze.',
-    swatches: ['#F3F3F1', '#141417', '#9E7432'],
-    themeColor: '#F3F3F1',
+    mode: 'main · alabaster slate',
+    description: 'Sunlit alabaster, deep midnight slate, crisp porcelain surfaces, and brushed champagne gold.',
+    swatches: ['#F6F4F0', '#1B2A41', '#9B732B'],
+    themeColor: '#F6F4F0',
     isLuxury: true,
     preview: {
-      canvas: '#F3F3F1',
+      canvas: '#F6F4F0',
       surface: '#FFFFFF',
-      border: '#E4E2DD',
-      ink: '#121215',
-      muted: '#66656C',
-      primary: '#16161A',
-      accent: '#9E7432',
-      hero: '#252320',
-      heroEnd: '#101012',
-      heroInk: '#FAF8F5',
-      ambient: 'rgba(158, 116, 50, 0.08)',
+      border: '#E6E1D8',
+      ink: '#131A26',
+      muted: '#666B73',
+      primary: '#1B2A41',
+      accent: '#9B732B',
+      hero: '#273852',
+      heroEnd: '#0E1725',
+      heroInk: '#FAF8F3',
+      ambient: 'rgba(155, 115, 43, 0.09)',
     },
     isDefault: true,
   },
@@ -83,24 +83,24 @@ export const THEMES: ThemeMeta[] = [
   },
   {
     id: 'cyan',
-    name: 'Espresso Linen',
-    mode: 'light · espresso linen',
-    description: 'Warm sandstone travertine, chalk linen cards, walnut espresso, and burnished cognac.',
-    swatches: ['#F3EFEA', '#3D281A', '#9A5D28'],
-    themeColor: '#F3EFEA',
+    name: 'Porcelain Sky',
+    mode: 'light · porcelain sky',
+    description: 'Airy porcelain pearl, deep Atlantic navy, and whisper-soft champagne bronze.',
+    swatches: ['#F4F7FA', '#16426E', '#9E7432'],
+    themeColor: '#F4F7FA',
     isLuxury: true,
     preview: {
-      canvas: '#F3EFEA',
-      surface: '#FCFBF8',
-      border: '#DDD4C8',
-      ink: '#1D1712',
-      muted: '#6E6155',
-      primary: '#3D281A',
-      accent: '#9A5D28',
-      hero: '#4B3222',
-      heroEnd: '#23160E',
-      heroInk: '#FAF6F0',
-      ambient: 'rgba(154, 93, 40, 0.11)',
+      canvas: '#F4F7FA',
+      surface: '#FFFFFF',
+      border: '#DCE4EC',
+      ink: '#101926',
+      muted: '#5C6B7D',
+      primary: '#16426E',
+      accent: '#9E7432',
+      hero: '#1B4D7E',
+      heroEnd: '#0F2D4D',
+      heroInk: '#F7FAFD',
+      ambient: 'rgba(22, 66, 110, 0.06)',
     },
   },
   {
@@ -127,46 +127,46 @@ export const THEMES: ThemeMeta[] = [
   },
   {
     id: 'magenta',
-    name: 'Midnight Slate',
-    mode: 'dark · midnight slate',
-    description: 'Deep executive navy slate finished with polished platinum ice and soft champagne.',
-    swatches: ['#0B1018', '#C9D8F0', '#D8B67A'],
-    themeColor: '#0B1018',
+    name: 'Cashmere Rose',
+    mode: 'light · cashmere rose',
+    description: 'Warm alabaster silk paired with velvet Bordeaux and brushed antique gold.',
+    swatches: ['#F7F4F4', '#6E2C42', '#9B7432'],
+    themeColor: '#F7F4F4',
     isLuxury: true,
     preview: {
-      canvas: '#0B1018',
-      surface: '#121926',
-      border: '#253046',
-      ink: '#EFF3F9',
-      muted: '#8493AA',
-      primary: '#C9D8F0',
-      accent: '#D8B67A',
-      hero: '#1D2E4C',
-      heroEnd: '#0D1524',
-      heroInk: '#F4F7FC',
-      ambient: 'rgba(201, 216, 240, 0.1)',
+      canvas: '#F7F4F4',
+      surface: '#FFFFFF',
+      border: '#E6DCDF',
+      ink: '#1E171B',
+      muted: '#6E6167',
+      primary: '#6E2C42',
+      accent: '#9B7432',
+      hero: '#7A3249',
+      heroEnd: '#4A1B2B',
+      heroInk: '#FCF7F8',
+      ambient: 'rgba(110, 44, 66, 0.06)',
     },
   },
   {
     id: 'lime',
-    name: 'Forest Velvet',
-    mode: 'dark · forest velvet',
-    description: 'Heritage racing green balanced with warm parchment cream and satin antique brass.',
-    swatches: ['#0A110E', '#D8BA74', '#193226'],
-    themeColor: '#0A110E',
+    name: 'Eucalyptus Stone',
+    mode: 'light · eucalyptus stone',
+    description: 'Serene limestone neutral balanced with deep cypress and warm brushed brass.',
+    swatches: ['#F2F4F2', '#1E4638', '#9A7228'],
+    themeColor: '#F2F4F2',
     isLuxury: true,
     preview: {
-      canvas: '#0A110E',
-      surface: '#111B16',
-      border: '#24372E',
-      ink: '#F1F0E8',
-      muted: '#829183',
-      primary: '#D8BA74',
-      accent: '#7CB89A',
-      hero: '#1B3629',
-      heroEnd: '#0B1812',
-      heroInk: '#F4F2E8',
-      ambient: 'rgba(216, 186, 116, 0.1)',
+      canvas: '#F2F4F2',
+      surface: '#FFFFFF',
+      border: '#D9E0DC',
+      ink: '#141E1A',
+      muted: '#5A6862',
+      primary: '#1E4638',
+      accent: '#9A7228',
+      hero: '#245443',
+      heroEnd: '#122D24',
+      heroInk: '#F6F9F7',
+      ambient: 'rgba(30, 70, 56, 0.06)',
     },
   },
 ];
@@ -191,7 +191,7 @@ export function normalizeThemeId(value: unknown): ThemeId {
 }
 
 export function isDarkTheme(id: ThemeId): boolean {
-  return id === 'night' || id === 'magenta' || id === 'lime';
+  return id === 'night';
 }
 
 export function getThemeMeta(id: ThemeId): ThemeMeta {

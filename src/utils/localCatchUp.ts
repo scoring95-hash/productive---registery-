@@ -15,6 +15,10 @@ import {
   sendOpenJarvisChat,
 } from './openJarvis';
 import { getWebEdgeSnapshot, streamWebEdgeChat } from './webEdgeAI';
+import {
+  GEMINI_HELIUM_LABEL,
+  sendGeminiHeliumCatchUp,
+} from './geminiHelium';
 
 export interface ActiveAiInfo {
   provider: AiProviderId;
@@ -104,6 +108,16 @@ export function getActiveAiInfo(): ActiveAiInfo {
       label: `${modelName} · Local Server`,
       shortLabel: modelName,
       isLocal: true,
+      ready: true,
+    };
+  }
+
+  if (cfg.provider === 'gemini') {
+    return {
+      provider: 'gemini',
+      label: `${GEMINI_HELIUM_LABEL} · System AI`,
+      shortLabel: GEMINI_HELIUM_LABEL,
+      isLocal: false,
       ready: true,
     };
   }
@@ -449,6 +463,19 @@ export async function runUnifiedCatchUp(input: CatchUpInput): Promise<CatchUpSna
       return {
         ...base,
         engineLabel: 'Local Coach · On-device (local server offline)',
+      };
+    }
+  }
+
+  // 2.5 System Gemini Helium (server-side /api/ai/catchup)
+  if (cfg.provider === 'gemini') {
+    try {
+      const payload = await sendGeminiHeliumCatchUp(input as unknown as Record<string, unknown>);
+      return mergeAiJson(base, payload, `${GEMINI_HELIUM_LABEL} · System AI`);
+    } catch {
+      return {
+        ...base,
+        engineLabel: 'Local Coach · On-device (Gemini Helium unavailable)',
       };
     }
   }

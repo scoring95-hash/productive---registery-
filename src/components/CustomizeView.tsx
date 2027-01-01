@@ -460,12 +460,12 @@ export function CustomizeView() {
   };
 
   return (
-    <div className="space-y-6 animate-soft-in">
+    <div className="space-y-7 animate-soft-in">
       {/* Header + Quick Section Filter */}
       <section className="space-y-4">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
           <div>
-            <h1 className="pr-heading text-[26px] font-bold tracking-[-0.03em] text-ink sm:text-[32px]">
+            <h1 className="pr-heading text-[28px] font-semibold tracking-[-0.025em] text-ink sm:text-[34px]">
               {ws.navLabels.customize}
             </h1>
             <p className="mt-1 text-xs text-ink-muted">
@@ -503,7 +503,7 @@ export function CustomizeView() {
         <div
           role="tablist"
           aria-label="Customization sections"
-          className="pr-scroll-x inline-flex max-w-full items-center gap-0.5 rounded-full bg-surface-muted/85 p-1"
+          className="pr-scroll-x pr-segmented inline-flex max-w-full items-center gap-0.5 rounded-full p-1"
         >
           {SECTION_TABS.map((tab) => {
             const active = section === tab.id;
@@ -534,7 +534,7 @@ export function CustomizeView() {
             <div>
               <h2 className="pr-heading-sm text-base font-bold text-ink">Themes</h2>
               <p className="mt-0.5 text-xs text-ink-secondary">
-                Three light and three dark palettes tuned for calm, long sessions — click the active theme again to shift between light and dark.
+                Five calm light palettes and one dark mode tuned for clarity — click the active theme again to shift between light and dark.
               </p>
             </div>
             <span className="text-xs font-medium text-ink-muted tabular-nums">
@@ -738,7 +738,7 @@ export function CustomizeView() {
             <div className="space-y-1.5">
               <p className="text-xs font-semibold text-ink">Surface finish</p>
               <div
-                className="inline-flex flex-wrap items-center gap-0.5 rounded-full bg-surface-muted/85 p-1"
+                className="pr-segmented inline-flex flex-wrap items-center gap-0.5 rounded-full p-1"
                 role="group"
                 aria-label="Surface finish"
               >
@@ -809,7 +809,7 @@ export function CustomizeView() {
                 Pick a clean template to match your track — JEE, NEET, pure Class 11–12 studies, university, work, or personal goals. All profiles start blank with your theme kept intact.
               </p>
             </div>
-            <div className="pr-scroll-x inline-flex w-fit max-w-full items-center gap-0.5 rounded-full bg-surface-muted/85 p-1 sm:shrink-0">
+            <div className="pr-scroll-x pr-segmented inline-flex w-fit max-w-full items-center gap-0.5 rounded-full p-1 sm:shrink-0">
               {BLUEPRINT_CATEGORIES.map((cat) => (
                 <button
                   key={cat}

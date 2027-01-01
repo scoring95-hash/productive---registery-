@@ -23,18 +23,18 @@ export function LocalAiStrip({
 }: LocalAiStripProps) {
   return (
     <section
-      aria-label="Local AI suggestion"
-      className="pr-panel p-4 sm:p-5 space-y-3 animate-soft-in"
+      aria-label="AI suggestion"
+      className="pr-panel p-5 sm:p-6 space-y-3.5 animate-soft-in"
     >
       <div className="flex items-start justify-between gap-3">
-        <div className="min-w-0 space-y-1">
-          <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] font-medium text-ink-muted">
-            <span className="inline-flex items-center gap-1 text-ink-secondary">
-              <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+        <div className="min-w-0 space-y-1.5">
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10px] font-semibold uppercase tracking-[0.08em] text-ink-muted">
+            <span className="inline-flex items-center gap-1.5 text-ink-secondary">
+              <Sparkles className="h-3 w-3 text-primary" aria-hidden="true" />
               <span>{engineLabel}</span>
             </span>
           </div>
-          <h2 className="pr-heading-sm text-sm font-bold text-ink sm:text-[15px]">
+          <h2 className="pr-heading-sm text-[15px] font-semibold leading-snug tracking-[-0.015em] text-ink sm:text-base">
             {headline}
           </h2>
         </div>
@@ -50,10 +50,10 @@ export function LocalAiStrip({
       </div>
 
       {bullets.length > 0 && (
-        <ul className="space-y-1.5 text-xs leading-relaxed text-ink-secondary">
+        <ul className="space-y-2 text-[13px] leading-relaxed text-ink-secondary">
           {bullets.map((b, i) => (
-            <li key={`${b}-${i}`} className="flex items-start gap-2">
-              <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-primary/70" aria-hidden="true" />
+            <li key={`${b}-${i}`} className="flex items-start gap-2.5">
+              <span className="mt-[7px] h-1.5 w-1.5 shrink-0 rounded-full bg-primary/65" aria-hidden="true" />
               <span>{b}</span>
             </li>
           ))}

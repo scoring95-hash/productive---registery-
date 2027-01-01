@@ -5,7 +5,7 @@ import {
   vaultSetItem,
 } from './privacyCrypto';
 
-export type AiProviderId = 'local-coach' | 'browser-edge' | 'openjarvis';
+export type AiProviderId = 'gemini' | 'local-coach' | 'browser-edge' | 'openjarvis';
 export type LnaSpace = 'loopback' | 'local' | 'public';
 export type LnaPermissionName = 'loopback-network' | 'local-network';
 export type LnaPermissionState = 'granted' | 'prompt' | 'denied';
@@ -35,13 +35,16 @@ export function loadOpenJarvisConfig(): OpenJarvisConfig {
   try {
     const raw = vaultGetItem(OPENJARVIS_CONFIG_KEY);
     if (!raw) {
-      return { baseUrl: DEFAULT_OPENJARVIS_URL, model: '', provider: 'local-coach' };
+      return { baseUrl: DEFAULT_OPENJARVIS_URL, model: '', provider: 'gemini' };
     }
     const parsed = JSON.parse(raw) as Partial<OpenJarvisConfig>;
     const provider: AiProviderId =
-      parsed.provider === 'browser-edge' || parsed.provider === 'openjarvis'
+      parsed.provider === 'gemini' ||
+      parsed.provider === 'local-coach' ||
+      parsed.provider === 'browser-edge' ||
+      parsed.provider === 'openjarvis'
         ? parsed.provider
-        : 'local-coach';
+        : 'gemini';
     return {
       baseUrl:
         typeof parsed.baseUrl === 'string' && parsed.baseUrl.trim()
@@ -51,7 +54,7 @@ export function loadOpenJarvisConfig(): OpenJarvisConfig {
       provider,
     };
   } catch {
-    return { baseUrl: DEFAULT_OPENJARVIS_URL, model: '', provider: 'local-coach' };
+    return { baseUrl: DEFAULT_OPENJARVIS_URL, model: '', provider: 'gemini' };
   }
 }
 

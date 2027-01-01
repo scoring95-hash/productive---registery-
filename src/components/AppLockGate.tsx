@@ -94,7 +94,7 @@ export function AppLockGate({ appName, onUnlock, onWipeReset }: AppLockGateProps
             {initials}
           </div>
           <div>
-            <h1 className="pr-heading text-xl font-bold tracking-[-0.02em] text-ink">
+            <h1 className="pr-heading text-2xl font-semibold tracking-[-0.02em] text-ink">
               {appName}
             </h1>
             <p className="mt-1 flex items-center justify-center gap-1.5 text-xs text-ink-muted">

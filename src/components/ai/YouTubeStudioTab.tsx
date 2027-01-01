@@ -7,6 +7,7 @@ import {
   Copy,
   Download,
   ExternalLink,
+  Loader2,
   Maximize2,
   Minimize2,
   Pause,
@@ -35,6 +36,12 @@ import {
 } from '../../utils/youtube';
 import { SimpleMarkdown } from '../SimpleMarkdown';
 import { isStrictOfflineEnabled, safeExternalUrl } from '../../utils/privacyCrypto';
+import {
+  analyzeYouTubeWithGeminiHelium,
+  GEMINI_HELIUM_LABEL,
+  lookupYouTubeOembed,
+} from '../../utils/geminiHelium';
+import { loadOpenJarvisConfig } from '../../utils/openJarvis';
 import { downloadTextFile } from './shared';
 
 type WatchFilter = 'all' | 'unwatched' | 'watched';
@@ -116,6 +123,7 @@ export function YouTubeStudioTab({
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [activeLibraryId, setActiveLibraryId] = useState<string | null>(null);
   const [ytDraft, setYtDraft] = useState<YouTubeDraft | null>(null);
+  const [ytAnalyzing, setYtAnalyzing] = useState(false);
 
   useEffect(() => {
     if (!watchRunning) return;
@@ -204,6 +212,28 @@ export function YouTubeStudioTab({
     setYtNotice(
       'Ready! Rename the title below if you like, press Play on the stopwatch as you watch, and stamp clickable notes.'
     );
+
+    if (parsed.videoId && !inlineTitle && !isStrictOfflineEnabled()) {
+      const requestedId = vid;
+      void lookupYouTubeOembed(canonical)
+        .then((meta) => {
+          setYtDraft((prev) =>
+            prev && prev.videoId === requestedId
+              ? {
+                  ...prev,
+                  title: meta.title,
+                  author: meta.author,
+                  thumbnailUrl: meta.thumbnailUrl,
+                }
+              : prev
+          );
+          setYtTitleEdit((prev) => (prev === initialTitle ? meta.title : prev));
+          setYtChapter((prev) => (prev ? prev : meta.title));
+        })
+        .catch(() => {
+          // Keep local placeholder title when metadata lookup is unavailable
+        });
+    }
   };
 
   const handleSaveCurrent = () => {
@@ -260,63 +290,132 @@ export function YouTubeStudioTab({
     }
   };
 
-  const handleAnalyze = () => {
-    if (!ytDraft) return;
+  const handleAnalyze = async () => {
+    if (!ytDraft || ytAnalyzing) return;
     const text = ytTranscript.trim();
-    if (text.length < 30) {
+    const cfg = loadOpenJarvisConfig();
+    const useGemini = cfg.provider === 'gemini' && !isStrictOfflineEnabled();
+
+    if (!useGemini && text.length < 30) {
       setYtError('Add at least a short transcript or a few timestamped notes first so I can extract key points & flashcards.');
       notesRef.current?.focus();
       return;
     }
+
     setYtError(null);
     setYtCardsSentFor(null);
+    setYtAnalyzing(true);
     const displayTitle = ytTitleEdit.trim() || ytChapter.trim() || ytDraft.title;
-    const source: NotebookSourceItem = {
-      id: ytDraft.videoId,
-      title: displayTitle,
-      kind: 'youtube',
-      content: text,
-      meta: ytSubject,
-      subject: ytSubject,
-    };
-    const guide = buildStudyGuide(source.title, [source]);
-    const localCards = buildFlashcards([source]).map((c) => ({
-      question: c.question,
-      answer: c.answer,
-      level: ws.grillLevels[0] || 'Core',
-    }));
-    const updated: YouTubeDraft = {
-      ...ytDraft,
-      title: displayTitle,
-      summary:
-        guide.takeaways
-          .slice(0, 3)
-          .map((t) => `- ${t.text}`)
-          .join('\n') || 'Notes captured and indexed locally.',
-      keyConcepts: guide.keyTerms.slice(0, 6).map((k) => `${k.term} (${k.count}×)`),
-      actionPlan: [
-        `Re-watch key timestamp markers (${timestampCues.length} saved).`,
-        `Send ${localCards.length} generated flashcards to ${ws.navLabels.grill}.`,
-        'Open Notes Studio for Q&A, Glossary, and 2-host audio recap.',
-      ],
-      notebookNotes: guide.markdown,
-      flashcards: localCards,
-    };
-    setYtDraft(updated);
-    if (activeLibraryId) {
-      updateYouTubeSource(activeLibraryId, {
+
+    try {
+      if (useGemini) {
+        try {
+          const res = await analyzeYouTubeWithGeminiHelium({
+            url: ytDraft.url,
+            title: displayTitle,
+            author: ytDraft.author,
+            subject: ytSubject,
+            chapter: ytChapter.trim() || displayTitle,
+            transcriptOrNotes: text.length >= 20 ? text : undefined,
+          });
+          const aiCards: YouTubeFlashcard[] = res.flashcards.map((c) => ({
+            question: c.question,
+            answer: c.answer,
+            formulaCue: c.formulaCue,
+            level: c.level || ws.grillLevels[0] || 'Core',
+          }));
+          const updated: YouTubeDraft = {
+            ...ytDraft,
+            title: displayTitle,
+            summary: res.summary,
+            keyConcepts: res.keyConcepts,
+            actionPlan: res.actionPlan,
+            notebookNotes: res.notebookNotes,
+            flashcards: aiCards,
+            citations: res.citations,
+          };
+          setYtDraft(updated);
+          if (activeLibraryId) {
+            updateYouTubeSource(activeLibraryId, {
+              title: displayTitle,
+              subject: ytSubject,
+              chapter: ytChapter.trim() || displayTitle,
+              userNotes: text,
+              summary: updated.summary,
+              keyConcepts: updated.keyConcepts,
+              actionPlan: updated.actionPlan,
+              notebookNotes: updated.notebookNotes,
+              flashcards: updated.flashcards,
+              citations: updated.citations,
+            });
+          }
+          showToast(
+            `Analyzed with ${GEMINI_HELIUM_LABEL} — ${aiCards.length} card${aiCards.length === 1 ? '' : 's'} ready.`,
+            'success'
+          );
+          return;
+        } catch (err) {
+          if (text.length < 30) {
+            setYtError(
+              err instanceof Error
+                ? err.message
+                : 'Could not analyze this video right now. Paste a short transcript or notes to extract locally.'
+            );
+            return;
+          }
+          // Fall back to local extraction below when transcript/notes are available
+        }
+      }
+
+      const source: NotebookSourceItem = {
+        id: ytDraft.videoId,
         title: displayTitle,
+        kind: 'youtube',
+        content: text,
+        meta: ytSubject,
         subject: ytSubject,
-        chapter: ytChapter.trim() || displayTitle,
-        userNotes: text,
-        summary: updated.summary,
-        keyConcepts: updated.keyConcepts,
-        actionPlan: updated.actionPlan,
-        notebookNotes: updated.notebookNotes,
-        flashcards: updated.flashcards,
-      });
+      };
+      const guide = buildStudyGuide(source.title, [source]);
+      const localCards = buildFlashcards([source]).map((c) => ({
+        question: c.question,
+        answer: c.answer,
+        level: ws.grillLevels[0] || 'Core',
+      }));
+      const updated: YouTubeDraft = {
+        ...ytDraft,
+        title: displayTitle,
+        summary:
+          guide.takeaways
+            .slice(0, 3)
+            .map((t) => `- ${t.text}`)
+            .join('\n') || 'Notes captured and indexed locally.',
+        keyConcepts: guide.keyTerms.slice(0, 6).map((k) => `${k.term} (${k.count}×)`),
+        actionPlan: [
+          `Re-watch key timestamp markers (${timestampCues.length} saved).`,
+          `Send ${localCards.length} generated flashcards to ${ws.navLabels.grill}.`,
+          'Open Notes Studio for Q&A, Glossary, and 2-host audio recap.',
+        ],
+        notebookNotes: guide.markdown,
+        flashcards: localCards,
+      };
+      setYtDraft(updated);
+      if (activeLibraryId) {
+        updateYouTubeSource(activeLibraryId, {
+          title: displayTitle,
+          subject: ytSubject,
+          chapter: ytChapter.trim() || displayTitle,
+          userNotes: text,
+          summary: updated.summary,
+          keyConcepts: updated.keyConcepts,
+          actionPlan: updated.actionPlan,
+          notebookNotes: updated.notebookNotes,
+          flashcards: updated.flashcards,
+        });
+      }
+      showToast(`Generated summary & ${localCards.length} cards locally.`, 'success');
+    } finally {
+      setYtAnalyzing(false);
     }
-    showToast(`Generated summary & ${localCards.length} cards locally.`, 'success');
   };
 
   const handleAddTimestampLine = (overrideSecs?: number) => {
@@ -621,11 +720,21 @@ export function YouTubeStudioTab({
       <div className="flex flex-wrap items-center gap-2">
         <button
           type="button"
-          onClick={handleAnalyze}
-          className="pr-btn-radius inline-flex items-center gap-1.5 border border-primary bg-primary px-3.5 py-2 text-xs font-semibold text-primary-ink hover:bg-primary-hover cursor-pointer"
+          onClick={() => void handleAnalyze()}
+          disabled={ytAnalyzing}
+          className="pr-btn-radius inline-flex items-center gap-1.5 border border-primary bg-primary px-3.5 py-2 text-xs font-semibold text-primary-ink hover:bg-primary-hover disabled:opacity-60 cursor-pointer"
         >
-          <Sparkles className="h-3.5 w-3.5" />
-          <span>Summarize &amp; Cards</span>
+          {ytAnalyzing ? (
+            <>
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              <span>Analyzing…</span>
+            </>
+          ) : (
+            <>
+              <Sparkles className="h-3.5 w-3.5" />
+              <span>Summarize &amp; Cards</span>
+            </>
+          )}
         </button>
         <button
           type="button"

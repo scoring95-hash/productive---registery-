@@ -58,6 +58,10 @@ import {
   streamWebEdgeChat,
   subscribeWebEdge,
 } from '../../utils/webEdgeAI';
+import {
+  GEMINI_HELIUM_LABEL,
+  sendGeminiHeliumChat,
+} from '../../utils/geminiHelium';
 import { SimpleMarkdown } from '../SimpleMarkdown';
 import {
   downloadTextFile,
@@ -77,6 +81,12 @@ const PROVIDER_META: Record<
   AiProviderId,
   { label: string; short: string; badge: string; hint: string }
 > = {
+  gemini: {
+    label: 'Gemini Helium',
+    short: 'Gemini Helium',
+    badge: 'System AI',
+    hint: 'Fast built-in cloud reasoning powered by Gemini Helium through the app server.',
+  },
   'local-coach': {
     label: 'Local Coach',
     short: 'Local Coach',
@@ -326,6 +336,51 @@ export function AiAssistantTab({
     setChatBusy(true);
 
     try {
+      if (chosenProvider === 'gemini') {
+        const scopedCtx = buildScopedContext();
+        const gemRes = await sendGeminiHeliumChat({
+          message: prompt,
+          history: historySnapshot.slice(-10).map((m) => ({
+            role: m.role,
+            content: m.content,
+          })),
+          workspaceContext: scopedCtx,
+          assistantMode: chosenMode,
+          dryRun,
+          signal: controller.signal,
+        });
+
+        const artifact: LocalArtifact | undefined =
+          gemRes.reply.length > 260 && /^#+\s|\n-\s|\n\d\.\s/m.test(gemRes.reply)
+            ? {
+                id: `gem-art-${Date.now()}`,
+                title: prompt.slice(0, 38) || GEMINI_HELIUM_LABEL,
+                kind: chosenMode === 'quiz' ? 'quiz' : chosenMode === 'coach' ? 'plan' : 'notes',
+                markdown: gemRes.reply,
+              }
+            : undefined;
+
+        updateActiveMessages((prev) => [
+          ...prev,
+          {
+            id: `a-${Date.now()}`,
+            role: 'assistant',
+            provider: 'gemini',
+            model: gemRes.model,
+            content: gemRes.reply,
+            actions: gemRes.proposedActions,
+            sources: gemRes.sources,
+            artifact,
+            createdAt: new Date().toISOString(),
+          },
+        ]);
+        if (artifact) {
+          setActiveArtifact(artifact);
+          setArtifactView('preview');
+        }
+        return;
+      }
+
       if (chosenProvider === 'local-coach') {
         const localRes = runLocalCoach({
           prompt,
@@ -694,7 +749,7 @@ export function AiAssistantTab({
                   onChange={(e) => handleSelectProvider(e.target.value as AiProviderId)}
                   className="pr-control min-h-[38px] w-full px-3 py-2 text-xs font-medium"
                 >
-                  {(['local-coach', 'browser-edge', 'openjarvis'] as AiProviderId[]).map((pid) => {
+                  {(['gemini', 'local-coach', 'browser-edge', 'openjarvis'] as AiProviderId[]).map((pid) => {
                     const meta = PROVIDER_META[pid];
                     const suffix =
                       pid === 'browser-edge'
@@ -753,7 +808,7 @@ export function AiAssistantTab({
                   return (
                     <div
                       key={t.id}
-                      className={`group flex items-center justify-between gap-1 rounded-[var(--radius-btn)] border px-2.5 py-2 text-xs transition-colors ${
+                      className={`group flex items-center justify-between gap-1 rounded-[var(--radius-control)] border px-2.5 py-2 text-xs transition-colors ${
                         isActive
                           ? 'border-line-strong bg-surface-muted text-ink font-semibold'
                           : 'border-transparent hover:bg-surface-muted/60 text-ink-secondary'
@@ -829,7 +884,7 @@ export function AiAssistantTab({
         {/* Top toolbar: unified mode segmented control + quiet action controls */}
         <div className="space-y-2.5 border-b border-line/70 pb-3.5">
           <div className="flex flex-wrap items-center justify-between gap-2.5">
-            <div className="pr-scroll-x inline-flex max-w-full items-center gap-0.5 rounded-full bg-surface-muted/80 p-1">
+            <div className="pr-scroll-x pr-segmented inline-flex max-w-full items-center gap-0.5 rounded-full p-1">
               {ASSISTANT_MODES.map((m) => (
                 <button
                   key={m.id}
@@ -1010,11 +1065,13 @@ export function AiAssistantTab({
             const isLast = idx === list.length - 1;
             const provBadge =
               msg.role === 'assistant' && msg.provider
-                ? msg.provider === 'browser-edge'
-                  ? `On-Device AI${msg.model ? ` · ${msg.model}` : ''}`
-                  : msg.provider === 'openjarvis'
-                    ? `Local Server${msg.model ? ` · ${msg.model}` : ''}`
-                    : 'Local Coach'
+                ? msg.provider === 'gemini'
+                  ? `Gemini Helium${msg.model && msg.model !== 'gemini-helium' ? ` · ${msg.model}` : ''}`
+                  : msg.provider === 'browser-edge'
+                    ? `On-Device AI${msg.model ? ` · ${msg.model}` : ''}`
+                    : msg.provider === 'openjarvis'
+                      ? `Local Server${msg.model ? ` · ${msg.model}` : ''}`
+                      : 'Local Coach'
                 : null;
 
             return (
@@ -1090,7 +1147,7 @@ export function AiAssistantTab({
                         setActiveArtifact(msg.artifact!);
                         setArtifactView('preview');
                       }}
-                      className="mt-3 flex w-full items-center justify-between gap-2 rounded-[var(--radius-btn)] border border-primary/40 bg-primary-soft/40 px-3 py-2 text-left text-xs hover:border-primary cursor-pointer transition-colors"
+                      className="mt-3 flex w-full items-center justify-between gap-2 rounded-[var(--radius-control)] border border-primary/40 bg-primary-soft/40 px-3 py-2 text-left text-xs hover:border-primary cursor-pointer transition-colors"
                     >
                       <span className="inline-flex items-center gap-2 min-w-0">
                         <Layers className="h-3.5 w-3.5 shrink-0 text-primary" />
@@ -1287,11 +1344,13 @@ export function AiAssistantTab({
             <div className="flex items-center gap-2 px-1 text-xs text-ink-secondary">
               <Loader2 className="h-3.5 w-3.5 animate-spin text-primary" />
               <span>
-                {provider === 'browser-edge'
-                  ? 'Generating on this device…'
-                  : provider === 'openjarvis'
-                    ? 'Waiting for local server…'
-                    : 'Thinking…'}
+                {provider === 'gemini'
+                  ? 'Asking Gemini Helium…'
+                  : provider === 'browser-edge'
+                    ? 'Generating on this device…'
+                    : provider === 'openjarvis'
+                      ? 'Waiting for local server…'
+                      : 'Thinking…'}
               </span>
             </div>
           )}
@@ -1334,9 +1393,11 @@ export function AiAssistantTab({
               placeholder={
                 listening
                   ? 'Listening… speak clearly'
-                  : provider === 'local-coach'
-                    ? 'Try: "Plan today", "Quiz me on weak topics", or "Log 60m session"'
-                    : 'Ask anything… Shift+Enter for new line'
+                  : provider === 'gemini'
+                    ? 'Ask Gemini Helium anything, plan today, or log a session…'
+                    : provider === 'local-coach'
+                      ? 'Try: "Plan today", "Quiz me on weak topics", or "Log 60m session"'
+                      : 'Ask anything… Shift+Enter for new line'
               }
               className="pr-control min-h-[44px] flex-1 resize-none px-3.5 py-2.5 text-sm"
             />
