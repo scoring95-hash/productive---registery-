@@ -7,6 +7,7 @@ import {
   vaultSetItem,
 } from './privacyCrypto';
 import { pruneByRetention } from './privacy';
+import { secureRandomToken } from './secureRandom';
 
 export const AI_CHAT_STORAGE_KEY = 'productive_registry_ai_chat_v1';
 export const AI_THREADS_STORAGE_KEY = 'productive_registry_ai_threads_v2';
@@ -44,7 +45,7 @@ export const WELCOME_MESSAGE: AiChatMessage = {
 
 export function createNewThread(title = 'New conversation'): AiChatThread {
   return {
-    id: `t-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+    id: `t-${Date.now().toString(36)}-${secureRandomToken(6)}`,
     title,
     updatedAt: new Date().toISOString(),
     messages: [WELCOME_MESSAGE],

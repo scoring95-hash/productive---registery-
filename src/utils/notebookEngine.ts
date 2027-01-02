@@ -1,4 +1,5 @@
 import { vaultGetItem, vaultSetItem } from './privacyCrypto';
+import { secureRandomToken } from './secureRandom';
 
 export interface NotebookCitation {
   index: number;
@@ -39,7 +40,7 @@ export function createLocalNoteId(): string {
   const random =
     typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
       ? crypto.randomUUID().slice(0, 8)
-      : Math.random().toString(36).slice(2, 10);
+      : secureRandomToken(8);
   return `n-${Date.now().toString(36)}-${localNoteIdCounter.toString(36)}-${random}`;
 }
 

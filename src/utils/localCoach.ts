@@ -8,6 +8,7 @@ import {
   LocalCustomNote,
   NotebookSourceItem,
 } from './notebookEngine';
+import { secureRandomToken } from './secureRandom';
 
 export interface LocalArtifact {
   id: string;
@@ -33,7 +34,7 @@ export interface LocalCoachResponse {
 }
 
 function makeActionId(prefix: string): string {
-  return `lc-${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`;
+  return `lc-${prefix}-${Date.now().toString(36)}-${secureRandomToken(5)}`;
 }
 
 function addDaysToIso(dateKey: string, deltaDays: number): string {

@@ -13,6 +13,7 @@ import {
   sanitizePlaintextStorageValue,
   stripSecretFields,
 } from './privacy';
+import { secureRandomToken } from './secureRandom';
 
 export const PRIVACY_LOCK_KEY = 'productive_registry_lock_v1';
 export const PRIVACY_VAULT_KEY = 'productive_registry_vault_v1';
@@ -154,7 +155,7 @@ let failedVaultFlush: {
   generation: number;
 } | null = null;
 let lockChannel: BroadcastChannel | null = null;
-const TAB_INSTANCE_ID = `tab-${Math.random().toString(36).slice(2)}-${Date.now().toString(36)}`;
+const TAB_INSTANCE_ID = `tab-${secureRandomToken(10)}-${Date.now().toString(36)}`;
 const monthVaultCallbacks: Array<(newKey: CryptoKey | null, oldKey: CryptoKey | null) => Promise<void>> = [];
 
 export function registerMonthlyVaultReencryptor(

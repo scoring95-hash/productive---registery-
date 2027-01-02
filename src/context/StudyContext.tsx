@@ -79,6 +79,7 @@ import {
   loadAgentAccessStore,
   saveAgentAccessStore,
 } from '../utils/agentAccess';
+import { secureRandomToken } from '../utils/secureRandom';
 import { MonthlyArchiveFile } from '../utils/monthlyArchive';
 import {
   advanceReview,
@@ -307,7 +308,7 @@ interface StudyContextValue {
 const StudyContext = createContext<StudyContextValue | null>(null);
 
 function makeId(prefix: string): string {
-  return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+  return `${prefix}-${Date.now().toString(36)}-${secureRandomToken(6)}`;
 }
 
 export function StudyProvider({ children }: { children: React.ReactNode }) {

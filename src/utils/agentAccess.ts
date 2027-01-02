@@ -23,6 +23,7 @@ import {
   redactSensitiveText,
   type PrivacyMode,
 } from './privacy';
+import { secureRandomToken } from './secureRandom';
 
 export const AGENT_ACCESS_STORAGE_KEY = 'pr_agent_access_v1';
 export const AGENT_PACKET_FORMAT = 'productive-registry-action-packet';
@@ -325,7 +326,7 @@ export function clearAgentAccessStore(): void {
 }
 
 export function makeAgentId(prefix: string): string {
-  return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+  return `${prefix}-${Date.now().toString(36)}-${secureRandomToken(8)}`;
 }
 
 export function appendAgentAudit(
