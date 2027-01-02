@@ -995,13 +995,12 @@ export async function setAppPasscode(
       if (!existingRecord?.vaultEncrypted) {
         // First-time setup: persistVaultSnapshot removed plaintext copies,
         // so put them back (API key stays memory-only) before giving up.
-        for (const [k, v] of snapshotMap.entries()) {
-          if (k === GEMINI_KEY_STORAGE_KEY) {
-            memoryOnlyGeminiKey = v.trim() || null;
-            continue;
-          }
+        const rollbackGeminiKey = snapshotMap.get(GEMINI_KEY_STORAGE_KEY);
+        if (rollbackGeminiKey !== undefined) memoryOnlyGeminiKey = rollbackGeminiKey.trim() || null;
+        const rollbackEntries = [...snapshotMap.entries()].filter(([k]) => k !== GEMINI_KEY_STORAGE_KEY);
+        for (const [k, v] of rollbackEntries) {
           try {
-            window.localStorage.setItem(k, v);
+            window.localStorage.setItem(k, sanitizePlaintextStorageValue(v));
           } catch {
             // Best effort under quota pressure.
           }
@@ -1241,7 +1240,7 @@ export async function clearAppPasscode(): Promise<{ ok: boolean; error?: string 
     const failedKeys: string[] = [];
     for (const [k, v] of restorableEntries) {
       try {
-        window.localStorage.setItem(k, v);
+        window.localStorage.setItem(k, sanitizePlaintextStorageValue(v));
       } catch {
         failedKeys.push(k);
       }
