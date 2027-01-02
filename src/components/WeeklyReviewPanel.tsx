@@ -1,8 +1,14 @@
-import React, { useMemo } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { Check, Copy, Download } from 'lucide-react';
 import { useStudy } from '../context/StudyContext';
-import { buildWeeklyReview } from '../utils/weeklyReview';
+import {
+  buildWeeklyReview,
+  formatWeeklyReviewMarkdown,
+  weeklyReviewMarkdownFilename,
+} from '../utils/weeklyReview';
 import { formatMinutesAsClock, formatReadableDate } from '../utils/storage';
 import { PersonalAssistantButton } from './PersonalAssistantButton';
+import { copyTextWithFallback, downloadTextFile } from './ai/shared';
 
 /**
  * Weekly review: planned vs completed, subject balance, recurring
@@ -10,11 +16,39 @@ import { PersonalAssistantButton } from './PersonalAssistantButton';
  * progressively disclosed so Overview stays calm.
  */
 export function WeeklyReviewPanel() {
-  const { state, selectedDate } = useStudy();
+  const { state, selectedDate, showToast } = useStudy();
   const review = useMemo(
     () => buildWeeklyReview(state, selectedDate),
     [state, selectedDate]
   );
+  const markdown = useMemo(() => formatWeeklyReviewMarkdown(review), [review]);
+  const [copied, setCopied] = useState(false);
+  const copiedTimer = useRef<number | null>(null);
+
+  useEffect(
+    () => () => {
+      if (copiedTimer.current !== null) window.clearTimeout(copiedTimer.current);
+    },
+    []
+  );
+
+  const handleCopy = async () => {
+    if (await copyTextWithFallback(markdown)) {
+      setCopied(true);
+      if (copiedTimer.current !== null) window.clearTimeout(copiedTimer.current);
+      copiedTimer.current = window.setTimeout(() => setCopied(false), 2000);
+      showToast('Weekly review copied as Markdown.', 'success');
+    } else {
+      showToast('Copy failed — use Download .md instead.', 'warning');
+    }
+  };
+
+  const handleDownload = () => {
+    // On native this opens the system share sheet (Save to Files / Drive);
+    // on web it downloads the .md file directly.
+    downloadTextFile(weeklyReviewMarkdownFilename(review), markdown);
+    showToast('Weekly review .md export started.', 'success');
+  };
 
   const stats: Array<{ label: string; value: string; detail?: string }> = [
     {
@@ -60,10 +94,34 @@ export function WeeklyReviewPanel() {
             {formatReadableDate(review.weekStart)} – {formatReadableDate(review.weekEnd)}
           </p>
         </div>
-        <PersonalAssistantButton
-          label="Review my week"
-          prompt={`Here is my weekly review: ${formatMinutesAsClock(review.completedMinutes)} completed of ${formatMinutesAsClock(review.plannedMinutes)} planned (${review.completionPct ?? '—'}%), ${review.activeDays} active days, strongest subject ${review.strongestSubject?.subject ?? 'none yet'}, needs attention ${review.weakestSubject?.subject ?? 'none'}, recurring mistakes: ${review.recurringMistakes.map((m) => `${m.type} (${m.count})`).join(', ') || 'none'}. Help me plan next week realistically, protecting rest.`}
-        />
+        <div className="flex flex-wrap items-center gap-2">
+          <PersonalAssistantButton
+            label="Review my week"
+            prompt={`Here is my weekly review: ${formatMinutesAsClock(review.completedMinutes)} completed of ${formatMinutesAsClock(review.plannedMinutes)} planned (${review.completionPct ?? '—'}%), ${review.activeDays} active days, strongest subject ${review.strongestSubject?.subject ?? 'none yet'}, needs attention ${review.weakestSubject?.subject ?? 'none'}, recurring mistakes: ${review.recurringMistakes.map((m) => `${m.type} (${m.count})`).join(', ') || 'none'}. Help me plan next week realistically, protecting rest.`}
+          />
+          <button
+            type="button"
+            onClick={() => void handleCopy()}
+            aria-label="Copy weekly review as Markdown"
+            className="pr-pill inline-flex min-h-[44px] items-center justify-center gap-1.5 border border-line bg-surface px-4 py-2 text-sm font-medium text-ink-secondary transition-colors hover:border-line-strong hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary cursor-pointer"
+          >
+            {copied ? (
+              <Check className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
+            ) : (
+              <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+            )}
+            <span>{copied ? 'Copied' : 'Copy'}</span>
+          </button>
+          <button
+            type="button"
+            onClick={handleDownload}
+            aria-label="Download weekly review as a Markdown file"
+            className="pr-pill inline-flex min-h-[44px] items-center justify-center gap-1.5 border border-line bg-surface px-4 py-2 text-sm font-medium text-ink-secondary transition-colors hover:border-line-strong hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary cursor-pointer"
+          >
+            <Download className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>Download .md</span>
+          </button>
+        </div>
       </div>
 
       {review.completionPct !== null && (

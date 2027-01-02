@@ -1,7 +1,9 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  BookOpen,
   Brain,
   Check,
+  Cpu,
   Palette,
   CalendarCheck,
   ClipboardCheck,
@@ -22,6 +24,7 @@ import {
   Sun,
   Upload,
   X,
+  Youtube,
 } from 'lucide-react';
 import { NavTab } from '../types/study';
 import { useStudy, useTimerElapsedSec } from '../context/StudyContext';
@@ -42,6 +45,47 @@ import { HeliumOrb3D } from './HeliumOrb3D';
 
 const PRIMARY_TABS: NavTab[] = ['overview', 'today', 'syllabus', 'tests', 'grill'];
 const MOBILE_DRAWER_TABS: NavTab[] = ['overview', 'today', 'syllabus', 'tests', 'grill', 'customize'];
+
+type AssistantSection = 'youtube' | 'notebooklm' | 'openjarvis';
+
+const ASSISTANT_TOOLS: Array<{
+  section: AssistantSection;
+  label: string;
+  subtitle: string;
+  icon: React.ComponentType<{ className?: string }>;
+}> = [
+  {
+    section: 'youtube',
+    label: 'YouTube study room',
+    subtitle: 'Watch, summarize & make recall cards',
+    icon: Youtube,
+  },
+  {
+    section: 'notebooklm',
+    label: 'Notebook',
+    subtitle: 'Notes, sources & study guides',
+    icon: BookOpen,
+  },
+  {
+    section: 'openjarvis',
+    label: 'Assistant Setup',
+    subtitle: 'Server AI, on-device AI & API key',
+    icon: Cpu,
+  },
+];
+
+function openAssistantSection(
+  section: AssistantSection,
+  setActiveTab: (tab: NavTab) => void
+) {
+  try {
+    window.sessionStorage.setItem('pr-ai-section', section);
+  } catch {
+    // Ignore restricted storage; the navigate event still opens Assistant.
+  }
+  setActiveTab('ai');
+  window.dispatchEvent(new Event('pr-ai-navigate'));
+}
 
 const TAB_ICONS: Record<NavTab, React.ComponentType<{ className?: string }>> = {
   overview: LayoutGrid,
@@ -225,6 +269,31 @@ export function SidebarNav() {
               </button>
             );
           })}
+          </nav>
+
+          <nav aria-label="Assistant tools" className="space-y-1 pt-2">
+            <p className="px-3.5 pb-1 text-[11px] font-semibold uppercase tracking-wide text-ink-muted">
+              Assistant tools
+            </p>
+            {ASSISTANT_TOOLS.map((tool) => {
+              const Icon = tool.icon;
+              return (
+                <button
+                  key={tool.section}
+                  type="button"
+                  onClick={() => openAssistantSection(tool.section, setActiveTab)}
+                  className="flex min-h-[44px] w-full items-center gap-3 rounded-xl px-3.5 py-2 text-left text-[13.5px] font-medium text-ink-muted transition-colors hover:bg-surface-muted/45 hover:text-ink cursor-pointer"
+                >
+                  <Icon className="h-[17px] w-[17px] shrink-0 text-ink-muted/80" aria-hidden="true" />
+                  <span className="min-w-0">
+                    <span className="block truncate">{tool.label}</span>
+                    <span className="block truncate text-[11px] font-normal text-ink-muted">
+                      {tool.subtitle}
+                    </span>
+                  </span>
+                </button>
+              );
+            })}
           </nav>
         </div>
       </div>
@@ -849,6 +918,39 @@ export function TopBar(_props: { onOpenQuickAi?: () => void }) {
                       {active && (
                         <span className="shrink-0 text-[11px] font-medium text-ink-muted">Active</span>
                       )}
+                    </button>
+                  );
+                })}
+              </nav>
+
+              <nav aria-label="Assistant tools" className="mt-5 space-y-1">
+                <p className="px-3.5 pb-1 text-[11px] font-semibold uppercase tracking-wide text-ink-muted">
+                  Assistant tools
+                </p>
+                {ASSISTANT_TOOLS.map((tool) => {
+                  const Icon = tool.icon;
+                  return (
+                    <button
+                      key={tool.section}
+                      type="button"
+                      onClick={() => {
+                        closeDrawer(false);
+                        openAssistantSection(tool.section, setActiveTab);
+                        window.requestAnimationFrame(() => {
+                          document
+                            .getElementById('main-content')
+                            ?.focus({ preventScroll: true });
+                        });
+                      }}
+                      className="flex min-h-[52px] w-full items-center gap-3 rounded-2xl px-3.5 py-2 text-left font-medium text-ink-secondary transition-colors hover:bg-surface-muted/60 hover:text-ink cursor-pointer"
+                    >
+                      <Icon className="h-[18px] w-[18px] shrink-0" aria-hidden="true" />
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate text-sm leading-tight">{tool.label}</span>
+                        <span className="block truncate text-[11px] font-normal text-ink-muted">
+                          {tool.subtitle}
+                        </span>
+                      </span>
                     </button>
                   );
                 })}

@@ -9,6 +9,7 @@ import {
   EyeOff,
   FileArchive,
   History,
+  Keyboard,
   LayoutGrid,
   Lock,
   Map,
@@ -51,6 +52,93 @@ interface CommandItem {
   shortcut?: string;
   icon: React.ComponentType<{ className?: string }>;
   onSelect: () => void;
+}
+
+/**
+ * Real shortcuts only, verified against their handlers:
+ * - ⌘/Ctrl+K, ⌘/Ctrl+J, Alt+F, Alt+P, Alt+1–7: App.tsx global keydown
+ *   (Alt+1–7 follows TAB_ORDER: Overview, Today, Syllabus, Tests, Grill,
+ *   Assistant, Customize — each Go To command above shows its own number).
+ * - Alt+L: StudyContext.tsx global keydown (Quick Log).
+ * - ↑↓ / Enter / Esc: this palette's own keydown handler (Esc also closes
+ *   the TopBar drawer and Focus Mode).
+ * Alt shortcuts are ignored while typing in an input/textarea/select.
+ */
+const KEYBOARD_SHORTCUTS: ReadonlyArray<{ keys: string; action: string }> = [
+  { keys: '⌘/Ctrl+K', action: 'Command palette' },
+  { keys: '⌘/Ctrl+J', action: 'Quick Assistant' },
+  { keys: 'Alt+F', action: 'Focus' },
+  { keys: 'Alt+L', action: 'Quick Log' },
+  { keys: 'Alt+1–7', action: 'Switch view' },
+  { keys: 'Alt+P', action: 'Discreet mode' },
+  { keys: '↑↓ · Enter', action: 'Navigate · open' },
+  { keys: 'Esc', action: 'Close' },
+];
+
+/** Queries that ask for the shortcuts help section instead of a command. */
+const HELP_QUERIES = new Set([
+  'help',
+  'shortcut',
+  'shortcuts',
+  'keyboard',
+  'keyboard shortcuts',
+  'hotkeys',
+]);
+
+function isHelpQuery(normalizedQuery: string): boolean {
+  return HELP_QUERIES.has(normalizedQuery);
+}
+
+/**
+ * Synonyms so natural words find the right command even when the label
+ * uses different wording (custom nav labels included). A token matches a
+ * command when any of its alternatives matches the command's haystack.
+ */
+const QUERY_SYNONYMS: Record<string, string[]> = {
+  ai: ['ai', 'assistant', 'gemini'],
+  assistant: ['assistant', 'ai'],
+  chatbot: ['assistant', 'chat'],
+  gemini: ['gemini', 'assistant'],
+  yt: ['youtube'],
+  youtube: ['youtube', 'video'],
+  videos: ['youtube', 'video'],
+  lecture: ['youtube', 'video', 'lecture'],
+  notebooklm: ['notebook'],
+  notes: ['notebook', 'notes'],
+  recall: ['recall', 'grill', 'flashcards'],
+  grill: ['grill', 'recall', 'flashcards'],
+  flashcards: ['flashcards', 'recall', 'grill'],
+  cards: ['flashcards', 'recall'],
+  memorize: ['recall', 'flashcards'],
+  revision: ['recall', 'review'],
+  roadmap: ['roadmap', 'syllabus', 'chapters'],
+  syllabus: ['syllabus', 'roadmap', 'chapters'],
+  curriculum: ['syllabus', 'roadmap'],
+  privacy: ['privacy', 'discreet', 'offline', 'passcode'],
+  private: ['privacy', 'discreet', 'offline'],
+  lock: ['lock', 'passcode', 'privacy'],
+  theme: ['theme', 'appearance', 'dark', 'light'],
+  themes: ['theme', 'appearance'],
+  appearance: ['appearance', 'theme'],
+  color: ['theme', 'palette', 'color'],
+  colour: ['theme', 'palette', 'color'],
+  backup: ['backup', 'export', 'restore'],
+  backups: ['backup', 'export', 'restore'],
+  export: ['export', 'backup', 'archive'],
+  restore: ['restore', 'backup', 'archive'],
+  download: ['export', 'backup', 'archive'],
+};
+
+function tokenMatchesHaystack(token: string, haystack: string, hayWords: string[]): boolean {
+  const alternatives = QUERY_SYNONYMS[token] ?? [token];
+  return alternatives.some((alt) =>
+    // Short alternatives ('ai') must start a word, so 'ai' does not match
+    // 'daily'/'available'; longer ones keep substring matching for
+    // partial typing ('note' → 'notebook', 'assist' → 'assistant').
+    alt.length <= 2
+      ? hayWords.some((word) => word.startsWith(alt))
+      : haystack.includes(alt)
+  );
 }
 
 interface CommandPaletteProps {
@@ -290,7 +378,7 @@ export function CommandPalette({
         group: 'Quick Actions',
         label: 'Protected Backup & Privacy',
         subtitle: 'Last backup, encrypted export, restore, and local-data controls',
-        keywords: 'backup export restore encrypted privacy data device api key',
+        keywords: 'backup export restore download encrypted privacy private data device api key',
         icon: ShieldCheck,
         onSelect: () => openCustomizeSection(setActiveTab, 'privacy'),
       },
@@ -319,7 +407,7 @@ export function CommandPalette({
         group: 'Go To',
         label: ws.navLabels.syllabus,
         shortcut: 'Alt+3',
-        keywords: 'chapters roadmap syllabus phases milestones',
+        keywords: 'chapters roadmap syllabus curriculum subjects topics phases milestones',
         icon: Map,
         onSelect: () => setActiveTab('syllabus'),
       },
@@ -337,7 +425,7 @@ export function CommandPalette({
         group: 'Go To',
         label: ws.navLabels.grill,
         shortcut: 'Alt+5',
-        keywords: 'flashcards active recall quiz drill',
+        keywords: 'grill flashcards cards active recall memorize revision spaced repetition quiz drill',
         icon: Brain,
         onSelect: () => setActiveTab('grill'),
       },
@@ -346,7 +434,7 @@ export function CommandPalette({
         group: 'Go To',
         label: aiLabel,
         shortcut: 'Alt+6',
-        keywords: 'assistant chat ai personal manager plan',
+        keywords: 'assistant chatbot chat ai gemini personal manager plan',
         icon: Sparkles,
         onSelect: () => setActiveTab('ai'),
       },
@@ -355,7 +443,7 @@ export function CommandPalette({
         group: 'Go To',
         label: 'YouTube',
         subtitle: `${aiLabel} · turn videos into notes and recall cards`,
-        keywords: 'youtube video videos studio assistant watch lecture notes recall',
+        keywords: 'youtube yt video videos studio assistant watch lecture lectures notes recall',
         icon: Youtube,
         onSelect: () => openAssistantSection(setActiveTab, 'youtube'),
       },
@@ -364,7 +452,7 @@ export function CommandPalette({
         group: 'Go To',
         label: 'Notebook',
         subtitle: `${aiLabel} · study guides from your own notes`,
-        keywords: 'notebook notebooklm notes study guide assistant sources',
+        keywords: 'notebook notebooklm notes study guide guides assistant sources documents',
         icon: BookOpen,
         onSelect: () => openAssistantSection(setActiveTab, 'notebooklm'),
       },
@@ -435,7 +523,7 @@ export function CommandPalette({
         group: 'Privacy',
         label: 'Open Privacy & Security',
         subtitle: 'Passcode lock, stored data inspector, and protected backup',
-        keywords: 'privacy security passcode clear wipe backup',
+        keywords: 'privacy private security lock passcode clear wipe backup data',
         icon: ShieldCheck,
         onSelect: () => openCustomizeSection(setActiveTab, 'privacy'),
       },
@@ -458,7 +546,7 @@ export function CommandPalette({
         id: 'theme-toggle',
         group: 'Appearance',
         label: dark ? 'Switch to Light Mode' : 'Switch to Dark Mode',
-        keywords: 'dark light mode appearance theme',
+        keywords: 'dark light mode appearance theme color colour palette',
         icon: dark ? Sun : Moon,
         onSelect: () => toggleTheme(),
       },
@@ -535,11 +623,18 @@ export function CommandPalette({
       // and Privacy before Appearance themes; the list scrolls.
       return commands.filter((c) => c.group !== 'Your Items').slice(0, 24);
     }
+    if (isHelpQuery(q)) {
+      // Asking for help: show the commands that have shortcuts (the help
+      // section below explains them) instead of asking the Assistant.
+      return commands.filter((c) => c.shortcut);
+    }
     const tokens = q.split(/\s+/).filter(Boolean);
     const matches = commands
       .filter((c) => {
-        const hay = `${c.label} ${c.subtitle || ''} ${c.group} ${c.keywords || ''}`.toLowerCase();
-        return tokens.every((tk) => hay.includes(tk));
+        const hay =
+          `${c.label} ${c.subtitle || ''} ${c.group} ${c.keywords || ''} ${c.shortcut || ''}`.toLowerCase();
+        const hayWords = hay.split(/[^a-z0-9]+/).filter(Boolean);
+        return tokens.every((tk) => tokenMatchesHaystack(tk, hay, hayWords));
       })
       .slice(0, 19);
 
@@ -613,6 +708,9 @@ export function CommandPalette({
   }, [activeIndex]);
 
   if (!open) return null;
+
+  const normalizedQuery = query.trim().toLowerCase();
+  const showShortcuts = !normalizedQuery || isHelpQuery(normalizedQuery);
 
   // Group filtered items preserving order
   const groups: Array<{ name: string; items: Array<{ item: CommandItem; flatIdx: number }> }> = [];
@@ -745,9 +843,44 @@ export function CommandPalette({
           )}
         </div>
 
+        {/* Keyboard shortcuts help: visible on an empty query and for
+            'shortcuts'/'help' queries. Kept outside the listbox so screen
+            readers do not treat it as selectable options. */}
+        {showShortcuts && (
+          <section
+            aria-labelledby="command-palette-shortcuts-heading"
+            className="pr-command-palette-shortcuts shrink-0 border-t border-line/60 px-4 py-2.5"
+          >
+            <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5">
+              <h2
+                id="command-palette-shortcuts-heading"
+                className="flex items-center gap-1.5 text-[11px] font-medium text-ink-muted"
+              >
+                <Keyboard className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                Keyboard shortcuts
+              </h2>
+              <p className="text-[11px] text-ink-muted">Alt shortcuts pause while typing</p>
+            </div>
+            <ul className="mt-1.5 grid grid-cols-2 gap-x-4 gap-y-1">
+              {KEYBOARD_SHORTCUTS.map((shortcut) => (
+                <li key={shortcut.keys} className="flex min-w-0 items-center gap-2">
+                  <kbd className="pr-keyboard-hint shrink-0 rounded-md bg-surface-muted px-1.5 py-0.5 font-mono text-[10px] font-medium text-ink-muted">
+                    {shortcut.keys}
+                  </kbd>
+                  <span className="truncate text-[11px] text-ink-secondary">
+                    {shortcut.action}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
+
         {/* Footer hint */}
         <div className="pr-keyboard-hint flex shrink-0 flex-wrap items-center justify-between gap-x-3 gap-y-1 border-t border-line/60 bg-surface-muted/30 px-4 py-2 text-[11px] leading-snug text-ink-muted">
-          <span className="min-w-0">↑↓ navigate · Enter to open or ask Assistant</span>
+          {!showShortcuts && (
+            <span className="min-w-0">↑↓ navigate · Enter to open or ask Assistant</span>
+          )}
           <span className="min-w-0">Central Assistant · changes preview first</span>
         </div>
       </div>

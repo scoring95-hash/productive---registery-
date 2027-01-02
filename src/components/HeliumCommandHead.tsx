@@ -40,6 +40,7 @@ import {
 } from '../utils/privacyCrypto';
 import { updateAiThreadActionStatuses } from '../utils/aiChatStorage';
 import { describeAiActionDetail } from '../utils/aiActionGuard';
+import { groupProposedActions } from '../utils/assistantContext';
 
 const AUTO_APPLY_KEY = 'productive_registry_helium_auto_apply_v1';
 
@@ -286,9 +287,14 @@ export function HeliumCommandHead({
 
   const pendingActions = actionsState.filter((a) => a.status !== 'applied' && a.status !== 'dismissed');
 
+  const noWorkYet =
+    brief.todayHoursDone === 0 && brief.weekHoursDone === 0 &&
+    brief.roadmapDone === 0 && brief.streak === 0 && brief.goalsDone === 0;
+  const paceDisplayScore = noWorkYet ? '—' : String(brief.paceScore);
+  const paceDisplayLabel = noWorkYet ? 'No pace yet' : brief.paceLabel;
   const ringRadius = 22;
   const ringCirc = 2 * Math.PI * ringRadius;
-  const ringOffset = ringCirc - (Math.max(0, Math.min(100, brief.paceScore)) / 100) * ringCirc;
+  const ringOffset = ringCirc - ((noWorkYet ? 0 : Math.max(0, Math.min(100, brief.paceScore))) / 100) * ringCirc;
 
   return (
     <section
@@ -323,7 +329,7 @@ export function HeliumCommandHead({
           </div>
 
           <div className="flex w-full flex-wrap items-center justify-between gap-3 sm:w-auto sm:shrink-0 sm:justify-start">
-            <div className="flex items-center gap-2" title={`Live Pace Score: ${brief.paceScore}/100 (${brief.paceLabel})`}>
+            <div className="flex items-center gap-2" title={noWorkYet ? 'No pace score yet — log your first session' : `Live Pace Score: ${brief.paceScore}/100 (${brief.paceLabel})`}>
               <svg width="54" height="54" viewBox="0 0 54 54" className="shrink-0 -rotate-90" aria-hidden="true">
                 <circle
                   cx="27"
@@ -346,9 +352,12 @@ export function HeliumCommandHead({
                 />
               </svg>
               <div className="leading-tight">
-                <p className="font-mono text-lg font-bold tabular-nums">{brief.paceScore}</p>
                 <p className="pr-hero-card-muted text-[10px] font-semibold uppercase tracking-wide">
-                  {brief.paceLabel}
+                  Pace
+                </p>
+                <p className="font-mono text-lg font-bold tabular-nums">{paceDisplayScore}</p>
+                <p className="pr-hero-card-muted text-[10px] font-semibold uppercase tracking-wide">
+                  {paceDisplayLabel}
                 </p>
               </div>
             </div>
@@ -358,7 +367,7 @@ export function HeliumCommandHead({
         {/* Calm one-line situation summary (detail lives in Overview below) */}
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
           <span className="pr-hero-card-muted tabular-nums">
-            {brief.todayHoursDone}h of {brief.todayHoursTarget}h today · {brief.paceLabel}
+            {brief.todayHoursDone}h of {brief.todayHoursTarget}h today
             {brief.missedCount > 0 ? ` · ${brief.missedCount} missed` : ''}
           </span>
           <button
@@ -609,8 +618,13 @@ export function HeliumCommandHead({
                   )}
                 </div>
 
-                <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
-                  {actionsState.map((act) => {
+                {groupProposedActions(actionsState).map(({ group, actions: groupActions }) => (
+                  <div key={group} className="space-y-1.5">
+                    <p className="pt-1 text-[11px] font-semibold uppercase tracking-wide text-white/70">
+                      {group} · {groupActions.filter((a) => !a.status || a.status === 'pending').length} waiting
+                    </p>
+                    <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+                      {groupActions.map((act) => {
                     const done = act.status === 'applied';
                     const detail = describeAiActionDetail(act.name, act.args, selectedDate);
                     return (
@@ -659,9 +673,11 @@ export function HeliumCommandHead({
                           </span>
                         )}
                       </div>
-                    );
-                  })}
-                </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                ))}
               </div>
             )}
           </div>

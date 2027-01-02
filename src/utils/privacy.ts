@@ -89,34 +89,68 @@ export function pruneByRetention<T extends { updatedAt?: string; createdAt?: str
   });
 }
 
-const SECRET_KEY_PATTERN =
-  /^(?:.*[_-])?(api[_-]?key|access[_-]?token|refresh[_-]?token|auth[_-]?token|bearer|password|passphrase|passcode|secret|credential|private[_-]?key|session[_-]?key|gemini.*key)$/i;
 const DANGEROUS_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 const AGENT_STORE_KEYS = new Set(['pr_agent_access_v1', 'agentAccess', 'agent_access']);
 
+/**
+ * Recognise credential-bearing field names across camelCase, snake_case,
+ * and suffixed variants (apiKeyValue, user_token, clientSecret, ...).
+ * Benign counters/labels such as tokenCount or author are not matched.
+ */
 export function isSecretLikeKey(key: string): boolean {
-  return SECRET_KEY_PATTERN.test(key.trim());
+  const normalized = key.trim().toLowerCase().replace(/[^a-z0-9]/g, '');
+  if (!normalized) return false;
+  if (
+    [
+      'token',
+      'secret',
+      'password',
+      'passphrase',
+      'passcode',
+      'credential',
+      'credentials',
+      'bearer',
+      'authorization',
+    ].includes(normalized)
+  ) {
+    return true;
+  }
+  return /(apikey|accesstoken|refreshtoken|authtoken|sessiontoken|sessionkey|privatekey|clientsecret|geminikey|password|passphrase|passcode|credential|token$|secret$)/.test(
+    normalized
+  );
 }
 
-/** Redact credential/contact-shaped text before it leaves the device. */
-export function redactSensitiveText(input: string): string {
+/** Redact credential-shaped text without touching ordinary contact details. */
+export function redactCredentialText(input: string): string {
   return String(input ?? '')
+    .replace(
+      /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----/g,
+      '[redacted private key]'
+    )
     .replace(/AIza[0-9A-Za-z_-]{10,}/g, '[redacted API key]')
     .replace(/\b(?:sk|rk|pk)-[A-Za-z0-9_-]{12,}\b/g, '[redacted API key]')
     .replace(/\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9_]{12,}\b/g, '[redacted token]')
     .replace(/\bgithub_pat_[A-Za-z0-9_]{12,}\b/g, '[redacted token]')
     .replace(/\bxox[baprs]-[A-Za-z0-9-]{10,}\b/g, '[redacted token]')
+    .replace(/\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b/g, '[redacted token]')
     .replace(/\bBearer\s+[A-Za-z0-9._~+/=-]{8,}/gi, 'Bearer [redacted]')
     .replace(
       /\b(api[_-]?key|access[_-]?token|password|passphrase|secret)\s*[:=]\s*(?:\[[^\]]+\]|[^\s,;]+)/gi,
       '$1=[redacted]'
     )
-    .replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi, '[redacted email]')
     .replace(
       /([?&](?:api[_-]?key|access[_-]?token|token|key|password|secret)=)[^&#\s]+/gi,
       '$1[redacted]'
     )
     .replace(/(https?:\/\/)[^/\s:@]+:[^/\s@]+@/gi, '$1[redacted]@');
+}
+
+/** Redact credential/contact-shaped text before it leaves the device. */
+export function redactSensitiveText(input: string): string {
+  return redactCredentialText(input).replace(
+    /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi,
+    '[redacted email]'
+  );
 }
 
 interface SanitizeOptions {
@@ -192,17 +226,23 @@ export function scopeAiContext(
 
 /**
  * Remove credential-like fields before a backup/export is written.
- * Unlike sanitizeForAi, this preserves ordinary workspace text exactly.
+ * Ordinary workspace text is preserved, except credential-shaped strings
+ * (for example a key pasted into a note) are redacted so the backup claim
+ * "never contains API keys" also holds for free text. Nesting beyond the
+ * backup depth limit fails closed instead of returning the raw subtree.
  */
 export function stripSecretFields<T>(value: T, depth = 0): T {
-  if (depth > 12 || !value || typeof value !== 'object') return value;
+  if (typeof value === 'string') return redactCredentialText(value) as T;
+  if (!value || typeof value !== 'object') return value;
+  if (depth > 12) return undefined as T;
   if (Array.isArray(value)) {
     return value.map((item) => stripSecretFields(item, depth + 1)) as T;
   }
   const out: Record<string, unknown> = {};
   for (const [key, child] of Object.entries(value as Record<string, unknown>)) {
     if (DANGEROUS_KEYS.has(key) || AGENT_STORE_KEYS.has(key) || isSecretLikeKey(key)) continue;
-    out[key] = stripSecretFields(child, depth + 1);
+    const clean = stripSecretFields(child, depth + 1);
+    if (clean !== undefined) out[key] = clean;
   }
   return out as T;
 }

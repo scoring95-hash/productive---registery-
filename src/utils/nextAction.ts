@@ -361,6 +361,10 @@ export function getNextBestAction(state: StudyOSState, dateKey: string): NextAct
   if (ranked.length > 0) return { action: ranked[0], ...summary };
 
   const hasAnyPlan =
+    // The built-in starter day is a real plan: Today/Overview already show
+    // its focus blocks and target, so never claim no plan exists beside it.
+    counts.focusTotal > 0 ||
+    counts.targetMin > 0 ||
     state.chapters.length > 0 ||
     (state.scheduledTasks ?? []).length > 0 ||
     (state.goals ?? []).length > 0 ||

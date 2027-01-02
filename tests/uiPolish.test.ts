@@ -113,3 +113,82 @@ test('app error boundary handles chunk loads with one guarded auto-reload', () =
     'boundary wraps both views and root'
   );
 });
+
+test('command palette shortcuts help lists only shortcuts with real handlers', () => {
+  const palette = read('src/components/CommandPalette.tsx');
+  const app = read('src/App.tsx');
+  const studyContext = read('src/context/StudyContext.tsx');
+
+  // The help list itself: exactly these keys, nothing invented.
+  const block = palette.match(/const KEYBOARD_SHORTCUTS[^=]*= \[([\s\S]*?)\];/)?.[1] ?? '';
+  const listed = [...block.matchAll(/keys: '([^']+)'/g)].map((m) => m[1]);
+  assert.deepEqual(listed, [
+    '⌘/Ctrl+K',
+    '⌘/Ctrl+J',
+    'Alt+F',
+    'Alt+L',
+    'Alt+1–7',
+    'Alt+P',
+    '↑↓ · Enter',
+    'Esc',
+  ]);
+
+  // Each listed shortcut has a real handler behind it.
+  assert.match(app, /\(e\.metaKey \|\| e\.ctrlKey\) && e\.key\.toLowerCase\(\) === 'k'/);
+  assert.match(app, /\(e\.metaKey \|\| e\.ctrlKey\) && e\.key\.toLowerCase\(\) === 'j'/);
+  assert.match(app, /e\.altKey && !e\.metaKey && !e\.ctrlKey && !e\.shiftKey/);
+  assert.match(app, /e\.key\.toLowerCase\(\) === 'f'/);
+  assert.match(app, /e\.key\.toLowerCase\(\) === 'p'/);
+  assert.match(app, /digit >= 1 && digit <= TAB_ORDER\.length/);
+  assert.match(studyContext, /e\.key\.toLowerCase\(\) === 'l'/);
+  assert.match(palette, /e\.key === 'ArrowDown'/);
+  assert.match(palette, /e\.key === 'ArrowUp'/);
+  assert.match(palette, /e\.key === 'Enter'/);
+  assert.match(palette, /e\.key === 'Escape'/);
+  // Alt shortcuts really are ignored while typing, as the help notes.
+  assert.match(palette, /Alt shortcuts pause while typing/);
+
+  // Visible on an empty query and for shortcuts/help queries only,
+  // rendered as a labelled section outside the listbox options.
+  assert.match(palette, /const showShortcuts = !normalizedQuery \|\| isHelpQuery\(normalizedQuery\)/);
+  assert.match(palette, /'shortcuts'/);
+  assert.match(palette, /'help'/);
+  assert.match(palette, /\{showShortcuts && \(/);
+  assert.match(palette, /aria-labelledby="command-palette-shortcuts-heading"/);
+  assert.match(palette, /id="command-palette-shortcuts-heading"/);
+  assert.ok(
+    palette.indexOf('pr-command-palette-shortcuts') > palette.indexOf('id="command-palette-list"'),
+    'shortcuts section renders after (outside) the listbox'
+  );
+  // A help query shows shortcut-bearing commands, not an Assistant ask.
+  assert.match(palette, /if \(isHelpQuery\(q\)\) \{[\s\S]*?return commands\.filter\(\(c\) => c\.shortcut\);/);
+});
+
+test('command palette search matches synonyms and keeps instant scrolling', () => {
+  const palette = read('src/components/CommandPalette.tsx');
+  // Synonym pairs for the main destinations.
+  assert.match(palette, /ai: \['ai', 'assistant', 'gemini'\]/);
+  assert.match(palette, /assistant: \['assistant', 'ai'\]/);
+  assert.match(palette, /yt: \['youtube'\]/);
+  assert.match(palette, /youtube: \['youtube', 'video'\]/);
+  assert.match(palette, /notebooklm: \['notebook'\]/);
+  assert.match(palette, /recall: \['recall', 'grill', 'flashcards'\]/);
+  assert.match(palette, /grill: \['grill', 'recall', 'flashcards'\]/);
+  assert.match(palette, /roadmap: \['roadmap', 'syllabus', 'chapters'\]/);
+  assert.match(palette, /syllabus: \['syllabus', 'roadmap', 'chapters'\]/);
+  assert.match(palette, /privacy: \['privacy', 'discreet', 'offline', 'passcode'\]/);
+  assert.match(palette, /theme: \['theme', 'appearance', 'dark', 'light'\]/);
+  assert.match(palette, /backup: \['backup', 'export', 'restore'\]/);
+  // Matching goes through the synonym-aware helper, and short tokens like
+  // 'ai' must start a word so they do not match 'daily'.
+  assert.match(palette, /tokens\.every\(\(tk\) => tokenMatchesHaystack\(tk, hay, hayWords\)\)/);
+  assert.match(palette, /hayWords\.some\(\(word\) => word\.startsWith\(alt\)\)/);
+  // Active option still scrolls instantly, never smoothly.
+  assert.match(palette, /scrollIntoView\(\{ block: 'nearest' \}\)/);
+  assert.doesNotMatch(palette, /behavior: 'smooth'/);
+  // Combobox a11y wiring is preserved.
+  assert.match(palette, /role="combobox"/);
+  assert.match(palette, /aria-activedescendant=/);
+  assert.match(palette, /role="listbox"/);
+  assert.match(palette, /aria-selected=\{active\}/);
+});

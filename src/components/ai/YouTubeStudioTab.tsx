@@ -40,6 +40,8 @@ import {
   parseYouTubeUrl,
   removeTimestampLine,
   tryParseTimestampToSeconds,
+  validateYouTubeEmbedUrl,
+  validateYouTubeThumbnailUrl,
   youtubeLogDurationMin,
 } from '../../utils/youtube';
 import { SimpleMarkdown } from '../SimpleMarkdown';
@@ -855,6 +857,8 @@ export function YouTubeStudioTab({
     );
   }, [ytDraft, playerStartSec, playerAutoplay, useStandardPlayer]);
 
+  const safeEmbedUrl = useMemo(() => validateYouTubeEmbedUrl(embedUrl), [embedUrl]);
+
   const savedEntry = ytDraft ? youtubeSources.find((v) => v.videoId === ytDraft.videoId) : undefined;
   const isSaved = Boolean(savedEntry);
   // Cards already in Grill (by question+answer) are never re-sent, even
@@ -1247,6 +1251,7 @@ export function YouTubeStudioTab({
                   handleLoadUrl();
                 }
               }}
+              aria-label="YouTube link or search topic"
               placeholder='Paste link, "Title | URL", or type a topic to search…'
               className="pr-control flex-1 px-3 py-2 text-sm"
             />
@@ -1254,6 +1259,7 @@ export function YouTubeStudioTab({
               type="button"
               onClick={handleLoadUrl}
               disabled={!ytUrl.trim()}
+              title={!ytUrl.trim() ? 'Paste a YouTube link or type a topic first' : 'Load this video here'}
               className="pr-pill inline-flex min-h-[38px] items-center justify-center gap-1.5 bg-primary px-4 py-2 text-xs font-semibold text-primary-ink hover:bg-primary-hover disabled:opacity-50 cursor-pointer whitespace-nowrap"
             >
               <PlayCircle className="h-3.5 w-3.5" />
@@ -1326,7 +1332,7 @@ export function YouTubeStudioTab({
           {ytDraft && (
             <div className={`border-t border-line pt-4 ${splitMode ? 'grid grid-cols-1 gap-5 lg:grid-cols-12 lg:items-start' : 'space-y-4'}`}>
               <div className={`space-y-3 ${splitMode ? 'lg:col-span-7' : ''}`}>
-                {embedUrl &&
+                {safeEmbedUrl &&
                   (offlineShield ? (
                     <div className="pr-youtube-player flex aspect-video flex-col items-center justify-center gap-2 rounded-[var(--radius-card)] border border-line bg-surface-muted/60 px-6 text-center text-xs text-ink-muted">
                       <p>Video embed paused while Strict Offline Shield is on.</p>
@@ -1339,9 +1345,9 @@ export function YouTubeStudioTab({
                       }`}
                     >
                       <iframe
-                        key={embedUrl}
+                        key={safeEmbedUrl}
                         title={ytTitleEdit || ytDraft.title}
-                        src={embedUrl}
+                        src={safeEmbedUrl}
                         className="h-full w-full"
                         referrerPolicy="strict-origin-when-cross-origin"
                         allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
@@ -1354,6 +1360,8 @@ export function YouTubeStudioTab({
                   <div className="pr-youtube-action-grid flex flex-wrap items-center gap-1.5">
                     <button
                       type="button"
+                      aria-pressed={isSaved}
+                      aria-label={isSaved ? 'Saved to Library. Tap to update saved copy' : 'Save to Library'}
                       onClick={handleSaveCurrent}
                       className="pr-pill inline-flex min-h-[34px] items-center gap-1.5 border border-primary bg-primary-soft px-3.5 py-1 text-xs font-semibold text-primary hover:bg-primary hover:text-primary-ink cursor-pointer"
                     >
@@ -1424,6 +1432,8 @@ export function YouTubeStudioTab({
                   </div>
                   <button
                     type="button"
+                    aria-pressed={useStandardPlayer}
+                    aria-label={useStandardPlayer ? 'Standard player on. Switch to privacy player' : 'Privacy player on. Switch to standard player'}
                     onClick={() => setUseStandardPlayer((v) => !v)}
                     title={
                       useStandardPlayer
@@ -1437,14 +1447,7 @@ export function YouTubeStudioTab({
                 </div>
                 {!offlineShield && (
                   <p className="text-[11px] text-ink-muted">
-                    Blank or blocked in Brave? Tap{' '}
-                    <button
-                      type="button"
-                      onClick={() => setUseStandardPlayer((v) => !v)}
-                      className="font-medium text-ink-secondary underline underline-offset-2 hover:text-ink cursor-pointer"
-                    >
-                      {useStandardPlayer ? 'Privacy player' : 'Standard player'}
-                    </button>
+                    Blank or blocked in Brave? Use the player toggle above ({useStandardPlayer ? 'Privacy player' : 'Standard player'})
                     {safeExternalUrl(ytDraft.url) && (
                       <>
                         {' '}
@@ -1652,7 +1655,7 @@ export function YouTubeStudioTab({
                       </div>
                     ) : (
                       <img
-                        src={vid.thumbnailUrl}
+                        src={validateYouTubeThumbnailUrl(vid.thumbnailUrl, vid.videoId)}
                         alt=""
                         loading="lazy"
                         className="h-12 w-20 shrink-0 rounded-md object-cover border border-line"

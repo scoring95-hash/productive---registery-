@@ -2,6 +2,7 @@ import React, { useMemo } from 'react';
 import {
   Flame,
   History,
+  MoonStar,
   Play,
   ShieldCheck,
   Sunrise,
@@ -52,13 +53,16 @@ export function MomentumHub() {
       openFocusMode('two-minute');
       return;
     }
-    if (!comeback.smallestBlock) {
+    if (!comeback.restartStep) {
       setActiveTab('today');
       return;
     }
-    startTimer(comeback.smallestBlock.id);
+    startTimer(comeback.restartStep.block.id);
     openFocusMode('two-minute');
-    showToast('Welcome back. Two minutes is enough to restart the thread.', 'success');
+    showToast(
+      `Welcome back. ${comeback.restartStep.label} — then you choose.`,
+      'success'
+    );
   };
 
   const openPrivacy = () => {
@@ -71,7 +75,8 @@ export function MomentumHub() {
     window.dispatchEvent(new Event('pr-customize-navigate'));
   };
 
-  const BriefIcon = brief.mode === 'evening' ? Sunset : Sunrise;
+  const BriefIcon =
+    brief.mode === 'night' ? MoonStar : brief.mode === 'evening' ? Sunset : Sunrise;
 
   return (
     <section aria-label="Momentum, daily brief, rewards and backup status" className="space-y-4">
@@ -86,16 +91,40 @@ export function MomentumHub() {
               <h2 className="pr-heading mt-2 text-xl font-semibold leading-tight sm:text-2xl">
                 {comeback.returnedToday
                   ? 'You came back. That counts.'
-                  : 'No catch-up marathon. Just restart the thread.'}
+                  : 'Welcome back. Restart the thread, one small step.'}
               </h2>
               <p className="mt-1.5 text-sm leading-relaxed text-ink-secondary">
                 {comeback.lastActiveDate
-                  ? `Last active ${formatReadableDate(comeback.lastActiveDate)} · ${comeback.missedDays} missed day${comeback.missedDays === 1 ? '' : 's'}. `
+                  ? `Last active ${formatReadableDate(comeback.lastActiveDate)} · ${comeback.missedDays}-day gap since then. `
                   : ''}
-                Your target stays visible, but the first step can be tiny.
+                Nothing to repay and no marathon to run — today’s target
+                stays visible, and the first step can be tiny.
               </p>
+              {timer ? (
+                <p className="mt-2 text-sm font-medium text-ink">
+                  A timer is already running. Open Focus to continue it.
+                </p>
+              ) : comeback.restartStep ? (
+                <p className="mt-2 text-sm leading-relaxed text-ink-secondary">
+                  <strong className="text-ink">
+                    Smallest restart: {comeback.restartStep.label}.
+                  </strong>{' '}
+                  {comeback.restartStep.detail}
+                </p>
+              ) : (
+                <p className="mt-2 text-sm leading-relaxed text-ink-secondary">
+                  <strong className="text-ink">No restart timer needed.</strong>{' '}
+                  {comeback.openBlockCount === 0
+                    ? 'Today’s focus blocks are complete or already at target — review today to confirm completion or plan what is next.'
+                    : 'Review today to pick the next block.'}
+                </p>
+              )}
               <p className="mt-2 text-xs font-medium text-ink-muted">
-                {`Comeback score ${comeback.comebackScore}/100 · ${comeback.comebackCount} return${comeback.comebackCount === 1 ? '' : 's'} recorded`}
+                {comeback.returnedToday
+                  ? `Comeback score ${comeback.comebackScore}/100 · ${comeback.comebackCount} return${comeback.comebackCount === 1 ? '' : 's'} recorded`
+                  : comeback.comebackCount > 0
+                    ? `${comeback.comebackCount} earlier return${comeback.comebackCount === 1 ? '' : 's'} recorded · today’s return counts once you restart`
+                    : 'Today’s return counts once you restart'}
               </p>
             </div>
             <div className="flex flex-wrap gap-2">
@@ -105,7 +134,11 @@ export function MomentumHub() {
                 className="pr-pill inline-flex min-h-[44px] items-center gap-1.5 bg-primary px-4 py-2 text-sm font-semibold text-primary-ink shadow-xs transition-colors hover:bg-primary-hover cursor-pointer"
               >
                 <Play className="h-4 w-4" aria-hidden="true" />
-                {timer ? 'Open Focus Mode' : 'Start smallest block'}
+                {timer
+                  ? 'Open Focus Mode'
+                  : comeback.restartStep
+                    ? `Start ${comeback.restartStep.label}`
+                    : 'Review today'}
               </button>
               {/* No duplicate log button here: Easy Start already owns
                   the one-tap quick-log entry. */}

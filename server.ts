@@ -7,11 +7,19 @@ import { fileURLToPath } from 'node:url';
 import { GoogleGenAI } from '@google/genai';
 import { mountMcpRoutes } from './server/mcp.mjs';
 import {
+  aiCostForPath,
   apiCorsMiddleware,
+  classifyProviderError,
   concurrencyMiddleware,
+  createDailyBudget,
+  jsonContentTypeMiddleware,
   parseAllowedOrigins,
   rateLimitMiddleware,
   redactSensitiveText,
+  requestIdMiddleware,
+  resolveGeminiModel,
+  sanitizeOEmbedMeta,
+  sendError,
 } from './server/security.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -46,8 +54,21 @@ const AI_EXPENSIVE_PER_MINUTE = intEnv('AI_EXPENSIVE_PER_MINUTE', 6, 1, 10000);
 const AI_GLOBAL_PER_MINUTE = intEnv('AI_GLOBAL_PER_MINUTE', 120, 1, 100000);
 const AI_GLOBAL_CONCURRENCY = intEnv('AI_GLOBAL_CONCURRENCY', 12, 1, 1000);
 const AI_TIMEOUT_MS = intEnv('AI_TIMEOUT_MS', 45000, 5000, 120000);
+// Cost-weighted daily backstop for a shared server key (UTC day,
+// in-memory per instance). Units: chat/catch-up 1, analyze/parse/
+// import 2, grounded search 3 — see aiCostForPath in security.mjs.
+const AI_DAILY_BUDGET_UNITS = intEnv('AI_DAILY_BUDGET_UNITS', 2000, 1, 1000000);
+// Generous static/SPA budget per IP per minute (assets + shell).
+const STATIC_PER_MINUTE = intEnv('STATIC_PER_MINUTE', 900, 10, 100000);
 
-const MODEL_FAST = 'gemini-helium';
+// Operator-configurable model, strictly validated; invalid values fall
+// back to the built-in default. The configured model is never exposed
+// in /api/health or API responses (clients see the product label).
+const MODEL_LABEL = 'gemini-helium';
+const MODEL_FAST = resolveGeminiModel(process.env.GEMINI_MODEL, MODEL_LABEL);
+if (process.env.GEMINI_MODEL?.trim() && MODEL_FAST === MODEL_LABEL && process.env.GEMINI_MODEL.trim() !== MODEL_LABEL) {
+  console.warn('[security] GEMINI_MODEL is not a valid gemini-* model name; using the built-in default model.');
+}
 
 function getGeminiClient(): GoogleGenAI {
   const apiKey = process.env.GEMINI_API_KEY?.trim();
@@ -65,56 +86,11 @@ function getGeminiClient(): GoogleGenAI {
   });
 }
 
-function getErrorCode(err: unknown): string | undefined {
-  if (err && typeof err === 'object') {
-    const rec = err as { code?: unknown; message?: unknown };
-    if (rec.code === 'MISSING_API_KEY') return 'MISSING_API_KEY';
-    if (typeof rec.message === 'string' && rec.message.includes('GEMINI_API_KEY')) {
-      return 'MISSING_API_KEY';
-    }
-  }
-  return undefined;
-}
-
-function getErrorStatus(err: unknown): number {
-  if (err && typeof err === 'object') {
-    const rec = err as { status?: number; code?: number | string; message?: string };
-    if (typeof rec.status === 'number' && rec.status >= 400 && rec.status < 600) {
-      return rec.status;
-    }
-    if (typeof rec.message === 'string') {
-      if (rec.message.includes('GEMINI_API_KEY') || rec.message.includes('not configured yet')) return 503;
-      if (rec.message.includes('API_KEY_INVALID')) return 401;
-      if (rec.message.includes('PERMISSION_DENIED')) return 403;
-      if (rec.message.includes('RESOURCE_EXHAUSTED')) return 429;
-      if (/timeout|timed out|deadline/i.test(rec.message)) return 504;
-    }
-    const name = (err as { name?: unknown }).name;
-    if (name === 'TimeoutError' || name === 'AbortError') return 504;
-  }
-  return 500;
-}
-
-function formatErrorMessage(err: unknown): string {
+/** Log provider detail server-side only (scrubbed, with request id). */
+function logProviderError(err: unknown, req?: Request): void {
   const raw = err instanceof Error ? err.message : 'Unexpected server error.';
-  // Log detail server-side only, scrubbed of anything key-shaped.
-  console.error('[api]', redactSensitiveText(raw).slice(0, 300));
-  if (getErrorCode(err) === 'MISSING_API_KEY') {
-    return 'Server Personal Assistant is not configured. Add your own free Gemini API key in Assistant → Engines, or use Local Coach.';
-  }
-  if (raw.includes('API_KEY_INVALID') || raw.includes('PERMISSION_DENIED')) {
-    return 'The Gemini API key could not be verified.';
-  }
-  if (raw.includes('RESOURCE_EXHAUSTED')) {
-    return 'Gemini rate limit or quota reached. Try again later or use Local Coach.';
-  }
-  if (getErrorStatus(err) === 504) {
-    return 'The AI took too long to answer. Please try again, or use Local Coach.';
-  }
-  if (getErrorStatus(err) === 429) {
-    return 'The AI is busy right now. Please wait a moment and try again, or use Local Coach.';
-  }
-  return 'Something went wrong. Please try again, or use Local Coach.';
+  const requestId = (req as (Request & { requestId?: string }) | undefined)?.requestId;
+  console.error('[api]', requestId ?? '-', redactSensitiveText(raw).slice(0, 300));
 }
 
 const SECRET_KEY_PATTERN =
@@ -151,8 +127,137 @@ function cleanOptionalText(value: unknown, maxLength: number): string {
   return redactSensitiveText(value.trim()).slice(0, maxLength);
 }
 
-function tooLarge(res: Response, label: string): void {
-  res.status(413).json({ error: `${label} is too large.` });
+function tooLarge(req: Request, res: Response, label: string): void {
+  sendError(res, 413, `${label} is too large.`, 'PAYLOAD_TOO_LARGE', req);
+}
+
+/** Cap provider text output before it reaches clients/storage. */
+function capProviderText(value: unknown, maxLength: number, fallback = ''): string {
+  return typeof value === 'string' && value.trim()
+    ? redactSensitiveText(value.trim()).slice(0, maxLength)
+    : fallback;
+}
+
+/** Cap a provider string array: item count + per-item length, strings only. */
+function capProviderStringArray(
+  value: unknown,
+  maxItems: number,
+  maxLength: number
+): string[] {
+  if (!Array.isArray(value)) return [];
+  return value
+    .filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
+    .slice(0, maxItems)
+    .map((item) => redactSensitiveText(item.trim()).slice(0, maxLength));
+}
+
+interface ProviderFlashcard {
+  subject?: string;
+  chapter?: string;
+  level?: string;
+  question: string;
+  answer: string;
+  formulaCue?: string;
+}
+
+/** Cap provider flashcards: count + every field length. */
+function capProviderFlashcards(value: unknown, maxItems: number): ProviderFlashcard[] {
+  if (!Array.isArray(value)) return [];
+  return value
+    .filter(
+      (card): card is Record<string, unknown> =>
+        Boolean(card) &&
+        typeof card === 'object' &&
+        typeof (card as Record<string, unknown>).question === 'string' &&
+        typeof (card as Record<string, unknown>).answer === 'string'
+    )
+    .slice(0, maxItems)
+    .map((card) => ({
+      subject: capProviderText(card.subject, 100) || undefined,
+      chapter: capProviderText(card.chapter, 160) || undefined,
+      level: capProviderText(card.level, 40) || undefined,
+      question: capProviderText(card.question, 600),
+      answer: capProviderText(card.answer, 1200),
+      formulaCue: capProviderText(card.formulaCue, 300) || undefined,
+    }))
+    .filter((card) => card.question.length > 0 && card.answer.length > 0);
+}
+
+/**
+ * Per-route provider cancellation: aborts the SDK call when the client
+ * disconnects or the route deadline passes. The signal is passed to
+ * `interactions.create(params, { signal, timeout_ms })`, which the
+ * installed @google/genai SDK supports; the deadline is enforced by
+ * our own timer because a supplied signal takes precedence over the
+ * SDK timeout. Call `dispose()` when the handler finishes.
+ */
+interface ProviderContext {
+  signal: AbortSignal;
+  readonly clientGone: boolean;
+  readonly timedOut: boolean;
+  dispose: () => void;
+}
+
+function createProviderContext(
+  req: Request,
+  res: Response,
+  deadlineMs: number
+): ProviderContext {
+  const controller = new AbortController();
+  let clientGone = false;
+  let timedOut = false;
+  const timer = setTimeout(() => {
+    timedOut = true;
+    controller.abort(new Error('AI route deadline exceeded.'));
+  }, deadlineMs);
+  timer.unref?.();
+  const onClose = () => {
+    if (!res.writableEnded) {
+      clientGone = true;
+      controller.abort(new Error('Client disconnected.'));
+    }
+  };
+  res.on('close', onClose);
+  return {
+    signal: controller.signal,
+    get clientGone() {
+      return clientGone;
+    },
+    get timedOut() {
+      return timedOut;
+    },
+    dispose: () => {
+      clearTimeout(timer);
+      res.off('close', onClose);
+    },
+  };
+}
+
+/**
+ * Send a provider-route error in the consistent shape. Returns false
+ * (sending nothing) when the client already disconnected.
+ */
+function sendProviderError(
+  req: Request,
+  res: Response,
+  err: unknown,
+  ctx?: ProviderContext
+): boolean {
+  if (ctx?.clientGone || res.writableEnded || res.destroyed) return false;
+  logProviderError(err, req);
+  if (ctx?.timedOut) {
+    sendError(
+      res,
+      504,
+      'The AI took too long to answer. Please try again, or use Local Coach.',
+      'PROVIDER_TIMEOUT',
+      req
+    );
+    return true;
+  }
+  const classified = classifyProviderError(err);
+  sendError(res, classified.status, classified.message, classified.code, req);
+  return true;
 }
 
 function extractYouTubeVideoId(rawUrl: string): string | null {
@@ -205,6 +310,8 @@ interface InteractionStep {
   content?: InteractionContentBlock[];
 }
 
+const MAX_CITATIONS = 10;
+
 function extractCitations(steps: InteractionStep[] | undefined): Citation[] {
   const seen = new Set<string>();
   const out: Citation[] = [];
@@ -213,7 +320,8 @@ function extractCitations(steps: InteractionStep[] | undefined): Citation[] {
       for (const block of step.content ?? []) {
         if (block.type === 'text') {
           for (const ann of block.annotations ?? []) {
-          if (ann.type !== 'url_citation' || !ann.url) continue;
+          if (out.length >= MAX_CITATIONS) return out;
+          if (ann.type !== 'url_citation' || !ann.url || ann.url.length > 2048) continue;
           let parsed: URL;
           try {
             parsed = new URL(ann.url);
@@ -239,7 +347,8 @@ function extractCitations(steps: InteractionStep[] | undefined): Citation[] {
 }
 
 function safeJsonParse<T>(text: string | undefined, fallback: T): T {
-  if (!text) return fallback;
+  // Provider output cap: absurdly large payloads are never parsed.
+  if (!text || text.length > 262144) return fallback;
   const trimmed = text.trim();
   const unfenced = trimmed
     .replace(/^```(?:json)?\s*/i, '')
@@ -666,6 +775,9 @@ async function startServer() {
   const app = express();
   app.disable('x-powered-by');
   if (TRUST_PROXY) app.set('trust proxy', 1);
+  // Request IDs first so every response/error (incl. MCP + static)
+  // carries X-Request-Id and error bodies can echo it.
+  app.use(requestIdMiddleware());
   app.use((req, res, next) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('X-Frame-Options', 'DENY');
@@ -692,6 +804,8 @@ async function startServer() {
   // before any body parsing. Same-origin, the exact Capacitor WebView
   // origins, and ALLOWED_ORIGINS may call; no wildcard CORS.
   app.use('/api', apiCorsMiddleware({ allowedOrigins: ALLOWED_ORIGINS, trustProxy: TRUST_PROXY }));
+  // API POSTs with a body must be JSON (415 otherwise) — before parsing.
+  app.use('/api', jsonContentTypeMiddleware());
 
   // JSON body parsing. /mcp is exempt from this global 2mb parser: the
   // MCP routes mount their own stricter parser so batch/tool-argument
@@ -707,16 +821,16 @@ async function startServer() {
   app.use(
     (
       err: Error & { type?: string; status?: number },
-      _req: Request,
+      req: Request,
       res: Response,
       next: (err?: unknown) => void
     ) => {
       if (err?.type === 'entity.too.large' || err?.status === 413) {
-        res.status(413).json({ error: 'Request body is too large.' });
+        sendError(res, 413, 'Request body is too large.', 'PAYLOAD_TOO_LARGE', req);
         return;
       }
       if (err instanceof SyntaxError) {
-        res.status(400).json({ error: 'Invalid JSON body.' });
+        sendError(res, 400, 'Invalid JSON body.', 'INVALID_JSON', req);
         return;
       }
       next(err);
@@ -737,19 +851,48 @@ async function startServer() {
     message:
       'That heavier AI action has a lower limit to protect the shared AI budget. Please wait a moment and try again.',
   });
+  // Cost-weighted units (analyze=2, grounded search=3, parse/import=2,
+  // chat/catch-up=1). req.path is mount-relative inside app.use(path),
+  // so rebuild the full route from baseUrl + path.
+  const aiRequestCost = (req: Request): number =>
+    aiCostForPath(`${req.baseUrl ?? ''}${req.path}`.replace(/\/$/, ''));
   const aiRateLimit = rateLimitMiddleware({
     windowMs: 60000,
     max: AI_PER_IP_PER_MINUTE,
     trustProxy: TRUST_PROXY,
+    cost: aiRequestCost,
     message: 'Too many AI requests. Please wait a moment and try again, or use Local Coach.',
   });
   const aiGlobalLimit = rateLimitMiddleware({
     windowMs: 60000,
     max: AI_GLOBAL_PER_MINUTE,
     scope: 'global',
+    cost: aiRequestCost,
     message:
       'The AI is busy right now (shared server budget reached). Please wait a moment and try again, or use Local Coach.',
   });
+  // Daily budget is charged inside handlers (after validation, key
+  // check, and search-cache hit) so malformed/unauthenticated traffic
+  // cannot burn the day's shared budget. Returns false after sending
+  // a shaped 429 when the cap is spent.
+  const chargeDailyBudgetUnits = createDailyBudget({ max: AI_DAILY_BUDGET_UNITS });
+  const chargeDailyBudget = (req: Request, res: Response): boolean => {
+    const cost = aiCostForPath(req.path);
+    if (cost <= 0) return true;
+    const { allowed, retryAfterSec } = chargeDailyBudgetUnits(cost);
+    if (!allowed) {
+      res.setHeader('Retry-After', String(retryAfterSec));
+      sendError(
+        res,
+        429,
+        'The shared AI budget for today is used up. Please try again tomorrow, add your own Gemini API key in Assistant → Engines, or use Local Coach.',
+        'AI_DAILY_BUDGET_EXCEEDED',
+        req
+      );
+      return false;
+    }
+    return true;
+  };
   const aiConcurrency = concurrencyMiddleware({
     maxPerClient: 3,
     maxGlobal: AI_GLOBAL_CONCURRENCY,
@@ -758,6 +901,24 @@ async function startServer() {
       'Too many AI requests in progress. Please wait for the current one to finish, or use Local Coach.',
   });
   const lightRateLimit = rateLimitMiddleware({ windowMs: 60000, max: 120, trustProxy: TRUST_PROXY });
+  // Generous per-IP limiter for static assets + the SPA shell
+  // (CodeQL missing-rate-limiting #2/#22): far above any real page
+  // load, low enough to blunt asset-scraping / shell-flooding.
+  const staticRateLimit = rateLimitMiddleware({
+    windowMs: 60000,
+    max: STATIC_PER_MINUTE,
+    trustProxy: TRUST_PROXY,
+    message: 'Too many requests. Please wait a moment and try again.',
+  });
+  // Separate instance for the SPA fallback chain so a page navigation
+  // (static fallthrough + SPA handler) is not double-charged to one
+  // bucket; each chain is independently rate-limited.
+  const spaRateLimit = rateLimitMiddleware({
+    windowMs: 60000,
+    max: STATIC_PER_MINUTE,
+    trustProxy: TRUST_PROXY,
+    message: 'Too many requests. Please wait a moment and try again.',
+  });
   app.use(
     [
       '/api/youtube/analyze',
@@ -786,50 +947,91 @@ async function startServer() {
     author: string;
     thumbnailUrl: string;
   };
-  const oembedCache = new Map<string, { exp: number; data: CachedMeta }>();
+  // oEmbed cache also stores short-lived negative results (private /
+  // deleted videos, transient failures) so repeat lookups cannot
+  // hammer YouTube; successes keep the long TTL.
+  const oembedCache = new Map<string, { exp: number; data: CachedMeta | null }>();
   const searchCache = new Map<string, { exp: number; data: CachedMeta[] }>();
+  // Singleflight: concurrent lookups for the same video share one
+  // upstream fetch. The shared fetch is timeout-bounded and is NOT
+  // tied to any one client's disconnect, so one client leaving cannot
+  // cancel the result for the others.
+  const oembedInflight = new Map<string, Promise<CachedMeta | null>>();
 
   const setBounded = <T,>(map: Map<string, { exp: number; data: T }>, key: string, data: T, ttlMs: number, maxSize: number) => {
-    if (map.size >= maxSize) {
-      const oldest = map.keys().next().value;
-      if (oldest) map.delete(oldest);
+    if (!map.has(key) && map.size >= maxSize) {
+      const now = Date.now();
+      for (const [k, v] of map) {
+        if (v.exp <= now) map.delete(k);
+      }
+      while (map.size >= maxSize) {
+        const oldest = map.keys().next().value;
+        if (!oldest) break;
+        map.delete(oldest);
+      }
     }
     map.set(key, { exp: Date.now() + ttlMs, data });
   };
 
-  const fetchYouTubeMeta = async (videoId: string, timeoutMs = 6000): Promise<CachedMeta | null> => {
-    const cached = oembedCache.get(videoId);
-    if (cached && cached.exp > Date.now()) return cached.data;
-
+  const OEMBED_MAX_BYTES = 64 * 1024;
+  const fetchYouTubeMetaUncached = async (
+    videoId: string,
+    timeoutMs: number
+  ): Promise<CachedMeta | null> => {
     const canonicalUrl = `https://www.youtube.com/watch?v=${videoId}`;
     const oembedUrl = `https://www.youtube.com/oembed?url=${encodeURIComponent(canonicalUrl)}&format=json`;
     try {
       const resp = await fetch(oembedUrl, {
         headers: { 'User-Agent': 'ProductiveRegistry/1.0' },
         signal: AbortSignal.timeout(timeoutMs),
+        // Fixed youtube.com URL; never follow a redirect elsewhere.
+        redirect: 'manual',
       });
       if (!resp.ok) return null;
-      const meta = (await resp.json()) as {
-        title?: string;
-        author_name?: string;
-        thumbnail_url?: string;
-      };
-      if (!meta.title) return null;
-      const data: CachedMeta = {
-        videoId,
-        url: canonicalUrl,
-        title: meta.title,
-        author: meta.author_name || 'YouTube Creator',
-        thumbnailUrl: meta.thumbnail_url || `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`,
-      };
-      setBounded(oembedCache, videoId, data, 24 * 60 * 60 * 1000, 200);
-      return data;
+      const contentType = resp.headers.get('content-type') || '';
+      if (!contentType.toLowerCase().includes('json')) return null;
+      const declaredLength = Number(resp.headers.get('content-length'));
+      if (Number.isFinite(declaredLength) && declaredLength > OEMBED_MAX_BYTES) {
+        return null;
+      }
+      const bodyText = await resp.text();
+      if (bodyText.length > OEMBED_MAX_BYTES) return null;
+      let meta: unknown;
+      try {
+        meta = JSON.parse(bodyText);
+      } catch {
+        return null;
+      }
+      return sanitizeOEmbedMeta(meta, videoId);
     } catch {
       return null;
     }
   };
 
-  // Minimal readiness probe: no versions, paths, or secret material.
+  const fetchYouTubeMeta = (videoId: string, timeoutMs = 6000): Promise<CachedMeta | null> => {
+    const cached = oembedCache.get(videoId);
+    if (cached && cached.exp > Date.now()) return Promise.resolve(cached.data);
+    const inflight = oembedInflight.get(videoId);
+    if (inflight) return inflight;
+    const promise = fetchYouTubeMetaUncached(videoId, timeoutMs)
+      .then((data) => {
+        setBounded(
+          oembedCache,
+          videoId,
+          data,
+          data ? 24 * 60 * 60 * 1000 : 60 * 1000,
+          200
+        );
+        return data;
+      })
+      .finally(() => {
+        oembedInflight.delete(videoId);
+      });
+    oembedInflight.set(videoId, promise);
+    return promise;
+  };
+
+  // Minimal readiness probe: no versions, paths, model name, or secrets.
   app.get('/api/health', (_req: Request, res: Response) => {
     res.json({
       ok: true,
@@ -840,18 +1042,19 @@ async function startServer() {
 
   // 1. AI Assistant Chat + Safe Function-Calling Action Proposals
   app.post('/api/ai/chat', async (req: Request, res: Response) => {
+    const ctx = createProviderContext(req, res, AI_TIMEOUT_MS + 10000);
     try {
       const { message, history, workspaceContext, dryRun, assistantMode } = req.body ?? {};
       if (typeof message !== 'string' || !message.trim()) {
-        res.status(400).json({ error: 'Please enter a message or voice command.' });
+        sendError(res, 400, 'Please enter a message or voice command.', 'VALIDATION_ERROR', req);
         return;
       }
       if (message.length > 8000) {
-        tooLarge(res, 'Message');
+        tooLarge(req, res, 'Message');
         return;
       }
       if (Array.isArray(history) && history.length > 20) {
-        tooLarge(res, 'Conversation history');
+        tooLarge(req, res, 'Conversation history');
         return;
       }
       if (
@@ -859,13 +1062,14 @@ async function startServer() {
         typeof workspaceContext === 'object' &&
         JSON.stringify(workspaceContext).length > 24000
       ) {
-        tooLarge(res, 'Workspace context');
+        tooLarge(req, res, 'Workspace context');
         return;
       }
 
       const selectedModel = MODEL_FAST;
 
       const ai = getGeminiClient();
+      if (!chargeDailyBudget(req, res)) return;
       const contextStr =
         workspaceContext && typeof workspaceContext === 'object' && !Array.isArray(workspaceContext)
           ? JSON.stringify(sanitizeForProvider(workspaceContext)).slice(0, 12000)
@@ -921,16 +1125,20 @@ async function startServer() {
         ? `Conversation so far:\n${historyText}\n\nLatest user message:\n${safeMessage}`
         : safeMessage;
 
-      const interaction = await ai.interactions.create({
-        model: selectedModel,
-        input: composedInput,
-        system_instruction: systemInstruction,
-        tools: WORKSPACE_TOOLS,
-        generation_config: {
-          thinking_level: selectedMode === 'coach' ? 'medium' : 'low',
+      const interaction = await ai.interactions.create(
+        {
+          model: selectedModel,
+          input: composedInput,
+          system_instruction: systemInstruction,
+          tools: WORKSPACE_TOOLS,
+          generation_config: {
+            thinking_level: selectedMode === 'coach' ? 'medium' : 'low',
+            max_output_tokens: 2048,
+          },
+          store: false,
         },
-        store: false,
-      });
+        { signal: ctx.signal, timeout_ms: AI_TIMEOUT_MS }
+      );
 
       const steps = (interaction.steps ?? []) as InteractionStep[];
       const toolNames = new Set<string>(WORKSPACE_TOOLS.map((tool) => tool.name));
@@ -938,18 +1146,26 @@ async function startServer() {
         (s) => s.type === 'function_call' && s.name && toolNames.has(s.name)
       );
 
-      const proposedActions = toolCalls.map((call, idx) => {
-        const args =
+      // Cap provider output: at most 10 proposed actions, sanitized
+      // args, bounded ids/summaries, bounded reply text.
+      const proposedActions = toolCalls.slice(0, 10).map((call, idx) => {
+        const rawArgs =
           call.arguments && typeof call.arguments === 'object' ? call.arguments : {};
+        const args = (sanitizeForProvider(rawArgs) ?? {}) as Record<string, unknown>;
         return {
-          id: call.id || `act-${Date.now()}-${idx}`,
+          id:
+            typeof call.id === 'string' && call.id.length <= 128
+              ? call.id
+              : `act-${Date.now()}-${idx}`,
           name: call.name as string,
           args,
-          summary: summarizeProposedAction(call.name as string, args),
+          summary: redactSensitiveText(
+            summarizeProposedAction(call.name as string, args)
+          ).slice(0, 300),
         };
       });
 
-      let replyText = (interaction.output_text ?? '').trim();
+      let replyText = redactSensitiveText((interaction.output_text ?? '').trim()).slice(0, 12000);
       if (!replyText && proposedActions.length > 0) {
         replyText = dryRun
           ? `Dry-run preview ready: I prepared ${proposedActions.length} action${proposedActions.length === 1 ? '' : 's'}. Review them below before applying.`
@@ -958,14 +1174,18 @@ async function startServer() {
         replyText = 'Done. Let me know what you would like to plan or review next.';
       }
 
+      if (ctx.clientGone) return;
       res.json({
         reply: replyText,
         proposedActions,
         sources: extractCitations(steps),
-        model: MODEL_FAST,
+        // Product label only; the configured model is never exposed.
+        model: MODEL_LABEL,
       });
     } catch (err) {
-      res.status(getErrorStatus(err)).json({ error: formatErrorMessage(err), ...(getErrorCode(err) ? { code: getErrorCode(err) } : {}) });
+      sendProviderError(req, res, err, ctx);
+    } finally {
+      ctx.dispose();
     }
   });
 
@@ -974,19 +1194,23 @@ async function startServer() {
     try {
       const { url } = req.body ?? {};
       if (typeof url !== 'string' || !url.trim()) {
-        res.status(400).json({ error: 'Please paste a YouTube video link.' });
+        sendError(res, 400, 'Please paste a YouTube video link.', 'VALIDATION_ERROR', req);
         return;
       }
       if (url.length > 2048) {
-        tooLarge(res, 'URL');
+        tooLarge(req, res, 'URL');
         return;
       }
 
       const videoId = extractYouTubeVideoId(url);
       if (!videoId) {
-        res.status(400).json({
-          error: 'Could not recognize that YouTube URL. Try a standard youtube.com/watch?v=... or youtu.be/... link.',
-        });
+        sendError(
+          res,
+          400,
+          'Could not recognize that YouTube URL. Try a standard youtube.com/watch?v=... or youtu.be/... link.',
+          'VALIDATION_ERROR',
+          req
+        );
         return;
       }
 
@@ -1004,20 +1228,22 @@ async function startServer() {
       }
       res.json(meta);
     } catch (err) {
-      res.status(500).json({ error: formatErrorMessage(err) });
+      logProviderError(err, req);
+      sendError(res, 500, 'Something went wrong. Please try again.', 'PROVIDER_ERROR', req);
     }
   });
 
   // 2b. Search real YouTube lectures using Google Search grounding + oEmbed verification
   app.post('/api/youtube/search', async (req: Request, res: Response) => {
+    const ctx = createProviderContext(req, res, AI_TIMEOUT_MS + 20000);
     try {
       const { query, subject } = req.body ?? {};
       if (typeof query !== 'string' || query.trim().length < 2) {
-        res.status(400).json({ error: 'Please enter a topic to search on YouTube.' });
+        sendError(res, 400, 'Please enter a topic to search on YouTube.', 'VALIDATION_ERROR', req);
         return;
       }
       if (query.length > 300 || (typeof subject === 'string' && subject.length > 100)) {
-        tooLarge(res, 'Search query');
+        tooLarge(req, res, 'Search query');
         return;
       }
 
@@ -1031,6 +1257,7 @@ async function startServer() {
       }
 
       const ai = getGeminiClient();
+      if (!chargeDailyBudget(req, res)) return;
       const searchPrompt = [
         `Find up to 6 real, high-quality YouTube videos for this topic.`,
         `Topic: ${safeQuery}`,
@@ -1040,17 +1267,21 @@ async function startServer() {
         .filter(Boolean)
         .join('\n');
 
-      const interaction = await ai.interactions.create({
-        model: MODEL_FAST,
-        input: searchPrompt,
-        tools: [{ type: 'google_search' }],
-        generation_config: { thinking_level: 'low' },
-        store: false,
-      });
+      const interaction = await ai.interactions.create(
+        {
+          model: MODEL_FAST,
+          input: searchPrompt,
+          tools: [{ type: 'google_search' }],
+          generation_config: { thinking_level: 'low', max_output_tokens: 1024 },
+          store: false,
+        },
+        { signal: ctx.signal, timeout_ms: AI_TIMEOUT_MS }
+      );
 
       const steps = (interaction.steps ?? []) as InteractionStep[];
       const citations = extractCitations(steps);
-      const rawText = interaction.output_text ?? '';
+      // Cap provider text before regex scanning for video links.
+      const rawText = (interaction.output_text ?? '').slice(0, 50000);
 
       const candidateIds: string[] = [];
       const seen = new Set<string>();
@@ -1075,20 +1306,26 @@ async function startServer() {
         return;
       }
 
+      if (ctx.clientGone) return;
       const rawResults = await Promise.all(topIds.map((id) => fetchYouTubeMeta(id, 5000)));
       const verified = rawResults.filter((r): r is CachedMeta => r !== null);
       if (verified.length > 0) {
         setBounded(searchCache, cacheKey, verified, 15 * 60 * 1000, 80);
       }
 
+      if (ctx.clientGone) return;
       res.json({ results: verified });
     } catch (err) {
-      res.status(getErrorStatus(err)).json({ error: formatErrorMessage(err), ...(getErrorCode(err) ? { code: getErrorCode(err) } : {}) });
+      sendProviderError(req, res, err, ctx);
+    } finally {
+      ctx.dispose();
     }
   });
 
   // 3. YouTube AI Analyzer (URL Context + Google Search + structured study pack)
   app.post('/api/youtube/analyze', async (req: Request, res: Response) => {
+    // Two sequential provider calls: deadline covers both.
+    const ctx = createProviderContext(req, res, AI_TIMEOUT_MS * 2 + 10000);
     try {
       const { url, title, author, subject, chapter, transcriptOrNotes } = req.body ?? {};
       if (
@@ -1098,12 +1335,12 @@ async function startServer() {
           (v) => typeof v === 'string' && v.length > 300
         )
       ) {
-        tooLarge(res, 'Analysis input');
+        tooLarge(req, res, 'Analysis input');
         return;
       }
       const videoId = typeof url === 'string' ? extractYouTubeVideoId(url) : null;
       if (!videoId) {
-        res.status(400).json({ error: 'Please provide a valid YouTube URL.' });
+        sendError(res, 400, 'Please provide a valid YouTube URL.', 'VALIDATION_ERROR', req);
         return;
       }
 
@@ -1115,6 +1352,7 @@ async function startServer() {
       const hasNotes =
         typeof transcriptOrNotes === 'string' && transcriptOrNotes.trim().length > 20;
       const ai = getGeminiClient();
+      if (!chargeDailyBudget(req, res)) return;
 
       // Step 1: Gather video context (via user transcript if given, or URL context + search grounding)
       let researchNotes = '';
@@ -1123,26 +1361,31 @@ async function startServer() {
       if (hasNotes) {
         researchNotes = redactSensitiveText(transcriptOrNotes.trim()).slice(0, 24000);
       } else {
-        const lookup = await ai.interactions.create({
-          model: MODEL_FAST,
-          input: [
-            `Inspect this YouTube video and summarize its real topic, core concepts, formulas/frameworks, and practical takeaways.`,
+        const lookup = await ai.interactions.create(
+          {
+            model: MODEL_FAST,
+            input: [
+              `Inspect this YouTube video and summarize its real topic, core concepts, formulas/frameworks, and practical takeaways.`,
             `URL: ${canonicalUrl}`,
-            safeTitle ? `Video Title: ${safeTitle}` : '',
-            safeAuthor ? `Channel: ${safeAuthor}` : '',
-            safeSubject ? `Subject: ${safeSubject}` : '',
-            safeChapter ? `Chapter/Focus: ${safeChapter}` : '',
-            `Be honest if full transcript text cannot be accessed directly—stick to verified facts from the page and search results.`,
-          ]
-            .filter(Boolean)
-            .join('\n'),
-          tools: [{ type: 'url_context' }, { type: 'google_search' }],
-          store: false,
-        });
-        researchNotes = redactSensitiveText((lookup.output_text ?? '').trim());
+              safeTitle ? `Video Title: ${safeTitle}` : '',
+              safeAuthor ? `Channel: ${safeAuthor}` : '',
+              safeSubject ? `Subject: ${safeSubject}` : '',
+              safeChapter ? `Chapter/Focus: ${safeChapter}` : '',
+              `Be honest if full transcript text cannot be accessed directly—stick to verified facts from the page and search results.`,
+            ]
+              .filter(Boolean)
+              .join('\n'),
+            tools: [{ type: 'url_context' }, { type: 'google_search' }],
+            generation_config: { thinking_level: 'low', max_output_tokens: 2048 },
+            store: false,
+          },
+          { signal: ctx.signal, timeout_ms: AI_TIMEOUT_MS }
+        );
+        researchNotes = redactSensitiveText((lookup.output_text ?? '').trim()).slice(0, 24000);
         citations = extractCitations(lookup.steps as InteractionStep[] | undefined);
       }
 
+      if (ctx.signal.aborted) throw new Error('AI request cancelled.');
       // Step 2: Distill into clean structured JSON for the Study OS + NotebookLM
       const structured = await ai.interactions.create({
         model: MODEL_FAST,
@@ -1157,7 +1400,7 @@ async function startServer() {
         ].join('\n\n'),
         system_instruction:
           'You create crisp, student-friendly study packs from video lectures and tutorials. Never fabricate timestamps or quotes that are not in the source material. Keep everything easy to scan and accurate.',
-        generation_config: { thinking_level: 'low' },
+        generation_config: { thinking_level: 'low', max_output_tokens: 6144 },
         store: false,
         response_format: {
           type: 'text',
@@ -1202,7 +1445,7 @@ async function startServer() {
             required: ['summary', 'keyConcepts', 'actionPlan', 'notebookNotes', 'flashcards'],
           },
         },
-      });
+      }, { signal: ctx.signal, timeout_ms: AI_TIMEOUT_MS });
 
       const parsed = safeJsonParse<{
         summary?: string;
@@ -1217,36 +1460,48 @@ async function startServer() {
         }>;
       }>(structured.output_text, {});
 
+      if (ctx.clientGone) return;
       res.json({
-        summary: parsed.summary || researchNotes.slice(0, 500) || 'Analysis complete.',
-        keyConcepts: Array.isArray(parsed.keyConcepts) ? parsed.keyConcepts.slice(0, 8) : [],
-        actionPlan: Array.isArray(parsed.actionPlan) ? parsed.actionPlan.slice(0, 5) : [],
-        notebookNotes: parsed.notebookNotes || researchNotes || '',
-        flashcards: Array.isArray(parsed.flashcards) ? parsed.flashcards.slice(0, 6) : [],
+        summary:
+          capProviderText(parsed.summary, 2000) ||
+          researchNotes.slice(0, 500) ||
+          'Analysis complete.',
+        keyConcepts: capProviderStringArray(parsed.keyConcepts, 8, 300),
+        actionPlan: capProviderStringArray(parsed.actionPlan, 5, 300),
+        notebookNotes: capProviderText(parsed.notebookNotes, 24000) || researchNotes || '',
+        flashcards: capProviderFlashcards(parsed.flashcards, 6),
         citations,
         usedTranscript: hasNotes,
       });
     } catch (err) {
-      res.status(getErrorStatus(err)).json({ error: formatErrorMessage(err), ...(getErrorCode(err) ? { code: getErrorCode(err) } : {}) });
+      sendProviderError(req, res, err, ctx);
+    } finally {
+      ctx.dispose();
     }
   });
 
   // 4. Parse pasted Google NotebookLM output into Grill Me flashcards & roadmap tasks
   app.post('/api/notebooklm/parse', async (req: Request, res: Response) => {
+    const ctx = createProviderContext(req, res, AI_TIMEOUT_MS + 10000);
     try {
       const { text, defaultSubject, defaultChapter } = req.body ?? {};
       if (typeof text !== 'string' || text.trim().length < 20) {
-        res.status(400).json({
-          error: 'Paste at least a short snippet from your NotebookLM study guide, quiz, or briefing doc.',
-        });
+        sendError(
+          res,
+          400,
+          'Paste at least a short snippet from your NotebookLM study guide, quiz, or briefing doc.',
+          'VALIDATION_ERROR',
+          req
+        );
         return;
       }
       if (text.length > 60000) {
-        tooLarge(res, 'Pasted text');
+        tooLarge(req, res, 'Pasted text');
         return;
       }
 
       const ai = getGeminiClient();
+      if (!chargeDailyBudget(req, res)) return;
       const interaction = await ai.interactions.create({
         model: MODEL_FAST,
         input: [
@@ -1257,7 +1512,7 @@ async function startServer() {
         ].join('\n\n'),
         system_instruction:
           'Turn pasted NotebookLM notes, FAQs, or study guides into concise active-recall flashcards and short roadmap tasks. Keep answers accurate to the pasted text.',
-        generation_config: { thinking_level: 'low' },
+        generation_config: { thinking_level: 'low', max_output_tokens: 3072 },
         store: false,
         response_format: {
           type: 'text',
@@ -1306,7 +1561,7 @@ async function startServer() {
             required: ['takeaways', 'flashcards', 'tasks'],
           },
         },
-      });
+      }, { signal: ctx.signal, timeout_ms: AI_TIMEOUT_MS });
 
       const parsed = safeJsonParse<{
         takeaways?: string[];
@@ -1325,28 +1580,50 @@ async function startServer() {
         }>;
       }>(interaction.output_text, {});
 
+      if (ctx.clientGone) return;
+      const validTaskStatuses = new Set(['Needs Practice', 'Priority Pending', 'Backlog']);
       res.json({
-        takeaways: Array.isArray(parsed.takeaways) ? parsed.takeaways : [],
-        flashcards: Array.isArray(parsed.flashcards) ? parsed.flashcards : [],
-        tasks: Array.isArray(parsed.tasks) ? parsed.tasks : [],
+        takeaways: capProviderStringArray(parsed.takeaways, 8, 300),
+        flashcards: capProviderFlashcards(parsed.flashcards, 6),
+        tasks: (Array.isArray(parsed.tasks) ? parsed.tasks : [])
+          .filter(
+            (task): task is { title: string; subject: string; status?: 'Needs Practice' | 'Priority Pending' | 'Backlog' } =>
+              Boolean(task) && typeof task.title === 'string' && task.title.trim().length > 0
+          )
+          .slice(0, 4)
+          .map((task) => ({
+            title: capProviderText(task.title, 180),
+            subject: capProviderText(task.subject, 100) || 'General',
+            status:
+              task.status && validTaskStatuses.has(task.status)
+                ? task.status
+                : ('Needs Practice' as const),
+          })),
       });
     } catch (err) {
-      res.status(getErrorStatus(err)).json({ error: formatErrorMessage(err), ...(getErrorCode(err) ? { code: getErrorCode(err) } : {}) });
+      sendProviderError(req, res, err, ctx);
+    } finally {
+      ctx.dispose();
     }
   });
 
   // 5. Smart AI Importer: extract full execution plans (meta, budget, recharge dates, habits, chapters w/ units, weekly roadmap, dated tasks, goals & milestones)
   app.post('/api/ai/import-plan', async (req: Request, res: Response) => {
+    const ctx = createProviderContext(req, res, AI_TIMEOUT_MS + 10000);
     try {
       const { text, defaultSubjects, todayDate } = req.body ?? {};
       if (typeof text !== 'string' || text.trim().length < 5) {
-        res.status(400).json({
-          error: 'Paste a roadmap, syllabus, monthly plan, or list of daily, weekly, or monthly goals.',
-        });
+        sendError(
+          res,
+          400,
+          'Paste a roadmap, syllabus, monthly plan, or list of daily, weekly, or monthly goals.',
+          'VALIDATION_ERROR',
+          req
+        );
         return;
       }
       if (text.length > 80000) {
-        tooLarge(res, 'Plan text');
+        tooLarge(req, res, 'Plan text');
         return;
       }
 
@@ -1365,6 +1642,7 @@ async function startServer() {
           : new Date().toISOString().slice(0, 10);
 
       const ai = getGeminiClient();
+      if (!chargeDailyBudget(req, res)) return;
       const interaction = await ai.interactions.create({
         model: MODEL_FAST,
         input: [
@@ -1388,7 +1666,7 @@ async function startServer() {
           .join('\n\n'),
         system_instruction:
           'You convert raw monthly/weekly/daily plans, syllabi, habit rules, and sprint schedules into clean, accurate structured JSON for Productive Registry. Never fabricate items that are not in the text.',
-        generation_config: { thinking_level: 'low' },
+        generation_config: { thinking_level: 'low', max_output_tokens: 8192 },
         store: false,
         response_format: {
           type: 'text',
@@ -1530,7 +1808,7 @@ async function startServer() {
             required: ['summary', 'chapters', 'goals', 'milestones'],
           },
         },
-      });
+      }, { signal: ctx.signal, timeout_ms: AI_TIMEOUT_MS });
 
       const isDate = (v: unknown): v is string =>
         typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v);
@@ -1703,13 +1981,13 @@ async function startServer() {
         milestones.length > 0 ? `${milestones.length} milestones` : null,
       ].filter(Boolean);
 
+      if (ctx.clientGone) return;
       res.json({
         summary:
-          typeof parsed.summary === 'string' && parsed.summary.trim()
-            ? parsed.summary.trim()
-            : countsSummary.length > 0
-              ? `Extracted ${countsSummary.join(', ')}.`
-              : 'No structured items found.',
+          capProviderText(parsed.summary, 1000) ||
+          (countsSummary.length > 0
+            ? `Extracted ${countsSummary.join(', ')}.`
+            : 'No structured items found.'),
         planMeta: hasMeta ? planMeta : undefined,
         budgetPlan,
         rechargeDates,
@@ -1721,26 +1999,30 @@ async function startServer() {
         milestones,
       });
     } catch (err) {
-      res.status(getErrorStatus(err)).json({ error: formatErrorMessage(err), ...(getErrorCode(err) ? { code: getErrorCode(err) } : {}) });
+      sendProviderError(req, res, err, ctx);
+    } finally {
+      ctx.dispose();
     }
   });
 
   // 6. One-Click AI Catch-Up & Pace Assessment
   app.post('/api/ai/catchup', async (req: Request, res: Response) => {
+    const ctx = createProviderContext(req, res, AI_TIMEOUT_MS + 10000);
     try {
       const { snapshot } = req.body ?? {};
       if (!snapshot || typeof snapshot !== 'object' || Array.isArray(snapshot)) {
-        res.status(400).json({ error: 'Workspace snapshot is required for catch-up analysis.' });
+        sendError(res, 400, 'Workspace snapshot is required for catch-up analysis.', 'VALIDATION_ERROR', req);
         return;
       }
 
       const snapshotJson = JSON.stringify(snapshot);
       if (snapshotJson.length > 64000) {
-        tooLarge(res, 'Workspace snapshot');
+        tooLarge(req, res, 'Workspace snapshot');
         return;
       }
       const compactJson = JSON.stringify(sanitizeForProvider(snapshot)).slice(0, 16000);
       const ai = getGeminiClient();
+      if (!chargeDailyBudget(req, res)) return;
 
       const interaction = await ai.interactions.create({
         model: MODEL_FAST,
@@ -1754,7 +2036,7 @@ async function startServer() {
         ].join('\n\n'),
         system_instruction:
           'You are an executive study & productivity pace coach inside Productive Registry. Deliver sharp, calm, accurate catch-up summaries and pace verdicts strictly grounded in the provided JSON metrics.',
-        generation_config: { thinking_level: 'low' },
+        generation_config: { thinking_level: 'low', max_output_tokens: 1536 },
         store: false,
         response_format: {
           type: 'text',
@@ -1809,7 +2091,7 @@ async function startServer() {
             ],
           },
         },
-      });
+      }, { signal: ctx.signal, timeout_ms: AI_TIMEOUT_MS });
 
       const parsed = safeJsonParse<{
         paceStatus?: string;
@@ -1840,6 +2122,7 @@ async function startServer() {
         ? Math.max(0, Math.min(100, Math.round(scoreRaw)))
         : 50;
 
+      if (ctx.clientGone) return;
       res.json({
         paceStatus,
         paceLabel:
@@ -1847,27 +2130,24 @@ async function startServer() {
             ? parsed.paceLabel.trim().slice(0, 32)
             : paceLabelMap[paceStatus],
         paceScore,
-        headline:
-          typeof parsed.headline === 'string' && parsed.headline.trim()
-            ? parsed.headline.trim()
-            : 'Catch-up check complete.',
-        whereYouAreNow:
-          typeof parsed.whereYouAreNow === 'string' && parsed.whereYouAreNow.trim()
-            ? parsed.whereYouAreNow.trim()
-            : 'Review your active roadmap and remaining goals below.',
-        paceReason:
-          typeof parsed.paceReason === 'string' && parsed.paceReason.trim()
-            ? parsed.paceReason.trim()
-            : 'Based on your logged hours, roadmap progress, and goal completion.',
-        nextMoves: Array.isArray(parsed.nextMoves)
-          ? parsed.nextMoves.filter((x): x is string => typeof x === 'string' && x.trim().length > 0).slice(0, 4)
-          : [],
-        riskAlerts: Array.isArray(parsed.riskAlerts)
-          ? parsed.riskAlerts.filter((x): x is string => typeof x === 'string' && x.trim().length > 0).slice(0, 3)
-          : [],
+        headline: capProviderText(parsed.headline, 300, 'Catch-up check complete.'),
+        whereYouAreNow: capProviderText(
+          parsed.whereYouAreNow,
+          2000,
+          'Review your active roadmap and remaining goals below.'
+        ),
+        paceReason: capProviderText(
+          parsed.paceReason,
+          1000,
+          'Based on your logged hours, roadmap progress, and goal completion.'
+        ),
+        nextMoves: capProviderStringArray(parsed.nextMoves, 4, 300),
+        riskAlerts: capProviderStringArray(parsed.riskAlerts, 3, 300),
       });
     } catch (err) {
-      res.status(getErrorStatus(err)).json({ error: formatErrorMessage(err), ...(getErrorCode(err) ? { code: getErrorCode(err) } : {}) });
+      sendProviderError(req, res, err, ctx);
+    } finally {
+      ctx.dispose();
     }
   });
 
@@ -1887,10 +2167,10 @@ async function startServer() {
     const allowedMethod = knownApiPaths.get(`${req.baseUrl}${req.path}`);
     if (allowedMethod && req.method !== allowedMethod) {
       res.setHeader('Allow', `${allowedMethod}, OPTIONS`);
-      res.status(405).json({ error: 'Method not allowed.' });
+      sendError(res, 405, 'Method not allowed.', 'METHOD_NOT_ALLOWED', req);
       return;
     }
-    res.status(404).json({ error: 'API route not found.' });
+    sendError(res, 404, 'API route not found.', 'NOT_FOUND', req);
   });
 
   if (IS_PROD) {
@@ -1901,6 +2181,7 @@ async function startServer() {
       // manifest, theme-init.js, favicon) is unhashed and must
       // revalidate so deploys take effect immediately.
       app.use(
+        staticRateLimit,
         express.static(distDir, {
           index: false,
           fallthrough: true,
@@ -1917,7 +2198,7 @@ async function startServer() {
       // SPA fallback: only extensionless page navigations get the shell.
       // Missing assets/files (anything with an extension) and non-HTML
       // requests get a JSON 404 instead of HTML masquerading as JS/CSS.
-      app.get('*', (req: Request, res: Response) => {
+      app.get('*', spaRateLimit, (req: Request, res: Response) => {
         const accept = String(req.headers.accept || '');
         const wantsHtml =
           accept === '' || accept.includes('text/html') || accept.includes('*/*');
@@ -1928,14 +2209,14 @@ async function startServer() {
           path.posix.extname(req.path) !== '' ||
           !wantsHtml
         ) {
-          res.status(404).json({ error: 'Not found.' });
+          sendError(res, 404, 'Not found.', 'NOT_FOUND', req);
           return;
         }
         res.setHeader('Cache-Control', 'no-cache');
         res.sendFile(path.join(distDir, 'index.html'));
       });
-      app.use((_req: Request, res: Response) => {
-        res.status(404).json({ error: 'Not found.' });
+      app.use(spaRateLimit, (req: Request, res: Response) => {
+        sendError(res, 404, 'Not found.', 'NOT_FOUND', req);
       });
     }
   } else {
@@ -1952,7 +2233,7 @@ async function startServer() {
   app.use(
     (
       err: Error,
-      _req: Request,
+      req: Request,
       res: Response,
       next: (err?: unknown) => void
     ) => {
@@ -1961,7 +2242,7 @@ async function startServer() {
         next(err);
         return;
       }
-      res.status(500).json({ error: 'Something went wrong. Please try again.' });
+      sendError(res, 500, 'Something went wrong. Please try again.', 'INTERNAL_ERROR', req);
     }
   );
 

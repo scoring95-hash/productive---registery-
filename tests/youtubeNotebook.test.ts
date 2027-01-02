@@ -6,6 +6,8 @@ import {
   extractTimestampsFromNotes,
   parseYouTubeUrl,
   tryParseTimestampToSeconds,
+  validateYouTubeEmbedUrl,
+  validateYouTubeThumbnailUrl,
   youtubeLogDurationMin,
 } from '../src/utils/youtube';
 import {
@@ -53,6 +55,98 @@ test('embed URL validates ids and clamps start position', () => {
     /youtube-nocookie\.com\/embed\/dQw4w9WgXcQ/
   );
   assert.doesNotMatch(buildYouTubeEmbedUrl('dQw4w9WgXcQ', undefined, -10) ?? '', /start=/);
+});
+
+test('embed URL is re-validated at the iframe sink (CodeQL DOM text as HTML)', () => {
+  // Valid embeds are rebuilt from validated parts only.
+  assert.equal(
+    validateYouTubeEmbedUrl(
+      'https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ?rel=0&start=90&autoplay=1'
+    ),
+    'https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ?rel=0&modestbranding=1&start=90&autoplay=1'
+  );
+  assert.match(
+    validateYouTubeEmbedUrl('https://www.youtube.com/embed/dQw4w9WgXcQ') ?? '',
+    /^https:\/\/www\.youtube\.com\/embed\/dQw4w9WgXcQ\?/
+  );
+  assert.match(
+    validateYouTubeEmbedUrl(
+      'https://www.youtube-nocookie.com/embed/videoseries?list=PL1234567890abcdef'
+    ) ?? '',
+    /embed\/videoseries\?.*list=PL1234567890abcdef/
+  );
+  // Untrusted params never survive the rebuild.
+  const rebuilt = validateYouTubeEmbedUrl(
+    'https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ?rel=1&evil=%3Cscript%3E&start=abc'
+  );
+  assert.doesNotMatch(rebuilt ?? '', /evil|script|start=/);
+  // Everything else renders no player.
+  for (const bad of [
+    'javascript:alert(1)',
+    'data:text/html,<script>alert(1)</script>',
+    'http://www.youtube-nocookie.com/embed/dQw4w9WgXcQ',
+    'https://evil.example/embed/dQw4w9WgXcQ',
+    'https://www.youtube.com.evil.example/embed/dQw4w9WgXcQ',
+    'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
+    'https://www.youtube.com/embed/short',
+    'https://user:pass@www.youtube.com/embed/dQw4w9WgXcQ',
+    'https://www.youtube.com:8443/embed/dQw4w9WgXcQ',
+    'https://www.youtube-nocookie.com/embed/videoseries',
+    '',
+    null,
+    undefined,
+    42,
+    `https://www.youtube.com/embed/dQw4w9WgXcQ?x=${'a'.repeat(3000)}`,
+  ]) {
+    assert.equal(validateYouTubeEmbedUrl(bad), null, String(bad).slice(0, 60));
+  }
+  // The component actually uses the validated value at the sink.
+  const tab = read('src/components/ai/YouTubeStudioTab.tsx');
+  assert.match(tab, /const safeEmbedUrl = useMemo\(\(\) => validateYouTubeEmbedUrl\(embedUrl\)/);
+  assert.match(tab, /src=\{safeEmbedUrl\}/);
+  assert.doesNotMatch(tab, /src=\{embedUrl\}/);
+});
+
+test('thumbnail URL is re-validated at the img sink (CodeQL #4)', () => {
+  assert.equal(
+    validateYouTubeThumbnailUrl(
+      'https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg?sqp=abc',
+      'dQw4w9WgXcQ'
+    ),
+    'https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg'
+  );
+  const placeholder = validateYouTubeThumbnailUrl('javascript:alert(1)');
+  assert.match(placeholder, /^data:image\/svg\+xml/);
+  for (const bad of [
+    'javascript:alert(1)',
+    'data:image/svg+xml,<svg onload=alert(1)>',
+    'http://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg',
+    'https://i.ytimg.com.evil.example/vi/dQw4w9WgXcQ/hqdefault.jpg',
+    'https://evil.example/vi/dQw4w9WgXcQ/hqdefault.jpg',
+    'https://i.ytimg.com/vi/dQw4w9WgXcQ/evil.svg',
+    'https://user:pass@i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg',
+    '',
+    null,
+    undefined,
+  ]) {
+    // Falls back to the canonical thumbnail for the known video.
+    assert.equal(
+      validateYouTubeThumbnailUrl(bad, 'dQw4w9WgXcQ'),
+      'https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg',
+      String(bad)
+    );
+  }
+  // A thumbnail for a different video than the saved entry is rejected.
+  assert.equal(
+    validateYouTubeThumbnailUrl(
+      'https://i.ytimg.com/vi/AAAAAAAAAAA/hqdefault.jpg',
+      'dQw4w9WgXcQ'
+    ),
+    'https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg'
+  );
+  const tab = read('src/components/ai/YouTubeStudioTab.tsx');
+  assert.match(tab, /src=\{validateYouTubeThumbnailUrl\(vid\.thumbnailUrl, vid\.videoId\)\}/);
+  assert.doesNotMatch(tab, /src=\{vid\.thumbnailUrl\}/);
 });
 
 test('timestamp cues skip invalid clock components', () => {
@@ -192,4 +286,16 @@ test('notebook empty states, checked clarity, and export readiness', () => {
   assert.match(notebook, /not the checked sources in the Notebook studio/);
   assert.match(notebook, /disabled=\{!exportReady\}/);
   assert.match(notebook, /Last exported/);
+});
+
+test('notebook segmented controls and Ask form expose accessible state and labels', () => {
+  const notebook = read('src/components/ai/NotebookLMTab.tsx');
+  assert.match(notebook, /aria-pressed=\{viewMode === 'studio'\}/);
+  assert.match(notebook, /aria-pressed=\{mobilePane === pane\.id\}/);
+  assert.match(notebook, /aria-pressed=\{dockTab === t\.id\}/);
+  assert.match(notebook, /htmlFor="notebook-ask-input"/);
+  assert.match(notebook, /aria-describedby="notebook-ask-destination"/);
+  assert.match(notebook, /aria-label="Send question"/);
+  assert.match(notebook, /aria-label="Search notes and sources"/);
+  assert.match(notebook, /setMobilePane\('sources'\)/);
 });

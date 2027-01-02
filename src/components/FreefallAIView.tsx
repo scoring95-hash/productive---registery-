@@ -235,7 +235,7 @@ export function FreefallAIView() {
           </div>
           <p className="pr-ai-mode-help max-w-md text-xs leading-relaxed text-ink-muted lg:text-right">
             {mode === 'chat'
-              ? 'Built-in central manager: plan, review, quiz, log, and rebalance. Changes preview first. You confirm.'
+              ? 'Built-in central manager: plan · log · review · quiz · rebalance.'
               : mode === 'youtube'
                 ? 'More tools: turn videos into notes and recall cards.'
                 : mode === 'notebooklm'
@@ -247,7 +247,32 @@ export function FreefallAIView() {
 
       <Suspense
         fallback={
-          <div aria-busy="true" className="pr-panel flex h-44 items-center justify-center bg-surface-muted/50 px-6 text-center text-sm text-ink-muted">Loading this section…</div>
+          <div
+            role="status"
+            aria-busy="true"
+            aria-label={`Loading ${tabs.find((tab) => tab.id === mode)?.label ?? 'Assistant'}…`}
+            className="pr-panel space-y-4 p-4 sm:p-6"
+          >
+            <span className="sr-only">
+              Loading {tabs.find((tab) => tab.id === mode)?.label ?? 'Assistant'}…
+            </span>
+            <div aria-hidden="true" className="animate-pulse space-y-4">
+              <div className="h-5 w-40 max-w-full rounded-full bg-surface-muted" />
+              <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
+                <div className="space-y-2.5 lg:col-span-3">
+                  <div className="h-11 rounded-2xl bg-surface-muted/80" />
+                  <div className="h-11 rounded-2xl bg-surface-muted/60" />
+                  <div className="h-11 rounded-2xl bg-surface-muted/40" />
+                </div>
+                <div className="space-y-3 lg:col-span-9">
+                  <div className="h-24 rounded-2xl bg-surface-muted/70" />
+                  <div className="h-4 w-3/4 rounded-full bg-surface-muted/60" />
+                  <div className="h-4 w-1/2 rounded-full bg-surface-muted/50" />
+                  <div className="h-12 rounded-2xl bg-surface-muted/60" />
+                </div>
+              </div>
+            </div>
+          </div>
         }
       >
       <div

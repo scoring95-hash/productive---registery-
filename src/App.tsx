@@ -68,12 +68,41 @@ const CommandPalette = lazy(() =>
   import('./components/CommandPalette').then((m) => ({ default: m.CommandPalette }))
 );
 
-function ViewLoading() {
+const VIEW_LABELS: Record<NavTab, string> = {
+  overview: 'Overview',
+  today: 'Today',
+  syllabus: 'Roadmap',
+  tests: 'Tests & Log',
+  grill: 'Recall',
+  ai: 'Personal Assistant',
+  customize: 'Customize',
+};
+
+function ViewLoading({ label = 'workspace' }: { label?: string }) {
+  const loadingLabel = `Loading ${label}…`;
   return (
-    <div aria-busy="true" aria-label="Loading" className="pr-ios-loading space-y-4">
-      <div className="pr-panel h-28 animate-pulse bg-surface-muted/60" />
-      <div className="pr-panel h-44 animate-pulse bg-surface-muted/40" />
-      <span className="sr-only">Loading…</span>
+    <div aria-busy="true" aria-label={loadingLabel} className="pr-ios-loading space-y-4">
+      <p role="status" className="text-sm font-medium text-ink-muted">
+        {loadingLabel}
+      </p>
+      <div aria-hidden="true" className="pr-panel h-28 animate-pulse bg-surface-muted/60" />
+      <div aria-hidden="true" className="pr-panel h-44 animate-pulse bg-surface-muted/40" />
+    </div>
+  );
+}
+
+function OverlayLoading({ label }: { label: string }) {
+  const loadingLabel = `Loading ${label}…`;
+  return (
+    <div className="pr-modal-loading" aria-busy="true" aria-label={loadingLabel}>
+      <div className="pr-modal-loading-sheet pr-panel" role="status">
+        <p className="text-sm font-semibold text-ink">{loadingLabel}</p>
+        <div aria-hidden="true" className="mt-4 space-y-3">
+          <div className="h-4 w-2/3 animate-pulse rounded-full bg-surface-muted" />
+          <div className="h-24 animate-pulse rounded-2xl bg-surface-muted/70" />
+          <div className="h-11 animate-pulse rounded-full bg-surface-muted/50" />
+        </div>
+      </div>
     </div>
   );
 }
@@ -495,7 +524,7 @@ function StudyShell() {
         >
           {/* Keyed by tab so a crashed view does not block the others. */}
           <AppErrorBoundary key={activeTab}>
-            <Suspense fallback={<ViewLoading />}>
+            <Suspense fallback={<ViewLoading label={VIEW_LABELS[activeTab] ?? 'workspace'} />}>
               {activeTab === 'overview' && <OverviewView />}
               {activeTab === 'today' && <TodayView />}
               {activeTab === 'syllabus' && <SyllabusRoadmapView />}
@@ -515,9 +544,13 @@ function StudyShell() {
         </footer>
       </div>
 
-      <Suspense fallback={null}>
+      <Suspense fallback={<OverlayLoading label="Quick Log" />}>
         {quickLogOpen && <QuickLogModal />}
+      </Suspense>
+      <Suspense fallback={<OverlayLoading label="Plan Import" />}>
         {planImportOpen && <AiPlanImportModal />}
+      </Suspense>
+      <Suspense fallback={<OverlayLoading label="Quick Assistant" />}>
         {quickAiOpen && (
           <FreefallQuickModal
             open={quickAiOpen}
@@ -534,6 +567,8 @@ function StudyShell() {
             }}
           />
         )}
+      </Suspense>
+      <Suspense fallback={<OverlayLoading label="Search" />}>
         {commandOpen && (
           <CommandPalette
             open={commandOpen}
@@ -547,7 +582,7 @@ function StudyShell() {
         )}
       </Suspense>
       {!quickAiOpen && !commandOpen && <FloatingQuickActions />}
-      <Suspense fallback={null}>
+      <Suspense fallback={<OverlayLoading label="Focus Mode" />}>
         {focusModeOpen && <FocusModeOverlay />}
       </Suspense>
       <Toast />

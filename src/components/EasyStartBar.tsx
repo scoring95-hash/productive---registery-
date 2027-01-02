@@ -56,8 +56,15 @@ export function EasyStartBar() {
     ? nextBlock.title.split('·')[0]?.trim() || 'your next block'
     : 'your next block';
   const hour = new Date().getHours();
+  const isLateNight = hour < 5;
   const greeting =
-    hour < 12 ? 'Good morning' : hour < 17 ? 'Good afternoon' : 'Good evening';
+    hour < 5
+      ? 'Still up'
+      : hour < 12
+        ? 'Good morning'
+        : hour < 17
+          ? 'Good afternoon'
+          : 'Good evening';
 
   const startBlock = (twoMinutesOnly: boolean) => {
     if (timer) {
@@ -87,14 +94,16 @@ export function EasyStartBar() {
         <div className="min-w-0">
           <p className="pr-easy-eyebrow">
             <Feather className="h-3.5 w-3.5" aria-hidden="true" />{' '}
-            {greeting} — starting is the hard part
+            {greeting} — {isLateNight ? 'rest counts too' : 'starting is the hard part'}
           </p>
           <h2 className="pr-heading mt-1.5 text-[22px] font-semibold leading-tight sm:text-[26px]">
             {allBlocksDone
               ? 'All focus blocks done. Nicely finished.'
               : doneMin > 0
                 ? 'You already started. Keep the thread.'
-                : 'One tap. That is the whole decision.'}
+                : isLateNight
+                  ? 'Rest is a valid plan. Or one tiny step.'
+                  : 'One tap. That is the whole decision.'}
           </h2>
           <p className="pr-easy-muted mt-1 text-[13px] leading-relaxed">
             {allBlocksDone

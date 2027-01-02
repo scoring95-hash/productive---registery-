@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { ArrowRight, Check, Clock, Pencil, Plus, RotateCcw, Search, Trash2, X } from 'lucide-react';
+import { AlertTriangle, ArrowRight, CalendarClock, Check, Clock, ListChecks, Pencil, Plus, RotateCcw, Search, Trash2, X } from 'lucide-react';
 import {
   CardAccent,
   ChapterPlanGroup,
@@ -13,9 +13,11 @@ import {
   computeDayTotals,
   daysBetween,
   formatMinutesAsClock,
+  formatReadableDate,
   getExecutionBlocks,
   getTodayKey,
 } from '../utils/storage';
+import { buildExamReadiness } from '../utils/weeklyReview';
 import { LocalAiStrip } from './LocalAiStrip';
 import { AssistantActionBar } from './AssistantActionBar';
 import { getAssistantPageContext } from '../utils/assistantContext';
@@ -305,6 +307,36 @@ export function SyllabusRoadmapView() {
     });
   }, [state.chapters]);
 
+  // Exam countdown + syllabus risk + revision priority, all derived from
+  // recorded exam/test dates, chapter statuses, and due reviews/errors.
+  const examReadiness = useMemo(
+    () => buildExamReadiness(state, todayKey),
+    [state, todayKey]
+  );
+  const nearestExam = examReadiness.nearest;
+  const countdownHeadline = !nearestExam
+    ? null
+    : nearestExam.daysLeft === 0
+      ? 'Today'
+      : nearestExam.daysLeft === 1
+        ? 'Tomorrow'
+        : `${nearestExam.daysLeft} days`;
+  const countdownTone = !nearestExam
+    ? 'text-ink'
+    : nearestExam.daysLeft <= 7
+      ? 'text-alert'
+      : nearestExam.daysLeft <= 21
+        ? 'text-boards'
+        : 'text-primary';
+
+  const focusChapterInLedger = (title: string, subject: string) => {
+    setSubjectFilter(ws.subjects.includes(subject) ? subject : 'All');
+    setClassFilter('all');
+    setStatusFilter('All');
+    setPlanGroupFilter('All');
+    setSearchQuery(title);
+  };
+
   const weeklyPlanMetrics = useMemo(() => {
     return (state.weeklyPlans ?? []).map((wk) => {
       const token = wk.label.split(/[\s(]/)[0]?.trim().toLowerCase() || '';
@@ -432,6 +464,201 @@ export function SyllabusRoadmapView() {
           }
         />
       )}
+
+      {/* Exam countdown, chapters at risk, revision priority */}
+      <section aria-label="Exam readiness" className="pr-panel p-4 space-y-4 sm:p-5">
+        {nearestExam ? (
+          <div className="grid grid-cols-1 gap-5 lg:grid-cols-3">
+            <div className="min-w-0">
+              <p className="flex items-center gap-1.5 text-[11px] font-medium uppercase tracking-[0.07em] text-ink-muted">
+                <CalendarClock className="h-3.5 w-3.5" aria-hidden="true" />
+                Next {nearestExam.kind === 'exam' ? 'exam' : 'test'}
+              </p>
+              <p className={`mt-2 text-4xl font-bold tracking-tight tabular-nums ${countdownTone}`}>
+                {countdownHeadline}
+              </p>
+              <p className="mt-1 truncate text-sm font-semibold text-ink">
+                {nearestExam.label}
+              </p>
+              <p className="text-xs text-ink-secondary tabular-nums">
+                {formatReadableDate(nearestExam.date)}
+                {examReadiness.upcomingCount > 1
+                  ? ` · ${examReadiness.upcomingCount - 1} more upcoming`
+                  : ''}
+              </p>
+              {nearestExam.detail && (
+                <p className="mt-1 line-clamp-2 text-xs leading-relaxed text-ink-muted">
+                  {nearestExam.detail}
+                </p>
+              )}
+              <dl className="mt-4 grid grid-cols-3 gap-3 border-t border-line/70 pt-3 text-center sm:text-left">
+                <div className="min-w-0">
+                  <dt className="text-[11px] text-ink-muted">Pending</dt>
+                  <dd className="mt-0.5 text-base font-semibold tabular-nums text-ink">
+                    {examReadiness.pendingChapters}
+                    <span className="text-xs font-normal text-ink-muted">
+                      /{examReadiness.totalChapters}
+                    </span>
+                  </dd>
+                </div>
+                <div className="min-w-0">
+                  <dt className="text-[11px] text-ink-muted">Reviews due</dt>
+                  <dd className="mt-0.5 text-base font-semibold tabular-nums text-ink">
+                    {examReadiness.dueReviews}
+                  </dd>
+                </div>
+                <div className="min-w-0">
+                  <dt className="text-[11px] text-ink-muted">Open errors</dt>
+                  <dd className="mt-0.5 text-base font-semibold tabular-nums text-ink">
+                    {examReadiness.openErrors}
+                  </dd>
+                </div>
+              </dl>
+            </div>
+
+            <div className="min-w-0">
+              <h2 className="flex items-center gap-1.5 text-sm font-bold text-ink">
+                <AlertTriangle className="h-4 w-4 text-boards" aria-hidden="true" />
+                Chapters at risk
+              </h2>
+              <p className="mt-0.5 text-xs text-ink-muted">
+                Pending {ws.itemPlural} ranked by status, due reviews, and open errors.
+              </p>
+              {examReadiness.chaptersAtRisk.length === 0 ? (
+                <p className="mt-3 rounded-2xl bg-surface-muted/60 px-4 py-3 text-xs leading-relaxed text-ink-secondary">
+                  {examReadiness.totalChapters === 0
+                    ? `No ${ws.itemPlural} recorded yet. Add items in the ledger below and risk will be tracked here.`
+                    : `Nothing pending — every recorded ${ws.itemPlural.replace(/s$/, '')} is marked done. Protect the lead with revision.`}
+                </p>
+              ) : (
+                <ul className="mt-2 divide-y divide-line/60">
+                  {examReadiness.chaptersAtRisk.map((risk) => (
+                    <li key={risk.chapterId} className="flex items-center gap-2 py-1">
+                      <button
+                        type="button"
+                        onClick={() => focusChapterInLedger(risk.title, risk.subject)}
+                        aria-label={`Show ${risk.title} in the ledger`}
+                        className="min-h-[44px] min-w-0 flex-1 rounded-xl px-2 py-1.5 text-left transition-colors hover:bg-surface-muted/60 focus-visible:outline-2 focus-visible:outline-primary cursor-pointer"
+                      >
+                        <span className="block truncate text-sm font-medium text-ink">
+                          {risk.title}
+                        </span>
+                        <span className="block truncate text-xs text-ink-muted tabular-nums">
+                          {risk.subject} · {risk.reasons.join(' · ')}
+                        </span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleSendToToday(risk.title, risk.subject)}
+                        className="pr-btn-radius inline-flex min-h-[38px] shrink-0 items-center gap-1 border border-line bg-canvas px-2.5 text-xs font-medium text-ink-secondary transition-colors hover:border-primary hover:bg-primary hover:text-primary-ink focus-visible:outline-2 focus-visible:outline-primary cursor-pointer whitespace-nowrap"
+                      >
+                        {todayScheduledTitles.has(risk.title.trim().toLowerCase()) ? (
+                          <span>In Today</span>
+                        ) : (
+                          <>
+                            <ArrowRight className="h-3 w-3" aria-hidden="true" />
+                            <span>Today</span>
+                          </>
+                        )}
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+
+            <div className="min-w-0">
+              <h2 className="flex items-center gap-1.5 text-sm font-bold text-ink">
+                <ListChecks className="h-4 w-4 text-primary" aria-hidden="true" />
+                Revision priority
+              </h2>
+              <p className="mt-0.5 text-xs text-ink-muted">
+                Due reviews, open errors, and “needs practice” first.
+              </p>
+              {examReadiness.revisionPriorities.length === 0 ? (
+                <p className="mt-3 rounded-2xl bg-surface-muted/60 px-4 py-3 text-xs leading-relaxed text-ink-secondary">
+                  No due reviews, open errors, or practice flags right now. Keep
+                  moving through the pending {ws.itemPlural} above.
+                </p>
+              ) : (
+                <ul className="mt-2 divide-y divide-line/60">
+                  {examReadiness.revisionPriorities.map((item) => {
+                    const taskTitle = `Revise: ${item.title}`;
+                    return (
+                      <li
+                        key={`${item.subject}-${item.title}`}
+                        className="flex items-center gap-2 py-1"
+                      >
+                        <button
+                          type="button"
+                          onClick={() => focusChapterInLedger(item.title, item.subject)}
+                          aria-label={`Show ${item.title} in the ledger`}
+                          className="min-h-[44px] min-w-0 flex-1 rounded-xl px-2 py-1.5 text-left transition-colors hover:bg-surface-muted/60 focus-visible:outline-2 focus-visible:outline-primary cursor-pointer"
+                        >
+                          <span className="block truncate text-sm font-medium text-ink">
+                            {item.title}
+                          </span>
+                          <span className="block truncate text-xs text-ink-muted tabular-nums">
+                            {item.subject} · {item.reasons.join(' · ')}
+                          </span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleSendToToday(taskTitle, item.subject)}
+                          aria-label={`Add revision of ${item.title} to Today`}
+                          className="pr-btn-radius inline-flex min-h-[38px] shrink-0 items-center gap-1 border border-line bg-canvas px-2.5 text-xs font-medium text-ink-secondary transition-colors hover:border-primary hover:bg-primary hover:text-primary-ink focus-visible:outline-2 focus-visible:outline-primary cursor-pointer whitespace-nowrap"
+                        >
+                          {todayScheduledTitles.has(taskTitle.trim().toLowerCase()) ? (
+                            <span>In Today</span>
+                          ) : (
+                            <>
+                              <ArrowRight className="h-3 w-3" aria-hidden="true" />
+                              <span>Today</span>
+                            </>
+                          )}
+                        </button>
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+            </div>
+          </div>
+        ) : (
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <div className="min-w-0">
+              <h2 className="flex items-center gap-1.5 text-sm font-bold text-ink">
+                <CalendarClock className="h-4 w-4 text-primary" aria-hidden="true" />
+                Exam countdown
+              </h2>
+              <p className="mt-1 max-w-xl text-xs leading-relaxed text-ink-secondary">
+                No upcoming exam or test date is recorded yet, so there is no
+                honest countdown to show. Add an exam date in{' '}
+                {ws.navLabels.customize} or schedule a test in{' '}
+                {ws.navLabels.tests}, and the countdown, chapters at risk, and
+                revision priorities will be worked out from your real syllabus
+                and review data.
+              </p>
+            </div>
+            <div className="flex shrink-0 flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={() => setActiveTab('customize')}
+                className="pr-pill inline-flex min-h-[44px] items-center bg-primary px-4 py-2 text-xs font-semibold text-primary-ink transition-colors hover:bg-primary-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary cursor-pointer whitespace-nowrap"
+              >
+                Add exam date
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveTab('tests')}
+                className="pr-pill inline-flex min-h-[44px] items-center border border-line bg-surface px-4 py-2 text-xs font-medium text-ink-secondary transition-colors hover:border-line-strong hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary cursor-pointer whitespace-nowrap"
+              >
+                Schedule a test
+              </button>
+            </div>
+          </div>
+        )}
+      </section>
 
       {/* 3-Stage Cards */}
       <section className="grid grid-cols-1 gap-3 lg:grid-cols-3">

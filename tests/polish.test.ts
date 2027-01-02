@@ -134,7 +134,9 @@ test('next best action prefers overdue tasks, then due reviews', () => {
 
 test('next best action falls back calmly with no data', () => {
   const summary = getNextBestAction(baseState(), '2026-01-03');
-  assert.equal(summary.action.kind, 'plan');
+  // Starter focus blocks are a real plan, so next action is the first block,
+  // never a contradictory "set up your first plan" beside visible blocks.
+  assert.equal(summary.action.kind, 'focus-block');
   assert.equal(summary.dueReviews, 0);
 });
 

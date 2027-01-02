@@ -40,6 +40,7 @@ import {
   sendGeminiHeliumChat,
 } from '../utils/geminiHelium';
 import { scopeAiContext } from '../utils/privacy';
+import { groupProposedActions } from '../utils/assistantContext';
 import { SimpleMarkdown } from './SimpleMarkdown';
 import { HeliumOrb3D } from './HeliumOrb3D';
 import {
@@ -772,9 +773,14 @@ export function FreefallQuickModal({
                           </button>
                         </div>
                       )}
-                      {turn.actions.map((act) => {
-                        const dest = getActionDestination(act.name);
-                        return (
+                      {groupProposedActions(turn.actions).map(({ group, actions: groupActions }) => (
+                        <div key={group} className="space-y-1.5">
+                          <p className="pt-1 text-xs font-semibold uppercase tracking-wide text-ink-muted">
+                            {group} · {groupActions.filter((a) => !a.status || a.status === 'pending').length} waiting
+                          </p>
+                          {groupActions.map((act) => {
+                            const dest = getActionDestination(act.name);
+                            return (
                           <div
                             key={act.id}
                             className="pr-control flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 text-sm"
@@ -813,8 +819,10 @@ export function FreefallQuickModal({
                               </div>
                             )}
                           </div>
-                        );
-                      })}
+                            );
+                          })}
+                        </div>
+                      ))}
                     </div>
                   )}
                 </div>

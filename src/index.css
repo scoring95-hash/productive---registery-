@@ -3558,3 +3558,27 @@ dialog.pr-dialog::backdrop,.pr-mobile-drawer-backdrop{background:rgba(8,12,20,.3
   [role="progressbar"] > span{background:Highlight!important;forced-color-adjust:none}
   :focus-visible{outline:2px solid Highlight!important;outline-offset:2px}
 }
+
+/* QA/perf/a11y overnight lane: labeled lazy-overlay loading, readable
+   secondary text on small screens, and motion-safe skeleton pulses. */
+.pr-modal-loading{
+  position:fixed;inset:0;z-index:80;display:grid;place-items:center;
+  padding:calc(1rem + var(--pr-safe-top)) max(1rem,var(--pr-safe-right))
+    calc(1rem + var(--pr-safe-bottom)) max(1rem,var(--pr-safe-left));
+  background:rgba(12,16,24,.32);backdrop-filter:blur(10px) saturate(1.12);
+  -webkit-backdrop-filter:blur(10px) saturate(1.12);
+}
+.pr-modal-loading-sheet{
+  width:min(100%,32rem);max-height:calc(100dvh - 2rem);overflow:auto;
+  padding:1.25rem;border-radius:26px;
+}
+@media (max-width:1023px){
+  /* 429 source uses of 9–11px text were measured in TSX. Keep dense
+     matrices compact, but lift ordinary secondary/help text to 12px. */
+  :where(.text-\[9px\],.text-\[10px\],.text-\[11px\]):not(.pr-dense-controls *){
+    font-size:12px!important;
+  }
+}
+@media (prefers-reduced-motion:reduce){
+  .pr-ios-loading .animate-pulse,.pr-modal-loading .animate-pulse{animation:none!important}
+}

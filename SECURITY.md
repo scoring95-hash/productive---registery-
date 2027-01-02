@@ -82,7 +82,11 @@ audit trails with their source.
   only to `generativelanguage.googleapis.com`.
 - **Server key (`GEMINI_API_KEY`):** read from the server environment only.
   Never commit it; `.env` is git-ignored and `.env.example` contains
-  placeholders only.
+  placeholders only. `GEMINI_MODEL` may override the model, but only a
+  strict `gemini-*` name is accepted (anything else falls back to the
+  built-in default), and the configured model is never exposed in
+  `/api/health` or API responses. Server-key authentication/permission
+  failures surface as a friendly `503`, never as a user-blaming `401`.
 
 ## Safe deployment checklist
 
@@ -91,8 +95,13 @@ audit trails with their source.
    the exact Capacitor WebView origins, and `ALLOWED_ORIGINS`; no wildcard
    CORS) and limited per-IP, per expensive route, and by server-wide
    rate/concurrency budgets (`AI_GLOBAL_PER_MINUTE`,
-   `AI_GLOBAL_CONCURRENCY`, `AI_EXPENSIVE_PER_MINUTE`) with input caps and
-   provider timeouts (`AI_TIMEOUT_MS`), but that is abuse *mitigation*, not
+   `AI_GLOBAL_CONCURRENCY`, `AI_EXPENSIVE_PER_MINUTE`) charged in
+   cost-weighted units (chat/catch-up 1, analyze/parse/import 2, grounded
+   search 3), plus an in-memory daily unit budget
+   (`AI_DAILY_BUDGET_UNITS`, UTC day, per instance), with input caps,
+   provider output caps (text/actions/citations/flashcards and
+   `max_output_tokens`), client-disconnect cancellation and route
+   deadlines, and provider timeouts (`AI_TIMEOUT_MS`) — but that is abuse *mitigation*, not
    authentication. For a public deployment, either
    omit `GEMINI_API_KEY` (users bring their own key or use Local Coach), or
    put platform/auth protection (e.g. your host's access control, a reverse
@@ -129,16 +138,30 @@ audit trails with their source.
 
 Production responses use CSP, `Referrer-Policy: no-referrer`, restrictive
 Permissions-Policy, frame denial, and `Cache-Control: no-store` for API/MCP
-responses. Hashed `/assets/*` files are cached immutably for a year while
-`index.html` and other unhashed files revalidate (`no-cache`); missing
-files return JSON 404s rather than the SPA shell. The server sets
+responses. Every response carries an `X-Request-Id`, and HTTP errors use
+one shape (`{ error, code, requestId }`); API/MCP POSTs with a body must
+be `application/json` (`415` otherwise). Hashed `/assets/*` files are
+cached immutably for a year while `index.html` and other unhashed files
+revalidate (`no-cache`); missing files return JSON 404s rather than the
+SPA shell. Static assets and the SPA fallback are each behind a generous
+per-IP rate limiter (`STATIC_PER_MINUTE`). The server sets
 header/request timeouts and drains in-flight requests on SIGTERM/SIGINT.
-MCP request bodies are capped at 1 MB with a 256 KiB per-tool-argument
-limit, JSON-RPC batches charge the rate limiter per message, and
-discovery GETs are lightly rate-limited. Credential-shaped text is
-redacted server-side from YouTube/NotebookLM/import inputs before provider
-use, and provider citations are filtered to credential-free `https:` URLs. External links use `noopener noreferrer`; YouTube embeds use the
-privacy-enhanced host and no-referrer. Discreet Mode is visual
+YouTube oEmbed lookups are singleflighted per video, response-size /
+content-type bounded, field-sanitized (thumbnail must be this video's
+`i.ytimg.com` URL), and cached in bounded TTL caches including
+short-lived negative results. MCP request bodies are capped at 1 MB with
+a 256 KiB per-tool-argument limit, JSON-RPC batches charge the rate
+limiter per message, message shape is strictly validated (method/id/
+params), POSTs have per-client and global concurrency caps
+(`MCP_CONCURRENCY_PER_CLIENT`, `MCP_CONCURRENCY_GLOBAL`), and discovery
+GETs are lightly rate-limited. Credential-shaped text is redacted
+server-side from YouTube/NotebookLM/import inputs before provider use,
+and provider citations are filtered to credential-free `https:` URLs
+(capped count/length). External links use `noopener noreferrer`; YouTube
+embeds use the privacy-enhanced host and no-referrer, and both the embed
+iframe URL and library thumbnail URL are re-validated at the DOM sink
+(https youtube/youtube-nocookie `/embed/` path; https
+`i.ytimg.com/vi/<id>/…` thumbnail) with a safe fallback. Discreet Mode is visual
 shoulder-surfing protection only — it is not encryption and does not hide
 content from assistive technology or someone controlling the device.
 
