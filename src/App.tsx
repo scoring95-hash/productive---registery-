@@ -129,7 +129,15 @@ function StudyShell() {
   // Ensure every tab switch lands cleanly at the top
   useEffect(() => {
     window.scrollTo({ top: 0, left: 0, behavior: 'auto' });
+    document.documentElement.dataset.activeTab = activeTab;
   }, [activeTab]);
+
+  // Android hardware back returns to Overview before minimizing the app.
+  useEffect(() => {
+    const onNativeBack = () => setActiveTab('overview');
+    window.addEventListener('pr-native-back-overview', onNativeBack);
+    return () => window.removeEventListener('pr-native-back-overview', onNativeBack);
+  }, [setActiveTab]);
 
   // Apply persisted Discreet Mode + 3D Depth mode and probe live Personal Assistant health
   useEffect(() => {

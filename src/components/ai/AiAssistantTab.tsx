@@ -68,6 +68,7 @@ import { getPrivacyPrefs, updatePrivacyPrefs } from '../../utils/privacyCrypto';
 import { SimpleMarkdown } from '../SimpleMarkdown';
 import { getNextBestAction } from '../../utils/nextAction';
 import {
+  copyTextWithFallback,
   downloadTextFile,
   getSpeechRecognitionCtor,
   SpeechRecognitionInstance,
@@ -309,7 +310,7 @@ export function AiAssistantTab({
 
   const copyText = async (key: string, text: string, label = 'Copied.') => {
     try {
-      await navigator.clipboard.writeText(text);
+      if (!(await copyTextWithFallback(text))) throw new Error("copy failed");
       setCopiedKey(key);
       showToast(label, 'success');
       window.setTimeout(() => setCopiedKey((c) => (c === key ? null : c)), 1600);
@@ -1012,7 +1013,7 @@ export function AiAssistantTab({
 
       {/* Center: Conversation Stage */}
       <div
-        className={`pr-short-panel pr-panel order-1 flex min-h-[min(620px,calc(100dvh-180px))] min-w-0 flex-col p-4 sm:min-h-[580px] sm:p-6 lg:order-none ${
+        className={`pr-assistant-stage pr-short-panel pr-panel order-1 flex min-h-[min(620px,calc(100dvh-180px))] min-w-0 flex-col p-4 sm:min-h-[580px] sm:p-6 lg:order-none ${
           activeArtifact ? 'lg:col-span-5' : 'lg:col-span-9'
         }`}
       >
@@ -1100,7 +1101,7 @@ export function AiAssistantTab({
         </div>
 
         {messages.length <= 1 && !chatBusy && (
-          <div className="grid shrink-0 gap-2 pt-4 sm:grid-cols-2" aria-label="Assistant workflows">
+          <div className="pr-assistant-workflows grid shrink-0 gap-2 pt-4 sm:grid-cols-2" aria-label="Assistant workflows">
             {[
               {
                 label: 'Plan my day',
@@ -1169,7 +1170,7 @@ export function AiAssistantTab({
           aria-live="polite"
           aria-relevant="additions"
           aria-label="Personal Assistant conversation"
-          className="pr-scroll-subtle min-h-0 min-w-0 flex-1 space-y-3 overflow-y-auto pb-5 pr-1 pt-4"
+          className="pr-assistant-log pr-scroll-subtle min-h-0 min-w-0 flex-1 space-y-3 overflow-y-auto pb-5 pr-1 pt-4"
         >
           {visibleMessages.map((message) => {
             if (message.role === 'user') {
@@ -1451,7 +1452,7 @@ export function AiAssistantTab({
             event.preventDefault();
             void sendMessage();
           }}
-          className="shrink-0 border-t border-line/70 bg-surface pb-[env(safe-area-inset-bottom)] pt-3"
+          className="pr-assistant-composer shrink-0 border-t border-line/70 bg-surface pb-[env(safe-area-inset-bottom)] pt-3"
         >
           <div className="flex items-end gap-2">
             <button

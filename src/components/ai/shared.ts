@@ -14,6 +14,9 @@ export interface SpeechRecognitionInstance {
 
 export function getSpeechRecognitionCtor(): (new () => SpeechRecognitionInstance) | null {
   if (typeof window === 'undefined') return null;
+  // Android/iOS WebViews expose unreliable or permission-blocked speech APIs;
+  // hide voice entry points there instead of showing a broken control.
+  if (document.documentElement.dataset.nativePlatform) return null;
   const w = window as unknown as {
     SpeechRecognition?: new () => SpeechRecognitionInstance;
     webkitSpeechRecognition?: new () => SpeechRecognitionInstance;
@@ -21,16 +24,43 @@ export function getSpeechRecognitionCtor(): (new () => SpeechRecognitionInstance
   return w.SpeechRecognition || w.webkitSpeechRecognition || null;
 }
 
+export async function copyTextWithFallback(text: string): Promise<boolean> {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    const area = document.createElement('textarea');
+    area.value = text;
+    area.setAttribute('readonly', '');
+    area.style.position = 'fixed';
+    area.style.opacity = '0';
+    document.body.appendChild(area);
+    area.select();
+    try { return document.execCommand('copy'); }
+    catch { return false; }
+    finally { area.remove(); }
+  }
+}
+
 export function downloadTextFile(filename: string, content: string, mime = 'text/markdown') {
-  const blob = new Blob([content], { type: `${mime};charset=utf-8` });
-  const url = URL.createObjectURL(blob);
+  const file = new File([content], filename, { type: `${mime};charset=utf-8` });
+  const native = Boolean(document.documentElement.dataset.nativePlatform);
+  // Native WebViews often ignore blob downloads. Prefer the system share
+  // sheet there (Save to Files / Drive / WhatsApp), with clipboard fallback.
+  if (native && navigator.canShare?.({ files: [file] })) {
+    void navigator.share({ files: [file], title: filename }).catch(() => {
+      void copyTextWithFallback(content);
+    });
+    return;
+  }
+  const url = URL.createObjectURL(file);
   const a = document.createElement('a');
   a.href = url;
   a.download = filename;
   document.body.appendChild(a);
   a.click();
-  document.body.removeChild(a);
-  URL.revokeObjectURL(url);
+  a.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 /**

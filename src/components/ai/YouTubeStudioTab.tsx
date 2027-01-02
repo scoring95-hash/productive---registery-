@@ -48,7 +48,7 @@ import {
   GEMINI_HELIUM_LABEL,
 } from '../../utils/geminiHelium';
 import { loadOpenJarvisConfig } from '../../utils/openJarvis';
-import { downloadTextFile } from './shared';
+import { copyTextWithFallback, downloadTextFile } from './shared';
 
 type WatchFilter = 'all' | 'unwatched' | 'watched';
 
@@ -250,7 +250,7 @@ export function YouTubeStudioTab({
 
   const copyText = async (key: string, text: string, label: string) => {
     try {
-      await navigator.clipboard.writeText(text);
+      if (!(await copyTextWithFallback(text))) throw new Error("copy failed");
       setCopiedKey(key);
       showToast(label, 'success');
       window.setTimeout(() => setCopiedKey((c) => (c === key ? null : c)), 1600);
@@ -1032,7 +1032,7 @@ export function YouTubeStudioTab({
         />
       </label>
 
-      <div className="flex flex-wrap items-center gap-2">
+      <div className="pr-youtube-note-actions flex flex-wrap items-center gap-2">
         <button
           type="button"
           onClick={() => void handleAnalyze()}
@@ -1093,7 +1093,7 @@ export function YouTubeStudioTab({
   ) : null;
 
   return (
-    <section className="grid grid-cols-1 gap-4 lg:grid-cols-12">
+    <section className="pr-youtube-studio grid grid-cols-1 gap-4 lg:grid-cols-12">
       <div className={`space-y-4 ${splitMode ? 'lg:col-span-12' : 'lg:col-span-8'}`}>
         <div className="pr-panel p-4 space-y-4 sm:p-5">
           <div className="flex flex-wrap items-start justify-between gap-2">
@@ -1124,9 +1124,13 @@ export function YouTubeStudioTab({
             )}
           </div>
 
-          <div className="flex flex-col gap-2 sm:flex-row">
+          <div className="pr-youtube-urlbar flex flex-col gap-2 sm:flex-row">
             <input
-              type="text"
+              type="url"
+              inputMode="url"
+              autoCapitalize="none"
+              autoCorrect="off"
+              enterKeyHint="go"
               value={ytUrl}
               onChange={(e) => setYtUrl(e.target.value)}
               onKeyDown={(e) => {
@@ -1216,13 +1220,13 @@ export function YouTubeStudioTab({
               <div className={`space-y-3 ${splitMode ? 'lg:col-span-7' : ''}`}>
                 {embedUrl &&
                   (offlineShield ? (
-                    <div className="flex aspect-video flex-col items-center justify-center gap-2 rounded-[var(--radius-card)] border border-line bg-surface-muted/60 px-6 text-center text-xs text-ink-muted">
+                    <div className="pr-youtube-player flex aspect-video flex-col items-center justify-center gap-2 rounded-[var(--radius-card)] border border-line bg-surface-muted/60 px-6 text-center text-xs text-ink-muted">
                       <p>Video embed paused while Strict Offline Shield is on.</p>
                       <p className="text-[11px]">You can still edit notes, cues, and flashcards offline below.</p>
                     </div>
                   ) : (
                     <div
-                      className={`mx-auto w-[min(100%,calc((100dvh-10rem)*16/9))] overflow-hidden rounded-[var(--radius-card)] border border-line bg-black shadow-sm aspect-video lg:w-full ${
+                      className={`pr-youtube-player mx-auto w-[min(100%,calc((100dvh-10rem)*16/9))] overflow-hidden rounded-[var(--radius-card)] border border-line bg-black shadow-sm aspect-video lg:w-full ${
                         splitMode ? '' : 'lg:max-h-[46vh] lg:w-full'
                       }`}
                     >
@@ -1238,8 +1242,8 @@ export function YouTubeStudioTab({
                     </div>
                   ))}
 
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex flex-wrap items-center gap-1.5">
+                <div className="pr-youtube-actions flex flex-wrap items-center justify-between gap-2">
+                  <div className="pr-youtube-action-grid flex flex-wrap items-center gap-1.5">
                     <button
                       type="button"
                       onClick={handleSaveCurrent}
@@ -1439,7 +1443,7 @@ export function YouTubeStudioTab({
       </div>
 
       {/* Library Sidebar */}
-      <div className={`pr-panel p-4 space-y-3 ${splitMode ? 'lg:col-span-12' : 'lg:col-span-4'}`}>
+      <div className={`pr-youtube-library pr-panel p-4 space-y-3 ${splitMode ? 'lg:col-span-12' : 'lg:col-span-4'}`}>
         <div className="space-y-2">
           <div className="flex items-baseline justify-between gap-2">
             <h3 className="pr-heading-sm text-sm font-bold text-ink">

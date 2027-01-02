@@ -114,9 +114,9 @@ export function FreefallAIView() {
   ];
 
   return (
-    <div className="space-y-5 animate-soft-in sm:space-y-6">
+    <div className="pr-ai-hub space-y-5 animate-soft-in sm:space-y-6">
       <div className="space-y-4">
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+        <div className="pr-ai-hub-header flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
           <div className="flex items-start gap-3 min-w-0">
             <HeliumOrb3D size="md" tone={activeAi.statusTone} label="Personal Assistant" className="mt-1" />
             <div className="min-w-0">
@@ -126,7 +126,7 @@ export function FreefallAIView() {
               <p className="mt-0.5 text-sm text-ink-secondary">
                 {activeAi.label} · {activeAi.statusHint || 'Chat, plan your day, analyze videos, or run private AI.'}
               </p>
-              <div className="mt-2.5 flex flex-wrap gap-1.5 text-xs">
+              <div className="pr-ai-hub-chips mt-2.5 flex flex-wrap gap-1.5 text-xs">
                 <button
                   type="button"
                   onClick={() => setActiveTab(contextSummary.action.tab)}
@@ -171,7 +171,7 @@ export function FreefallAIView() {
           <div
             role="tablist"
             aria-label="Personal Assistant workspace"
-            className="pr-segmented grid w-full max-w-full grid-cols-4 items-center gap-1 rounded-[28px] p-1 min-[430px]:inline-flex min-[430px]:w-auto min-[430px]:rounded-full"
+            className="pr-ai-tabs pr-segmented grid w-full max-w-full grid-cols-4 items-center gap-1 rounded-[28px] p-1 min-[430px]:inline-flex min-[430px]:w-auto min-[430px]:rounded-full"
           >
             {tabs.map(({ id, label, icon: Icon, count, badgeTone }) => {
               const active = mode === id;
@@ -232,7 +232,7 @@ export function FreefallAIView() {
               );
             })}
           </div>
-          <p className="max-w-md text-xs leading-relaxed text-ink-muted lg:text-right">
+          <p className="pr-ai-mode-help max-w-md text-xs leading-relaxed text-ink-muted lg:text-right">
             {mode === 'chat'
               ? 'Built-in central manager: plan, review, quiz, log, and rebalance. Changes preview first. You confirm.'
               : mode === 'youtube'
@@ -246,7 +246,7 @@ export function FreefallAIView() {
 
       <Suspense
         fallback={
-          <div aria-busy="true" className="pr-panel h-44 animate-pulse bg-surface-muted/50" />
+          <div aria-busy="true" className="pr-panel flex h-44 items-center justify-center bg-surface-muted/50 px-6 text-center text-sm text-ink-muted">Loading this section…</div>
         }
       >
       <div

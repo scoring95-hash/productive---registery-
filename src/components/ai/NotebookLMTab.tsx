@@ -69,6 +69,7 @@ import {
 import { SimpleMarkdown } from '../SimpleMarkdown';
 import {
   buildUnifiedContextMarkdown,
+  copyTextWithFallback,
   downloadTextFile,
   getSpeechRecognitionCtor,
   SpeechRecognitionInstance,
@@ -896,7 +897,7 @@ export function NotebookLMTab({
 
   const copyText = async (key: string, text: string, label: string): Promise<boolean> => {
     try {
-      await navigator.clipboard.writeText(text);
+      if (!(await copyTextWithFallback(text))) throw new Error("copy failed");
       setCopiedKey(key);
       showToast(label, 'success');
       window.setTimeout(() => setCopiedKey((c) => (c === key ? null : c)), 1600);
