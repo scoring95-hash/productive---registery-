@@ -195,7 +195,7 @@ export function buildUnifiedContextMarkdown(params: {
     includeSyllabus = true,
     includeErrors = true,
     includeYouTube = true,
-    includeSessions = true,
+    includeSessions = false,
     includeLocalNotes = true,
     heading = 'Study Source Pack',
   } = params;

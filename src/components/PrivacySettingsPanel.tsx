@@ -647,7 +647,7 @@ export function PrivacySettingsPanel({ onLockNow }: PrivacySettingsPanelProps) {
               <span>Discreet Mode (Alt+P)</span>
             </p>
             <p className="text-[11px] leading-relaxed text-ink-muted">
-              Softly blurs your plans, logs, numbers, and notes across the entire app on shared screens. Hover any area to peek.
+              Softly blurs your plans, logs, numbers, and notes across the entire app on shared screens. Tap or focus any area to peek.
             </p>
           </div>
           <button

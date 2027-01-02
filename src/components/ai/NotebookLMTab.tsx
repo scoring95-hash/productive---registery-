@@ -301,7 +301,9 @@ export function NotebookLMTab({
   const [includeYouTube, setIncludeYouTube] = useState(
     () => getPrivacyPrefs().aiContextFlags.youtube
   );
-  const [includeSessions, setIncludeSessions] = useState(true);
+  // Sessions have no aiContextFlags entry; default OFF like errors/youtube/
+  // notes so a manual export never includes session logs unless ticked.
+  const [includeSessions, setIncludeSessions] = useState(false);
   const [includeLocalNotes, setIncludeLocalNotes] = useState(
     () => getPrivacyPrefs().aiContextFlags.notes
   );
@@ -1008,6 +1010,18 @@ export function NotebookLMTab({
   };
 
   const handleExportPack = async (kind: 'copy' | 'md' | 'txt') => {
+    // Manual export is a user action, but in Private Mode/Shield warn first:
+    // the pack leaves the app (clipboard/file) even though linked/cloud
+    // sharing is blocked.
+    const prefs = getPrivacyPrefs();
+    if (
+      (prefs.mode === 'private' || prefs.strictOffline) &&
+      !window.confirm(
+        'Private Mode is on. This source pack will leave the app as a copied/downloaded file. Export anyway?'
+      )
+    ) {
+      return;
+    }
     const slug = nbSubjectFilter === 'all' ? 'all' : nbSubjectFilter.toLowerCase().replace(/\s+/g, '-');
     if (kind === 'copy') {
       // Only record an export when the copy actually succeeded.

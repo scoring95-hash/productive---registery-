@@ -72,9 +72,27 @@ function isRecord(value) {
   return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 }
 
+// Linear-time private-key block redaction (indexOf scan, no backtracking
+// regex on uncontrolled text — CodeQL polynomial-regex safe).
+function redactPrivateKeyBlocks(text) {
+  let out = '';
+  let rest = text;
+  for (;;) {
+    const begin = rest.indexOf('-----BEGIN ');
+    if (begin === -1) return out + rest;
+    const beginEnd = rest.indexOf('PRIVATE KEY-----', begin);
+    if (beginEnd === -1) return out + rest;
+    const endMarker = rest.indexOf('-----END ', beginEnd);
+    if (endMarker === -1) return out + rest.slice(0, begin) + '[redacted private key]';
+    const endEnd = rest.indexOf('PRIVATE KEY-----', endMarker);
+    if (endEnd === -1) return out + rest.slice(0, begin) + '[redacted private key]';
+    out += rest.slice(0, begin) + '[redacted private key]';
+    rest = rest.slice(endEnd + 'PRIVATE KEY-----'.length);
+  }
+}
+
 export function redactAgentText(value, max = 240) {
-  return String(value ?? '')
-    .replace(/-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----/g, '[redacted private key]')
+  return redactPrivateKeyBlocks(String(value ?? ''))
     .replace(/AIza[0-9A-Za-z_-]{10,}/g, '[redacted API key]')
     .replace(/\b(?:sk|rk|pk)-[A-Za-z0-9_-]{12,}\b/g, '[redacted API key]')
     .replace(/\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9_]{12,}\b/g, '[redacted token]')

@@ -523,7 +523,7 @@ export function FreefallQuickModal({
     } else if (act.kind === 'toggleDiscreet') {
       const next = !getPrivacyPrefs().discreetMode;
       updatePrivacyPrefs({ discreetMode: next });
-      showToast(next ? 'Discreet mode on (hover to peek).' : 'Discreet mode off.', 'info');
+      showToast(next ? 'Discreet mode on (tap or focus an area to peek).' : 'Discreet mode off.', 'info');
     } else if (act.kind === 'lockApp') {
       window.dispatchEvent(new Event('pr-lock-now'));
       onClose();

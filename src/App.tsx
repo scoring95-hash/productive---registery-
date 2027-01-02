@@ -438,7 +438,7 @@ function StudyShell() {
           const current = getPrivacyPrefs().discreetMode;
           updatePrivacyPrefs({ discreetMode: !current });
           showToast(
-            !current ? 'Discreet mode on (hover to peek).' : 'Discreet mode off.',
+            !current ? 'Discreet mode on (tap or focus an area to peek).' : 'Discreet mode off.',
             'info'
           );
           return;

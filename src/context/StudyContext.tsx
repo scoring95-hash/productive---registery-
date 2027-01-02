@@ -413,6 +413,8 @@ export function StudyProvider({ children }: { children: React.ReactNode }) {
 
   // Keep browser document.title synced with custom app name & subtitle
   useEffect(() => {
+    // Discreet Mode masks the tab title; never unmask it from here.
+    if (document.documentElement.getAttribute('data-privacy-blur') === 'true') return;
     const appName = state.settings.workspace.appName || 'Productive Registry';
     const sub = state.settings.workspace.subtitle;
     document.title = sub ? `${appName} — ${sub}` : appName;

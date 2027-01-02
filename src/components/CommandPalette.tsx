@@ -537,7 +537,7 @@ export function CommandPalette({
         onSelect: () => {
           updatePrivacyPrefs({ discreetMode: !privacy.discreetMode });
           showToast(
-            !privacy.discreetMode ? 'Discreet mode on (hover to peek).' : 'Discreet mode off.',
+            !privacy.discreetMode ? 'Discreet mode on (tap or focus an area to peek).' : 'Discreet mode off.',
             'info'
           );
         },
