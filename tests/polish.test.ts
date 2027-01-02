@@ -544,12 +544,13 @@ test('privacy defaults minimize AI context and redact secrets', () => {
   assert.equal(PRIVACY_MODE_CONFIGS.private.provider, 'local-coach');
   assert.equal(PRIVACY_MODE_CONFIGS.connected.aiContextFlags.notes, false);
 
+  const fakeKey = ['AIza', '1234567890abcdefghij'].join('');
   const scoped = scopeAiContext(
     {
       pendingChapters: [{ t: 'Optics' }],
       openErrors: [{ sum: 'secret mistake' }],
       videos: [{ t: 'Lecture' }],
-      apiKey: 'AIza1234567890abcdefghij',
+      apiKey: fakeKey,
       contact: 'person@example.com',
     },
     DEFAULT_AI_CONTEXT_FLAGS,
@@ -563,7 +564,7 @@ test('privacy defaults minimize AI context and redact secrets', () => {
   assert.equal(scoped.contact, '[redacted email]');
 
   assert.doesNotMatch(
-    redactSensitiveText('key AIza1234567890abcdefghij Bearer abcdefghijklmnop'),
+    redactSensitiveText(`key ${fakeKey} Bearer abcdefghijklmnop`),
     /AIza|abcdefghijklmnop/
   );
   assert.deepEqual(
