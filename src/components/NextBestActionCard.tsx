@@ -1,5 +1,5 @@
 import React, { useMemo } from 'react';
-import { ArrowRight, CheckCircle2, NotebookPen, Pause, Play } from 'lucide-react';
+import { ArrowRight, CheckCircle2, Maximize2, NotebookPen, Play } from 'lucide-react';
 import { useStudy } from '../context/StudyContext';
 import { getNextBestAction } from '../utils/nextAction';
 import { PersonalAssistantButton } from './PersonalAssistantButton';
@@ -17,7 +17,7 @@ export function NextBestActionCard() {
     setActiveTab,
     timer,
     startTimer,
-    pauseTimer,
+    openFocusMode,
     openQuickLog,
     showToast,
   } = useStudy();
@@ -44,18 +44,18 @@ export function NextBestActionCard() {
     ? nextBlock.title.split('·')[0]?.trim() || 'focus block'
     : 'focus block';
   const ctaLabel = timerRunningHere
-    ? 'Pause focus'
+    ? 'Open Focus Mode'
     : startsFocus
       ? `Start ${blockShort}`
       : action.ctaLabel;
   const handleCta = () => {
     if (timerRunningHere) {
-      pauseTimer();
-      showToast('Focus paused. Your progress is saved.', 'info');
+      openFocusMode();
       return;
     }
     if (startsFocus && nextBlock) {
       startTimer(nextBlock.id);
+      openFocusMode();
       showToast(`Started ${blockShort}. Even a few minutes count — log it when you stop.`, 'success');
       return;
     }
@@ -103,7 +103,7 @@ export function NextBestActionCard() {
             className="pr-pill inline-flex min-h-[48px] items-center justify-center gap-2 bg-primary px-5 py-2.5 text-sm font-semibold text-primary-ink shadow-xs transition-colors hover:bg-primary-hover cursor-pointer"
           >
             {timerRunningHere ? (
-              <Pause className="h-3.5 w-3.5" aria-hidden="true" />
+              <Maximize2 className="h-3.5 w-3.5" aria-hidden="true" />
             ) : startsFocus ? (
               <Play className="h-3.5 w-3.5" aria-hidden="true" />
             ) : null}

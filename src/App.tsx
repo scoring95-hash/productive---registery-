@@ -9,6 +9,7 @@ import { NavTab } from './types/study';
 import { StudyProvider, useStudy } from './context/StudyContext';
 import { SidebarNav, TopBar } from './components/TopBar';
 import { ScrollFreshness } from './components/ScrollFreshness';
+import { FocusModeOverlay } from './components/FocusModeOverlay';
 import { OverviewView } from './components/OverviewView';
 import { Toast } from './components/Toast';
 import { AppLockGate } from './components/AppLockGate';
@@ -391,6 +392,7 @@ function StudyShell() {
           />
         )}
       </Suspense>
+      <FocusModeOverlay />
       <Toast />
     </div>
   );
