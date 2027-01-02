@@ -235,12 +235,12 @@ export function FreefallAIView() {
           </div>
           <p className="pr-ai-mode-help max-w-md text-xs leading-relaxed text-ink-muted lg:text-right">
             {mode === 'chat'
-              ? 'Built-in central manager: plan · log · review · quiz · rebalance.'
+              ? 'Built-in central manager for your whole workspace.'
               : mode === 'youtube'
                 ? 'More tools: turn videos into notes and recall cards.'
                 : mode === 'notebooklm'
                   ? 'More tools: study guides from your own notes.'
-                  : 'Setup: connect your Gemini/API key or choose a local/server option. No key? The local fallback still works. Linked external AI stays separate through MCP.'}
+                  : 'Setup: Server AI by default when configured. Optionally add your own Gemini/API key, switch to on-device AI, or use a local server. Linked external AI stays separate through MCP.'}
           </p>
         </div>
       </div>

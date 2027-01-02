@@ -175,10 +175,8 @@ export function MomentumHub() {
               <strong className="text-ink">Pattern noticed:</strong> {brief.patternSuggestion}
             </p>
           )}
-          <p className="mt-3 text-xs text-ink-muted">
-            Changes preview first. You confirm.
-          </p>
-        </div>
+{/* Trust line lives once on Overview, in the Helium command
+              head above; repeating it here was duplicate copy. */}        </div>
 
         <div className="space-y-4">
           <div className="pr-panel px-5 py-5">

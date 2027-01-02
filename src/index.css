@@ -3582,3 +3582,37 @@ dialog.pr-dialog::backdrop,.pr-mobile-drawer-backdrop{background:rgba(8,12,20,.3
 @media (prefers-reduced-motion:reduce){
   .pr-ios-loading .animate-pulse,.pr-modal-loading .animate-pulse{animation:none!important}
 }
+
+/* Wave4 remaining fixes.
+   Toast: bottom-anchored above the floating Start/Log/Ask actions
+   instead of top-anchored over the page title (Overview). Desktop
+   keeps the bottom-right card. */
+.pr-toast-mobile-offset{
+  top:auto!important;
+  bottom:calc(var(--pr-mobile-dock-clearance,6.75rem) + .75rem)!important;
+}
+@media (min-width:1024px){
+  .pr-toast-mobile-offset{bottom:1.5rem!important}
+}
+
+/* Assistant at phone width (390px): the fixed-height stage plus a
+   sticky translucent composer overlapped the workflow cards with
+   text bleeding through. Let the stage size to its content, show
+   all workflow cards in page flow, bound only the conversation
+   log, and keep the composer in flow (opaque) after it. */
+@media (max-width:430px){
+  .pr-ios-assistant-stage,.pr-assistant-stage{
+    height:auto!important;max-height:none!important;min-height:0!important;
+  }
+  body.pr-keyboard-open .pr-ios-assistant-stage,
+  body.pr-keyboard-open .pr-assistant-stage{
+    height:auto!important;max-height:none!important;
+  }
+  .pr-assistant-workflows{max-height:none!important;overflow:visible!important}
+  .pr-assistant-log{max-height:38dvh}
+  .pr-assistant-composer{
+    position:static!important;box-shadow:none!important;
+    background:var(--bg-surface)!important;
+    backdrop-filter:none!important;-webkit-backdrop-filter:none!important;
+  }
+}

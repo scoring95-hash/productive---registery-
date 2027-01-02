@@ -299,3 +299,24 @@ test('notebook segmented controls and Ask form expose accessible state and label
   assert.match(notebook, /aria-label="Search notes and sources"/);
   assert.match(notebook, /setMobilePane\('sources'\)/);
 });
+
+test('wave4 youtube save flow copy, disabled reason, and notice status', () => {
+  const youtube = read('src/components/ai/YouTubeStudioTab.tsx');
+  // Empty-library copy names the real sequence: Watch Here first,
+  // Save to Library only exists after the video loads.
+  assert.match(youtube, /Watch Here<\/strong>, then/);
+  assert.match(youtube, /Save to Library<\/strong> once the/);
+  assert.doesNotMatch(youtube, /Paste a YouTube link and tap/);
+  // Disabled Watch Here has a visible, described reason (not title-only).
+  assert.match(youtube, /id="yt-url-hint"/);
+  assert.match(youtube, /Paste a YouTube link or type a topic to enable Watch Here\./);
+  assert.match(youtube, /Save to Library appears after the video loads\./);
+  assert.match(youtube, /aria-describedby=\{!ytUrl\.trim\(\) \? 'yt-url-hint' : undefined\}/);
+  // Notice is a polite status, error stays an alert, both described.
+  assert.match(youtube, /id="yt-notice"\s*\n\s*role="status"/);
+  assert.match(youtube, /id="yt-error"\s*\n\s*role="alert"/);
+  // Preserved: referrer policy + memory-only draft.
+  assert.match(youtube, /referrerPolicy="strict-origin-when-cross-origin"/);
+  assert.match(youtube, /ytSessionMemoryCache/);
+  assert.doesNotMatch(youtube, /sessionStorage\.setItem|localStorage\.setItem/);
+});

@@ -1252,6 +1252,15 @@ export function YouTubeStudioTab({
                 }
               }}
               aria-label="YouTube link or search topic"
+              aria-describedby={
+                [
+                  !ytUrl.trim() ? 'yt-url-hint' : null,
+                  ytNotice ? 'yt-notice' : null,
+                  ytError ? 'yt-error' : null,
+                ]
+                  .filter(Boolean)
+                  .join(' ') || undefined
+              }
               placeholder='Paste link, "Title | URL", or type a topic to search…'
               className="pr-control flex-1 px-3 py-2 text-sm"
             />
@@ -1259,6 +1268,7 @@ export function YouTubeStudioTab({
               type="button"
               onClick={handleLoadUrl}
               disabled={!ytUrl.trim()}
+              aria-describedby={!ytUrl.trim() ? 'yt-url-hint' : undefined}
               title={!ytUrl.trim() ? 'Paste a YouTube link or type a topic first' : 'Load this video here'}
               className="pr-pill inline-flex min-h-[38px] items-center justify-center gap-1.5 bg-primary px-4 py-2 text-xs font-semibold text-primary-ink hover:bg-primary-hover disabled:opacity-50 cursor-pointer whitespace-nowrap"
             >
@@ -1266,6 +1276,13 @@ export function YouTubeStudioTab({
               <span>Watch Here</span>
             </button>
           </div>
+
+          {!ytUrl.trim() && (
+            <p id="yt-url-hint" className="text-[11px] text-ink-muted">
+              Paste a YouTube link or type a topic to enable Watch Here.
+              Save to Library appears after the video loads.
+            </p>
+          )}
 
           {!ytDraft && (
             <div className="grid grid-cols-1 gap-2 rounded-2xl bg-surface-muted/45 p-3.5 text-xs sm:grid-cols-3">
@@ -1319,12 +1336,20 @@ export function YouTubeStudioTab({
           )}
 
           {ytNotice && (
-            <p className="pr-card border-primary/30 bg-primary-soft/35 px-3 py-2 text-xs text-ink-secondary">
+            <p
+              id="yt-notice"
+              role="status"
+              className="pr-card border-primary/30 bg-primary-soft/35 px-3 py-2 text-xs text-ink-secondary"
+            >
               {ytNotice}
             </p>
           )}
           {ytError && (
-            <p role="alert" className="pr-card border-alert/40 bg-alert-soft px-3 py-2 text-xs text-alert">
+            <p
+              id="yt-error"
+              role="alert"
+              className="pr-card border-alert/40 bg-alert-soft px-3 py-2 text-xs text-alert"
+            >
               {ytError}
             </p>
           )}
@@ -1628,7 +1653,11 @@ export function YouTubeStudioTab({
 
         {youtubeSources.length === 0 ? (
           <p className="pr-card bg-canvas p-4 text-xs leading-relaxed text-ink-secondary">
-            No saved YouTube videos yet. Paste a YouTube link and tap <strong className="text-ink">Save to Library</strong> so the video stays searchable and automatically feeds into your <strong className="text-ink">Notebook notes</strong>.
+            No saved YouTube videos yet. Paste a YouTube link above, tap{' '}
+            <strong className="text-ink">Watch Here</strong>, then{' '}
+            <strong className="text-ink">Save to Library</strong> once the
+            video loads, so it stays searchable and automatically
+            feeds into your <strong className="text-ink">Notebook notes</strong>.
           </p>
         ) : visibleLibrary.length === 0 ? (
           <p className="py-4 text-center text-xs text-ink-muted">No matching videos.</p>
