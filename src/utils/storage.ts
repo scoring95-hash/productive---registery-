@@ -19,6 +19,7 @@ import {
 import { isDarkTheme, normalizeThemeId } from '../data/themes';
 import { vaultGetItem, vaultRemoveItem, vaultSetItem } from './privacyCrypto';
 import { normalizeReviewFields } from './reviewSchedule';
+import { stripSecretFields } from './privacy';
 
 export interface PersistedTimerState {
   dateKey: string;
@@ -868,7 +869,7 @@ export function isValidState(candidate: unknown): candidate is StudyOSState {
 }
 
 export function exportStateAsJson(state: StudyOSState): void {
-  const blob = new Blob([JSON.stringify(state, null, 2)], {
+  const blob = new Blob([JSON.stringify(stripSecretFields(state), null, 2)], {
     type: 'application/json',
   });
   const url = URL.createObjectURL(blob);

@@ -832,7 +832,7 @@ export function NotebookLMTab({
     setViewMode('studio');
     setCenterMode('editor');
     setEditorPreview(false);
-    showToast(`Saved "${item.title}" to Notes Studio.`, 'success');
+    showToast(`Saved "${item.title}" to Notebook.`, 'success');
   };
 
   return (
@@ -843,19 +843,19 @@ export function NotebookLMTab({
           <button
             type="button"
             onClick={() => setViewMode('studio')}
-            className={`pr-pill inline-flex min-h-[36px] items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium cursor-pointer transition-colors ${
+            className={`pr-pill inline-flex min-h-[44px] items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium cursor-pointer transition-colors ${
               viewMode === 'studio'
                 ? 'bg-primary text-primary-ink font-semibold'
                 : 'border border-line bg-surface text-ink-secondary hover:border-line-strong hover:text-ink'
             }`}
           >
             <BookOpen className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>Notes Studio</span>
+            <span>Notebook</span>
           </button>
           <button
             type="button"
             onClick={() => setViewMode('sync')}
-            className={`pr-pill inline-flex min-h-[36px] items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium cursor-pointer transition-colors ${
+            className={`pr-pill inline-flex min-h-[44px] items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium cursor-pointer transition-colors ${
               viewMode === 'sync'
                 ? 'bg-primary text-primary-ink font-semibold'
                 : 'border border-line bg-surface text-ink-secondary hover:border-line-strong hover:text-ink'
@@ -896,7 +896,7 @@ export function NotebookLMTab({
                 key={pane.id}
                 type="button"
                 onClick={() => setMobilePane(pane.id)}
-                className={`min-h-[36px] rounded-lg px-2 text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                className={`min-h-[44px] rounded-lg px-2 text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
                   mobilePane === pane.id
                     ? 'bg-primary text-primary-ink font-semibold'
                     : 'text-ink-secondary hover:text-ink'
@@ -1101,7 +1101,7 @@ export function NotebookLMTab({
                     setStudioMessages([]);
                     setHighlightedCitation(null);
                   }}
-                  className="text-[11px] text-ink-muted hover:text-ink cursor-pointer"
+                  className="inline-flex min-h-[44px] items-center px-2 text-[11px] text-ink-muted hover:text-ink cursor-pointer"
                 >
                   Clear chat
                 </button>
@@ -1113,11 +1113,14 @@ export function NotebookLMTab({
                     onClick={() => {
                       window.dispatchEvent(
                         new CustomEvent('pr-open-quick-ai', {
-                          detail: `Summarize and quiz me on "${selectedSource.title}": ${selectedSource.content.slice(0, 320)}`,
+                          detail: {
+                            prompt: `Summarize and quiz me on "${selectedSource.title}": ${selectedSource.content.slice(0, 320)}`,
+                            displayLabel: `Summarize and quiz me on “${selectedSource.title}”`,
+                          },
                         })
                       );
                     }}
-                    className="pr-pill inline-flex items-center gap-1 border border-line bg-surface px-2.5 py-0.5 text-[11px] font-medium text-ink-secondary hover:text-ink cursor-pointer"
+                    className="pr-pill inline-flex min-h-[44px] items-center gap-1 border border-line bg-surface px-3 py-1 text-[11px] font-medium text-ink-secondary hover:text-ink cursor-pointer"
                   >
                     <Sparkles className="h-3 w-3 text-primary" /> Ask {aiName}
                   </button>
@@ -1130,7 +1133,7 @@ export function NotebookLMTab({
                         'text/markdown'
                       )
                     }
-                    className="pr-pill inline-flex items-center gap-1 border border-line bg-surface px-2 py-0.5 text-[11px] text-ink-secondary hover:text-ink cursor-pointer"
+                    className="pr-pill inline-flex min-h-[44px] items-center gap-1 border border-line bg-surface px-3 py-1 text-[11px] text-ink-secondary hover:text-ink cursor-pointer"
                   >
                     <Download className="h-3 w-3" /> .md
                   </button>
@@ -1710,7 +1713,7 @@ export function NotebookLMTab({
                   <a
                     href="https://notebooklm.google.com/"
                     target="_blank"
-                    rel="noreferrer"
+                    rel="noopener noreferrer"
                     className="pr-pill inline-flex items-center gap-1.5 bg-primary px-3 py-1.5 text-xs font-semibold text-primary-ink"
                   >
                     <span>Open NotebookLM</span>

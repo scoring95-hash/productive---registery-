@@ -72,7 +72,7 @@ function getErrorStatus(err: unknown): number {
 function formatErrorMessage(err: unknown): string {
   const raw = err instanceof Error ? err.message : 'Unexpected server error.';
   // Log detail server-side only, scrubbed of anything key-shaped.
-  console.error('[api]', raw.replace(/AIza[0-9A-Za-z_-]{10,}/g, '[redacted]').slice(0, 300));
+  console.error('[api]', redactSensitiveText(raw).slice(0, 300));
   if (getErrorCode(err) === 'MISSING_API_KEY') {
     return 'Server Personal Assistant is not configured. Add your own free Gemini API key in Assistant → Engines, or use Local Coach.';
   }
@@ -83,6 +83,42 @@ function formatErrorMessage(err: unknown): string {
     return 'Gemini rate limit or quota reached. Try again later or use Local Coach.';
   }
   return 'Something went wrong. Please try again, or use Local Coach.';
+}
+
+const SECRET_KEY_PATTERN =
+  /api[_-]?key|access[_-]?token|refresh[_-]?token|auth[_-]?token|bearer|password|passphrase|passcode|secret|credential|private[_-]?key/i;
+
+function redactSensitiveText(input: string): string {
+  return String(input ?? '')
+    .replace(/AIza[0-9A-Za-z_-]{10,}/g, '[redacted API key]')
+    .replace(/\b(?:sk|rk|pk)-[A-Za-z0-9_-]{12,}\b/g, '[redacted API key]')
+    .replace(/\bBearer\s+[A-Za-z0-9._~+/=-]{8,}/gi, 'Bearer [redacted]')
+    .replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi, '[redacted email]');
+}
+
+/** Defense-in-depth: strip secret fields and redact text before provider use. */
+function sanitizeForProvider(value: unknown, depth = 0): unknown {
+  if (typeof value === 'string') return redactSensitiveText(value).slice(0, 4000);
+  if (typeof value === 'number') return Number.isFinite(value) ? value : 0;
+  if (typeof value === 'boolean' || value === null) return value;
+  if (depth >= 6) return undefined;
+  if (Array.isArray(value)) {
+    return value
+      .slice(0, 24)
+      .map((item) => sanitizeForProvider(item, depth + 1))
+      .filter((item) => item !== undefined);
+  }
+  if (value && typeof value === 'object') {
+    const out: Record<string, unknown> = {};
+    for (const [key, child] of Object.entries(value as Record<string, unknown>)) {
+      if (['__proto__', 'constructor', 'prototype'].includes(key)) continue;
+      if (SECRET_KEY_PATTERN.test(key)) continue;
+      const clean = sanitizeForProvider(child, depth + 1);
+      if (clean !== undefined) out[key] = clean;
+    }
+    return out;
+  }
+  return undefined;
 }
 
 function tooLarge(res: Response, label: string): void {
@@ -508,12 +544,16 @@ async function startServer() {
   app.use((req, res, next) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('X-Frame-Options', 'DENY');
-    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    res.setHeader('Referrer-Policy', 'no-referrer');
     res.setHeader('Cross-Origin-Opener-Policy', 'same-origin-allow-popups');
+    res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
     res.setHeader(
       'Permissions-Policy',
-      'camera=(), geolocation=(), payment=(), usb=(), interest-cohort=(), microphone=(self)'
+      'camera=(), geolocation=(), payment=(), usb=(), serial=(), bluetooth=(), interest-cohort=(), browsing-topics=(), microphone=(self)'
     );
+    if (req.path.startsWith('/api/') || req.path === '/mcp') {
+      res.setHeader('Cache-Control', 'no-store');
+    }
     if (IS_PROD) {
       res.setHeader('Content-Security-Policy', PROD_CSP_HEADER);
       const proto = req.headers['x-forwarded-proto'];
@@ -644,7 +684,7 @@ async function startServer() {
       const ai = getGeminiClient();
       const contextStr =
         workspaceContext && typeof workspaceContext === 'object'
-          ? JSON.stringify(workspaceContext).slice(0, 12000)
+          ? JSON.stringify(sanitizeForProvider(workspaceContext)).slice(0, 12000)
           : '{}';
 
       const modeGuidance: Record<string, string> = {
@@ -689,12 +729,13 @@ async function startServer() {
         : [];
 
       const historyText = safeHistory
-        .map((m) => `${m.role === 'user' ? 'User' : 'AI'}: ${m.content.trim()}`)
+        .map((m) => `${m.role === 'user' ? 'User' : 'AI'}: ${redactSensitiveText(m.content.trim())}`)
         .join('\n');
 
+      const safeMessage = redactSensitiveText(message.trim());
       const composedInput = historyText
-        ? `Conversation so far:\n${historyText}\n\nLatest user message:\n${message.trim()}`
-        : message.trim();
+        ? `Conversation so far:\n${historyText}\n\nLatest user message:\n${safeMessage}`
+        : safeMessage;
 
       const interaction = await ai.interactions.create({
         model: selectedModel,
@@ -1500,18 +1541,18 @@ async function startServer() {
         tooLarge(res, 'Workspace snapshot');
         return;
       }
-      const compactJson = snapshotJson.slice(0, 16000);
+      const compactJson = JSON.stringify(sanitizeForProvider(snapshot)).slice(0, 16000);
       const ai = getGeminiClient();
 
       const interaction = await ai.interactions.create({
         model: MODEL_FAST,
         input: [
-          `Analyze this user's complete live workspace state and give them an honest, calm, crystal-clear catch-up briefing answering two questions:`,
+          `Analyze this user's minimized workspace summary and give them an honest, calm, crystal-clear catch-up briefing answering two questions:`,
           `1. "Where am I right now?" (summarize progress across roadmap, daily/weekly/monthly goals, focus hours, and streak)`,
           `2. "Am I on the right pace?" (evaluate hours vs targets, remaining priority items, goal completion, and upcoming milestone dates)`,
           `If present in the snapshot, also factor in planMeta, budgetPlan (logged vs planned/available hours & buffer), rechargeDates / isRechargeDayToday (do not penalize protected rest days), habitSummary (active-box score & green zone), weeklyPlans, scheduledTasksToday, and chaptersWithUnits (completedUnits/totalUnits).`,
           `Be encouraging yet truthful — never sugarcoat if behind, and never panic if slightly behind. Reference real numbers and item titles from the data.`,
-          `Live Workspace Snapshot:\n${compactJson}`,
+          `Workspace Summary:\n${compactJson}`,
         ].join('\n\n'),
         system_instruction:
           'You are an executive study & productivity pace coach inside Productive Registry. Deliver sharp, calm, accurate catch-up summaries and pace verdicts strictly grounded in the provided JSON metrics.',

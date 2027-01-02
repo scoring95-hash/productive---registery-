@@ -5,7 +5,6 @@ import {
   NotebookPen,
   Play,
   ShieldCheck,
-  Sparkles,
   Sunrise,
   Sunset,
   Trophy,
@@ -19,7 +18,6 @@ import {
   getRewardSummary,
 } from '../utils/momentum';
 import { formatReadableDate, getTodayKey } from '../utils/storage';
-import { openPersonalAssistant } from './PersonalAssistantButton';
 
 /**
  * Comeback + assistant brief + rewards + trust, sequenced as one compact
@@ -84,7 +82,7 @@ export function MomentumHub() {
   const BriefIcon = brief.mode === 'evening' ? Sunset : Sunrise;
 
   return (
-    <section aria-label="Momentum, assistant brief, rewards and backup status" className="space-y-4">
+    <section aria-label="Momentum, daily brief, rewards and backup status" className="space-y-4">
       {comeback.relevant && (
         <div className="pr-panel pr-comeback-card px-5 py-5 sm:px-6">
           <div className="flex flex-wrap items-start justify-between gap-4">
@@ -120,14 +118,6 @@ export function MomentumHub() {
               </button>
               <button
                 type="button"
-                onClick={() => openPersonalAssistant(comeback.rebalancePrompt)}
-                className="pr-pill inline-flex min-h-[44px] items-center gap-1.5 border border-line bg-surface px-4 py-2 text-sm font-medium text-ink-secondary transition-colors hover:border-line-strong hover:text-ink cursor-pointer"
-              >
-                <Sparkles className="h-4 w-4" aria-hidden="true" />
-                Rebalance missed work
-              </button>
-              <button
-                type="button"
                 onClick={() => openQuickLog()}
                 className="pr-pill inline-flex min-h-[44px] items-center gap-1.5 px-3 py-2 text-sm font-medium text-ink-muted transition-colors hover:bg-surface-muted hover:text-ink cursor-pointer"
               >
@@ -151,14 +141,6 @@ export function MomentumHub() {
                 {brief.headline}
               </h2>
             </div>
-            <button
-              type="button"
-              onClick={() => openPersonalAssistant(brief.prompt)}
-              className="pr-pill inline-flex min-h-[44px] shrink-0 items-center gap-1.5 bg-primary px-4 py-2 text-sm font-semibold text-primary-ink shadow-xs transition-colors hover:bg-primary-hover cursor-pointer"
-            >
-              <Sparkles className="h-4 w-4" aria-hidden="true" />
-              Ask Personal Assistant
-            </button>
           </div>
           <ul className="mt-4 flex flex-wrap gap-2" aria-label={`${brief.title} facts`}>
             {brief.facts.map((fact) => (
@@ -176,7 +158,7 @@ export function MomentumHub() {
             </p>
           )}
           <p className="mt-3 text-xs text-ink-muted">
-            Assistant changes stay preview-first, with confirm and undo.
+            Changes preview first. You confirm.
           </p>
         </div>
 

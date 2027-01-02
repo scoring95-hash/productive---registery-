@@ -44,7 +44,19 @@ import { formatBytes } from '../utils/monthlyArchive';
 import { getBackupStatus, validateBackupCandidate } from '../utils/backup';
 import { STATE_VERSION } from '../data/defaults';
 import { getTodayKey } from '../utils/storage';
-import { getGeminiKeyStorageMode, hasGeminiApiKey } from '../utils/geminiHelium';
+import {
+  clearGeminiApiKey,
+  getGeminiKeyStorageMode,
+  hasGeminiApiKey,
+} from '../utils/geminiHelium';
+import {
+  buildPrivacyChecklist,
+  ChatRetentionDays,
+  PRIVACY_MODE_CONFIGS,
+  PrivacyMode,
+} from '../utils/privacy';
+import { clearAiActionAudit, loadAiActionAudit } from '../utils/aiActionGuard';
+import { loadOpenJarvisConfig, saveOpenJarvisConfig } from '../utils/openJarvis';
 import { ConfirmDialog } from './ConfirmDialog';
 
 interface PrivacySettingsPanelProps {
@@ -66,7 +78,9 @@ export function PrivacySettingsPanel({ onLockNow }: PrivacySettingsPanelProps) {
   const [prefs, setPrefs] = useState<PrivacyPrefs>(() => getPrivacyPrefs());
   const [cryptoOk] = useState<boolean>(() => isWebCryptoAvailable());
   const backupStatus = getBackupStatus(state, getTodayKey());
-  const keyMode = hasGeminiApiKey() ? getGeminiKeyStorageMode() : null;
+  const [keyMode, setKeyMode] = useState(() =>
+    hasGeminiApiKey() ? getGeminiKeyStorageMode() : null
+  );
 
   const [formOpen, setFormOpen] = useState(false);
   const [currentPin, setCurrentPin] = useState('');
@@ -117,26 +131,81 @@ export function PrivacySettingsPanel({ onLockNow }: PrivacySettingsPanelProps) {
       setVaultEncrypted(isVaultEncryptionEnabled());
       setAutoLockMinState(getAutoLockMinutes());
       setPrefs(getPrivacyPrefs());
+      setKeyMode(hasGeminiApiKey() ? getGeminiKeyStorageMode() : null);
     };
     const syncData = () => {
       void refreshInventory();
     };
     window.addEventListener('pr-privacy-lock-updated', sync);
     window.addEventListener('pr-privacy-prefs-updated', sync);
+    window.addEventListener('pr-gemini-config-updated', sync);
     window.addEventListener('pr-local-data-cleared', syncData);
     window.addEventListener('storage', sync);
     return () => {
       window.removeEventListener('pr-privacy-lock-updated', sync);
       window.removeEventListener('pr-privacy-prefs-updated', sync);
+      window.removeEventListener('pr-gemini-config-updated', sync);
       window.removeEventListener('pr-local-data-cleared', syncData);
       window.removeEventListener('storage', sync);
     };
   }, [refreshInventory]);
 
-  const togglePref = (key: keyof PrivacyPrefs, messageOn: string, messageOff: string) => {
-    const next = updatePrivacyPrefs({ [key]: !prefs[key] });
+  const togglePref = (
+    key: 'discreetMode' | 'strictOffline' | 'lockOnHide',
+    messageOn: string,
+    messageOff: string
+  ) => {
+    const value = !prefs[key];
+    const next = updatePrivacyPrefs(
+      key === 'strictOffline'
+        ? { strictOffline: value, mode: value ? 'private' : 'balanced' }
+        : { [key]: value }
+    );
     setPrefs(next);
     showToast(next[key] ? messageOn : messageOff, 'info');
+  };
+
+  const [auditCount, setAuditCount] = useState(() => loadAiActionAudit().length);
+
+  const handlePrivacyMode = (mode: PrivacyMode) => {
+    const config = PRIVACY_MODE_CONFIGS[mode];
+    const next = updatePrivacyPrefs({
+      mode,
+      lockOnHide: mode === 'private' && lockedEnabled ? true : prefs.lockOnHide,
+    });
+    setPrefs(next);
+    if (mode === 'private' && lockedEnabled) {
+      setAutoLockMinutes(15);
+      setAutoLockMinState(15);
+    }
+    if (config.provider) {
+      const cfg = loadOpenJarvisConfig();
+      saveOpenJarvisConfig({ ...cfg, provider: config.provider });
+    }
+    showToast(`${config.label} privacy mode on.`, 'success');
+  };
+
+  const handleRetentionChange = (days: ChatRetentionDays) => {
+    setPrefs(updatePrivacyPrefs({ chatRetentionDays: days }));
+    showToast(
+      days === 0
+        ? 'Assistant chats kept until you delete them.'
+        : `Assistant chats older than ${days} days will be removed.`,
+      'info'
+    );
+  };
+
+  const handleClearAssistantChats = () => {
+    clearAiChatHistory();
+    void refreshInventory();
+    showToast('Assistant conversations cleared from this browser.', 'info');
+  };
+
+  const handleDeleteApiKey = () => {
+    clearGeminiApiKey();
+    setKeyMode(null);
+    void refreshInventory();
+    showToast('Saved browser API key deleted.', 'info');
   };
 
   const handleSavePasscode = async (e: React.FormEvent) => {
@@ -340,12 +409,21 @@ export function PrivacySettingsPanel({ onLockNow }: PrivacySettingsPanelProps) {
     resetAllData();
     setLockedEnabled(false);
     setAutoLockMinState(0);
-    setPrefs({ discreetMode: false, strictOffline: false, lockOnHide: false });
+    setPrefs(getPrivacyPrefs());
+    setKeyMode(null);
+    setAuditCount(0);
     await refreshInventory();
     showToast('All local data, notes, chats, monthly files, and passcode erased.', 'info');
   };
 
   const totalBytes = buckets.reduce((sum, b) => sum + b.bytes, 0);
+  const privacyChecklist = buildPrivacyChecklist({
+    vaultEncrypted,
+    strictOffline: prefs.strictOffline,
+    keyMode,
+    backupDue: backupStatus.due,
+    lastBackupAt: state.lastBackupAt ?? null,
+  });
 
   return (
     <section className="pr-panel p-4 sm:p-6 space-y-7">
@@ -371,6 +449,108 @@ export function PrivacySettingsPanel({ onLockNow }: PrivacySettingsPanelProps) {
             <span>Lock Now</span>
           </button>
         )}
+      </div>
+
+      {/* Plain-language privacy dashboard */}
+      <div className="space-y-3 rounded-2xl bg-surface-muted/35 p-4">
+        <div>
+          <h3 className="text-xs font-semibold text-ink">Choose your privacy mode</h3>
+          <p className="mt-0.5 text-[11px] leading-relaxed text-ink-muted">
+            Built-in Assistant is inside the app. Linked AI is separate through MCP and gets no personal data by default in every mode.
+          </p>
+        </div>
+        <div className="grid grid-cols-1 gap-2 sm:grid-cols-3" role="group" aria-label="Privacy mode">
+          {(Object.values(PRIVACY_MODE_CONFIGS)).map((config) => {
+            const active = prefs.mode === config.mode;
+            return (
+              <button
+                key={config.mode}
+                type="button"
+                aria-pressed={active}
+                onClick={() => handlePrivacyMode(config.mode)}
+                className={`min-h-[44px] rounded-xl p-3 text-left cursor-pointer ${
+                  active
+                    ? 'bg-primary text-primary-ink'
+                    : 'bg-surface/70 text-ink hover:bg-surface'
+                }`}
+              >
+                <span className="block text-xs font-bold">{config.label}</span>
+                <span
+                  className={`mt-1 block text-[11px] leading-relaxed ${
+                    active ? 'text-primary-ink/85' : 'text-ink-muted'
+                  }`}
+                >
+                  {config.detail}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+        <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+          <label className="flex min-h-[44px] items-center gap-2 text-xs font-medium text-ink-secondary">
+            <span>Assistant chat retention</span>
+            <select
+              value={prefs.chatRetentionDays}
+              onChange={(e) =>
+                handleRetentionChange(Number(e.target.value) as ChatRetentionDays)
+              }
+              className="pr-control min-h-[44px] px-2 py-2 text-xs text-ink"
+            >
+              <option value={7}>7 days</option>
+              <option value={30}>30 days</option>
+              <option value={90}>90 days</option>
+              <option value={0}>Until I delete</option>
+            </select>
+          </label>
+          <p className="text-[11px] text-ink-muted">
+            AI action audit: {auditCount} redacted entr{auditCount === 1 ? 'y' : 'ies'}, kept up to 90 days.
+          </p>
+        </div>
+        <ul className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+          {privacyChecklist.map((item) => (
+            <li key={item.id} className="rounded-xl bg-surface/70 p-3">
+              <p className="flex items-center gap-2 text-xs font-semibold text-ink">
+                <span
+                  aria-hidden="true"
+                  className={`h-2 w-2 shrink-0 rounded-full ${
+                    item.status === 'attention' ? 'bg-alert' : 'bg-primary'
+                  }`}
+                />
+                <span>{item.label}</span>
+              </p>
+              <p className="mt-1 text-[11px] leading-relaxed text-ink-muted">{item.detail}</p>
+            </li>
+          ))}
+        </ul>
+        <div className="flex flex-wrap gap-2">
+          <button
+            type="button"
+            onClick={handleClearAssistantChats}
+            className="pr-pill inline-flex min-h-[44px] items-center px-3.5 py-2 text-xs font-medium text-ink-secondary hover:bg-surface hover:text-ink cursor-pointer"
+          >
+            Clear Assistant chats
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              clearAiActionAudit();
+              setAuditCount(0);
+              showToast('AI action audit cleared.', 'info');
+            }}
+            className="pr-pill inline-flex min-h-[44px] items-center px-3.5 py-2 text-xs font-medium text-ink-secondary hover:bg-surface hover:text-ink cursor-pointer"
+          >
+            Clear AI audit
+          </button>
+          {keyMode && (
+            <button
+              type="button"
+              onClick={handleDeleteApiKey}
+              className="pr-pill inline-flex min-h-[44px] items-center px-3.5 py-2 text-xs font-medium text-alert hover:bg-alert-soft cursor-pointer"
+            >
+              Delete saved API key
+            </button>
+          )}
+        </div>
       </div>
 
       {/* Live Whole-App Privacy Controls */}
@@ -448,6 +628,7 @@ export function PrivacySettingsPanel({ onLockNow }: PrivacySettingsPanelProps) {
           </button>
         </div>
       </div>
+
 
       {/* Workspace Passcode Lock */}
       <div className="space-y-4 border-t border-line/60 pt-5">
@@ -746,9 +927,15 @@ export function PrivacySettingsPanel({ onLockNow }: PrivacySettingsPanelProps) {
                   : ' No backup export recorded yet.'}
               </p>
               <p className="mt-1 text-[11px] text-ink-muted">
-                Workspace data stays in this browser unless you export it or send a prompt to the Personal Assistant.
+                Workspace data stays in this browser unless you export it or use a cloud/local-server Assistant engine.
                 {keyMode
-                  ? ` Your API key is kept ${keyMode === 'persistent' ? 'in the encrypted browser vault' : 'for this browser session only'} and is never included in backups.`
+                  ? ` Your API key is kept ${
+                      keyMode === 'session'
+                        ? 'for this browser session only'
+                        : vaultEncrypted
+                          ? 'in the encrypted browser vault'
+                          : 'persistently on this device without vault encryption'
+                    } and is never included in backups.`
                   : ' No browser API key is saved, and backups never include API keys.'}
               </p>
             </div>
@@ -925,13 +1112,13 @@ export function PrivacySettingsPanel({ onLockNow }: PrivacySettingsPanelProps) {
         <div className="px-4 py-3">
           <p className="text-xs font-semibold text-ink">No Accounts or Tracking</p>
           <p className="mt-0.5 text-[11px] leading-relaxed text-ink-muted">
-            Zero cloud sync, zero analytics, zero external fonts, and strict CSP + origin-only referrer headers.
+            No account, cloud sync, analytics, or external fonts in the app. Production responses use CSP, no-referrer, and restrictive permission headers.
           </p>
         </div>
         <div className="px-4 py-3">
           <p className="text-xs font-semibold text-ink">Personal Assistant &amp; Vault Boundary</p>
           <p className="mt-0.5 text-[11px] leading-relaxed text-ink-muted">
-            When Personal Assistant is active, prompts go to <code className="font-mono">/api/ai/*</code> or directly to Google&apos;s API using your vault-encrypted key. Strict Offline Shield blocks all of them.
+            Local Coach stays on-device. Cloud Assistant sends your message, recent chat, and enabled context categories to the app server or Google using your key. Notes, mistakes, and videos are off by default. Strict Offline Shield blocks cloud calls.
           </p>
         </div>
         <div className="px-4 py-3">

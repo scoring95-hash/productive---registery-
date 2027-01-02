@@ -20,7 +20,21 @@ import {
 } from '../src/utils/momentum';
 import { daysBetween, getWeekDateKeys, normalizeState, shiftDateKey } from '../src/utils/storage';
 import { guardAiAction, isAutoApplySafe } from '../src/utils/aiActionGuard';
+import {
+  ASSISTANT_TRUST_COPY,
+  getAssistantPageContext,
+} from '../src/utils/assistantContext';
 import { stripDangerousKeys } from '../src/utils/privacyCrypto';
+import {
+  buildPrivacyChecklist,
+  DEFAULT_AI_CONTEXT_FLAGS,
+  PRIVACY_MODE_CONFIGS,
+  pruneByRetention,
+  redactSensitiveText,
+  sanitizeForAi,
+  scopeAiContext,
+  stripSecretFields,
+} from '../src/utils/privacy';
 import {
   createRateLimiter,
   isAllowedOriginRequest,
@@ -473,4 +487,115 @@ test('voice quick-log parsing extracts subject, topic, and duration', () => {
     durationMin: 90,
   });
   assert.equal(parseVoiceQuickLog('half an hour of revision', ['Physics']).durationMin, 30);
+});
+
+test('assistant page contexts are simple, grounded, and preview-first', () => {
+  const today = getAssistantPageContext('today', {
+    subject: 'Physics',
+    nextTitle: 'Block 1 · Deep Work',
+    remainingBlocks: 2,
+    overdueTasks: 1,
+  });
+  assert.equal(today.primary.label, 'Plan my day');
+  assert.match(today.title, /2 blocks/);
+  assert.match(today.primary.prompt, /Preview any changes/);
+  assert.equal(today.secondary?.label, 'Rebalance missed work');
+
+  const tests = getAssistantPageContext('tests', {
+    openErrors: 3,
+    dueReviews: 2,
+    upcomingTestTitle: 'Physics mock',
+    upcomingTestDate: '2027-01-04',
+  });
+  assert.equal(tests.primary.label, 'Review mistakes');
+  assert.equal(tests.secondary?.label, 'Find mistake patterns');
+  assert.match(tests.title, /2 mistake reviews due/);
+  assert.match(tests.description, /Mon, Jan 4/);
+  assert.doesNotMatch(tests.description, /2027-01-04/);
+
+  const grill = getAssistantPageContext('grill', { subject: 'Chemistry', dueCards: 0 });
+  assert.equal(grill.primary.label, 'Quiz me');
+  assert.match(grill.primary.prompt, /Chemistry/);
+
+  const privacy = getAssistantPageContext('customize', { customizeSection: 'privacy' });
+  assert.equal(privacy.primary.label, 'Check my privacy setup');
+  const data = getAssistantPageContext('customize', { customizeSection: 'data' });
+  assert.equal(data.primary.label, 'Check my backup setup');
+  const themes = getAssistantPageContext('customize', { customizeSection: 'themes' });
+  assert.equal(themes.primary.label, 'Simplify my workspace');
+
+  for (const tab of ['overview', 'today', 'syllabus', 'tests', 'grill', 'customize', 'ai'] as const) {
+    const context = getAssistantPageContext(tab, {});
+    assert.ok(context.primary.label.length > 0);
+    assert.ok(context.secondary?.label);
+    assert.doesNotMatch(context.title, /strict|coach mode/i);
+  }
+  assert.equal(ASSISTANT_TRUST_COPY, 'Changes preview first. You confirm.');
+});
+
+test('privacy defaults minimize AI context and redact secrets', () => {
+  assert.deepEqual(DEFAULT_AI_CONTEXT_FLAGS, {
+    roadmap: true,
+    errors: false,
+    youtube: false,
+    notes: false,
+  });
+  assert.equal(PRIVACY_MODE_CONFIGS.private.strictOffline, true);
+  assert.equal(PRIVACY_MODE_CONFIGS.private.provider, 'local-coach');
+  assert.equal(PRIVACY_MODE_CONFIGS.connected.aiContextFlags.notes, false);
+
+  const scoped = scopeAiContext(
+    {
+      pendingChapters: [{ t: 'Optics' }],
+      openErrors: [{ sum: 'secret mistake' }],
+      videos: [{ t: 'Lecture' }],
+      apiKey: 'AIza1234567890abcdefghij',
+      contact: 'person@example.com',
+    },
+    DEFAULT_AI_CONTEXT_FLAGS,
+    [{ t: 'Note', s: 'Physics', c: 'private note' }]
+  );
+  assert.equal((scoped.pendingChapters as unknown[]).length, 1);
+  assert.deepEqual(scoped.openErrors, []);
+  assert.deepEqual(scoped.videos, []);
+  assert.deepEqual(scoped.localNotes, []);
+  assert.equal('apiKey' in scoped, false);
+  assert.equal(scoped.contact, '[redacted email]');
+
+  assert.doesNotMatch(
+    redactSensitiveText('key AIza1234567890abcdefghij Bearer abcdefghijklmnop'),
+    /AIza|abcdefghijklmnop/
+  );
+  assert.deepEqual(
+    sanitizeForAi({ nested: { password: 'x', title: 'Keep' }, __proto__: { polluted: true } }),
+    { nested: { title: 'Keep' } }
+  );
+  assert.deepEqual(stripSecretFields({ title: 'Keep', geminiApiKey: 'x' }), { title: 'Keep' });
+});
+
+test('privacy retention and checklist are explicit and accurate', () => {
+  const now = Date.parse('2027-01-31T00:00:00Z');
+  const items = [
+    { id: 'old', updatedAt: '2027-01-01T00:00:00Z' },
+    { id: 'new', updatedAt: '2027-01-30T00:00:00Z' },
+    { id: 'undated' },
+  ];
+  assert.deepEqual(
+    pruneByRetention(items, 7, now).map((item) => item.id),
+    ['new', 'undated']
+  );
+  assert.equal(pruneByRetention(items, 0, now).length, 3);
+
+  const checklist = buildPrivacyChecklist({
+    vaultEncrypted: false,
+    strictOffline: false,
+    keyMode: 'persistent',
+    backupDue: true,
+    lastBackupAt: null,
+  });
+  assert.equal(checklist.find((item) => item.id === 'api-key')?.status, 'attention');
+  assert.match(
+    checklist.find((item) => item.id === 'linked-ai')?.detail ?? '',
+    /no personal data by default/
+  );
 });

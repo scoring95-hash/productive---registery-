@@ -1,6 +1,12 @@
 import { AiCitation, AiProposedAction } from '../types/study';
 import { LocalArtifact } from './localCoach';
-import { vaultGetItem, vaultRemoveItem, vaultSetItem } from './privacyCrypto';
+import {
+  getPrivacyPrefs,
+  vaultGetItem,
+  vaultRemoveItem,
+  vaultSetItem,
+} from './privacyCrypto';
+import { pruneByRetention } from './privacy';
 
 export const AI_CHAT_STORAGE_KEY = 'productive_registry_ai_chat_v1';
 export const AI_THREADS_STORAGE_KEY = 'productive_registry_ai_threads_v2';
@@ -45,6 +51,20 @@ export function createNewThread(title = 'New conversation'): AiChatThread {
   };
 }
 
+/** Apply the user's chat-retention choice; welcome-only threads are kept. */
+export function pruneAiThreads(
+  threads: AiChatThread[],
+  retentionDays: number,
+  now = Date.now()
+): AiChatThread[] {
+  const pruned = pruneByRetention(threads, retentionDays, now).map((thread) => ({
+    ...thread,
+    messages: pruneByRetention(thread.messages, retentionDays, now),
+  }));
+  const nonEmpty = pruned.filter((thread) => thread.messages.length > 0);
+  return nonEmpty.length > 0 ? nonEmpty.slice(0, 20) : [createNewThread('Workspace Chat')];
+}
+
 export function loadAiThreads(): AiChatThread[] {
   try {
     const raw = vaultGetItem(AI_THREADS_STORAGE_KEY);
@@ -59,7 +79,9 @@ export function loadAiThreads(): AiChatThread[] {
             Array.isArray(t.messages) &&
             t.messages.length > 0
         );
-        if (clean.length > 0) return clean.slice(0, 20);
+        if (clean.length > 0) {
+          return pruneAiThreads(clean, getPrivacyPrefs().chatRetentionDays);
+        }
       }
     }
   } catch {
@@ -87,7 +109,8 @@ export function deriveThreadTitle(messages: AiChatMessage[]): string {
 
 export function saveAiThreads(threads: AiChatThread[]): void {
   try {
-    const trimmed = threads.slice(0, 20).map((t) => ({
+    const retained = pruneAiThreads(threads, getPrivacyPrefs().chatRetentionDays);
+    const trimmed = retained.slice(0, 20).map((t) => ({
       ...t,
       messages: t.messages.slice(-40),
     }));

@@ -1,0 +1,270 @@
+/**
+ * Privacy helpers for built-in AI context and the Privacy dashboard.
+ *
+ * Productive Registry is local-first. These helpers make the small amount
+ * of context that may be sent to a cloud/local AI engine summary-first,
+ * category-scoped, capped, and redacted. They are pure functions so the
+ * defaults can be unit-tested without a browser.
+ */
+
+export interface AiContextFlags {
+  roadmap: boolean;
+  errors: boolean;
+  youtube: boolean;
+  notes: boolean;
+}
+
+/**
+ * Safest useful defaults: today's core summary plus roadmap titles.
+ * Mistake summaries, saved-video titles, and especially raw notes stay
+ * out until the user explicitly enables them in Assistant → Advanced.
+ */
+export const DEFAULT_AI_CONTEXT_FLAGS: AiContextFlags = {
+  roadmap: true,
+  errors: false,
+  youtube: false,
+  notes: false,
+};
+
+export type PrivacyMode = 'private' | 'balanced' | 'connected';
+export type ChatRetentionDays = 0 | 7 | 30 | 90;
+
+export interface PrivacyModeConfig {
+  mode: PrivacyMode;
+  label: string;
+  detail: string;
+  strictOffline: boolean;
+  aiContextFlags: AiContextFlags;
+  chatRetentionDays: ChatRetentionDays;
+  /** Provider to select when the user explicitly chooses this mode. */
+  provider: 'local-coach' | 'gemini' | null;
+}
+
+export const PRIVACY_MODE_CONFIGS: Record<PrivacyMode, PrivacyModeConfig> = {
+  private: {
+    mode: 'private',
+    label: 'Private',
+    detail:
+      'Local Coach only. Cloud AI, external embeds/downloads, and LAN AI are blocked. Linked AI gets nothing.',
+    strictOffline: true,
+    aiContextFlags: { ...DEFAULT_AI_CONTEXT_FLAGS },
+    chatRetentionDays: 7,
+    provider: 'local-coach',
+  },
+  balanced: {
+    mode: 'balanced',
+    label: 'Balanced',
+    detail:
+      'Cloud Assistant may receive your message, recent chat, today’s core summary, and roadmap titles. Notes, mistakes, and videos stay off unless you enable them.',
+    strictOffline: false,
+    aiContextFlags: { ...DEFAULT_AI_CONTEXT_FLAGS },
+    chatRetentionDays: 30,
+    provider: null,
+  },
+  connected: {
+    mode: 'connected',
+    label: 'Connected',
+    detail:
+      'Cloud Assistant may also receive mistake summaries and saved-video titles. Raw notes still stay off unless you explicitly enable them. Linked AI remains separate through MCP.',
+    strictOffline: false,
+    aiContextFlags: { roadmap: true, errors: true, youtube: true, notes: false },
+    chatRetentionDays: 30,
+    provider: 'gemini',
+  },
+};
+
+/** Remove dated records older than the retention window. 0 = keep until deleted. */
+export function pruneByRetention<T extends { updatedAt?: string; createdAt?: string; at?: string }>(
+  items: T[],
+  retentionDays: number,
+  now = Date.now()
+): T[] {
+  if (!retentionDays || retentionDays <= 0) return items;
+  const cutoff = now - retentionDays * 24 * 60 * 60 * 1000;
+  return items.filter((item) => {
+    const stamp = item.updatedAt || item.createdAt || item.at;
+    if (!stamp) return true;
+    const time = Date.parse(stamp);
+    return !Number.isFinite(time) || time >= cutoff;
+  });
+}
+
+const SECRET_KEY_PATTERN =
+  /^(?:.*[_-])?(api[_-]?key|access[_-]?token|refresh[_-]?token|auth[_-]?token|bearer|password|passphrase|passcode|secret|credential|private[_-]?key|session[_-]?key|gemini.*key)$/i;
+const DANGEROUS_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
+export function isSecretLikeKey(key: string): boolean {
+  return SECRET_KEY_PATTERN.test(key.trim());
+}
+
+/** Redact credential/contact-shaped text before it leaves the device. */
+export function redactSensitiveText(input: string): string {
+  return String(input ?? '')
+    .replace(/AIza[0-9A-Za-z_-]{10,}/g, '[redacted API key]')
+    .replace(/\b(?:sk|rk|pk)-[A-Za-z0-9_-]{12,}\b/g, '[redacted API key]')
+    .replace(/\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9_]{12,}\b/g, '[redacted token]')
+    .replace(/\bgithub_pat_[A-Za-z0-9_]{12,}\b/g, '[redacted token]')
+    .replace(/\bxox[baprs]-[A-Za-z0-9-]{10,}\b/g, '[redacted token]')
+    .replace(/\bBearer\s+[A-Za-z0-9._~+/=-]{8,}/gi, 'Bearer [redacted]')
+    .replace(
+      /\b(api[_-]?key|access[_-]?token|password|passphrase|secret)\s*[:=]\s*[^\s,;]+/gi,
+      '$1=[redacted]'
+    )
+    .replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi, '[redacted email]')
+    .replace(
+      /([?&](?:api[_-]?key|access[_-]?token|token|key|password|secret)=)[^&#\s]+/gi,
+      '$1[redacted]'
+    )
+    .replace(/(https?:\/\/)[^/\s:@]+:[^/\s@]+@/gi, '$1[redacted]@');
+}
+
+interface SanitizeOptions {
+  maxDepth?: number;
+  maxArrayItems?: number;
+  maxStringLength?: number;
+}
+
+/**
+ * Deep-copy a value for AI/provider use: drop secret-like and dangerous
+ * fields, redact credential-shaped strings, and cap depth/size.
+ */
+export function sanitizeForAi<T>(value: T, options: SanitizeOptions = {}): T {
+  const maxDepth = options.maxDepth ?? 6;
+  const maxArrayItems = options.maxArrayItems ?? 24;
+  const maxStringLength = options.maxStringLength ?? 1000;
+
+  const walk = (current: unknown, depth: number): unknown => {
+    if (typeof current === 'string') {
+      return redactSensitiveText(current).slice(0, maxStringLength);
+    }
+    if (typeof current === 'number') return Number.isFinite(current) ? current : 0;
+    if (typeof current === 'boolean' || current === null) return current;
+    if (depth >= maxDepth) return undefined;
+    if (Array.isArray(current)) {
+      return current
+        .slice(0, maxArrayItems)
+        .map((item) => walk(item, depth + 1))
+        .filter((item) => item !== undefined);
+    }
+    if (current && typeof current === 'object') {
+      const out: Record<string, unknown> = {};
+      for (const [key, child] of Object.entries(current as Record<string, unknown>)) {
+        if (DANGEROUS_KEYS.has(key) || isSecretLikeKey(key)) continue;
+        const clean = walk(child, depth + 1);
+        if (clean !== undefined) out[key] = clean;
+      }
+      return out;
+    }
+    return undefined;
+  };
+
+  return walk(value, 0) as T;
+}
+
+/**
+ * Apply the user's category choices to the compact Assistant context.
+ * Core today/session/goal/test summaries remain because they are the
+ * minimum needed for planning; optional categories are removed entirely
+ * when off. Raw notes are only present when explicitly enabled, and are
+ * shortened/redacted even then.
+ */
+export function scopeAiContext(
+  context: Record<string, unknown>,
+  flags: AiContextFlags = DEFAULT_AI_CONTEXT_FLAGS,
+  localNotes: Array<{ t: string; s: string; c: string }> = []
+): Record<string, unknown> {
+  const scoped: Record<string, unknown> = {
+    ...context,
+    pendingChapters: flags.roadmap ? context.pendingChapters : [],
+    openErrors: flags.errors ? context.openErrors : [],
+    videos: flags.youtube ? context.videos : [],
+    localNotes: flags.notes
+      ? localNotes.slice(0, 3).map((note) => ({
+          t: note.t,
+          s: note.s,
+          c: redactSensitiveText(note.c).slice(0, 240),
+        }))
+      : [],
+  };
+  return sanitizeForAi(scoped);
+}
+
+/**
+ * Remove credential-like fields before a backup/export is written.
+ * Unlike sanitizeForAi, this preserves ordinary workspace text exactly.
+ */
+export function stripSecretFields<T>(value: T, depth = 0): T {
+  if (depth > 12 || !value || typeof value !== 'object') return value;
+  if (Array.isArray(value)) {
+    return value.map((item) => stripSecretFields(item, depth + 1)) as T;
+  }
+  const out: Record<string, unknown> = {};
+  for (const [key, child] of Object.entries(value as Record<string, unknown>)) {
+    if (DANGEROUS_KEYS.has(key) || isSecretLikeKey(key)) continue;
+    out[key] = stripSecretFields(child, depth + 1);
+  }
+  return out as T;
+}
+
+export interface PrivacyChecklistItem {
+  id: 'local-data' | 'ai-sharing' | 'api-key' | 'backup' | 'linked-ai';
+  label: string;
+  status: 'good' | 'attention' | 'info';
+  detail: string;
+}
+
+export function buildPrivacyChecklist(input: {
+  vaultEncrypted: boolean;
+  strictOffline: boolean;
+  keyMode: 'session' | 'persistent' | null;
+  backupDue: boolean;
+  lastBackupAt: string | null;
+}): PrivacyChecklistItem[] {
+  return [
+    {
+      id: 'local-data',
+      label: 'Your workspace',
+      status: input.vaultEncrypted ? 'good' : 'info',
+      detail: input.vaultEncrypted
+        ? 'Stored on this device in the encrypted vault.'
+        : 'Stored on this device. Add a passcode to encrypt it at rest.',
+    },
+    {
+      id: 'ai-sharing',
+      label: 'Built-in Assistant sharing',
+      status: input.strictOffline ? 'good' : 'info',
+      detail: input.strictOffline
+        ? 'Strict Offline Shield is on — cloud AI and external requests are blocked.'
+        : 'Cloud AI receives only your message, recent chat, and enabled context categories. Notes, mistakes, and videos are off by default.',
+    },
+    {
+      id: 'api-key',
+      label: 'Browser API key',
+      status:
+        input.keyMode === 'persistent' && !input.vaultEncrypted ? 'attention' : 'good',
+      detail:
+        input.keyMode === null
+          ? 'No browser API key is saved. Backups never include API keys.'
+          : input.keyMode === 'session'
+            ? 'Kept for this browser session only and never included in backups.'
+            : input.vaultEncrypted
+              ? 'Saved in the encrypted browser vault and never included in backups.'
+              : 'Saved persistently without vault encryption. Use session-only or enable the passcode lock.',
+    },
+    {
+      id: 'backup',
+      label: 'Backup',
+      status: input.backupDue ? 'attention' : 'good',
+      detail: input.lastBackupAt
+        ? `Last export recorded ${new Date(input.lastBackupAt).toLocaleString()}. Protected backups are password-encrypted.`
+        : 'No backup export recorded yet. Use a protected backup before moving devices.',
+    },
+    {
+      id: 'linked-ai',
+      label: 'Linked AI (MCP)',
+      status: 'good',
+      detail:
+        'Separate from the built-in Assistant. It receives no personal data by default; never paste a full backup into an untrusted MCP server.',
+    },
+  ];
+}

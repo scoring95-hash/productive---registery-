@@ -6,6 +6,7 @@ import {
   vaultRemoveItem,
   vaultSetItem,
 } from './privacyCrypto';
+import { redactSensitiveText, sanitizeForAi } from './privacy';
 
 export const GEMINI_HELIUM_MODEL = 'gemini-helium';
 export const GEMINI_HELIUM_LABEL = 'Personal Assistant';
@@ -400,7 +401,7 @@ export function hasGeminiApiKey(): boolean {
 
 export function saveGeminiApiKey(
   apiKey: string,
-  mode: GeminiKeyStorageMode = 'persistent'
+  mode: GeminiKeyStorageMode = 'session'
 ): void {
   const clean = apiKey.trim();
   if (!clean) {
@@ -823,6 +824,12 @@ export async function sendGeminiHeliumChat(params: {
 }): Promise<GeminiChatResponse> {
   assertNetworkAllowed();
   const byok = loadGeminiApiKey();
+  const safeMessage = redactSensitiveText(params.message.trim()).slice(0, 8000);
+  const safeHistory = params.history.slice(-10).map((m) => ({
+    role: m.role,
+    content: redactSensitiveText(m.content).slice(0, 4000),
+  }));
+  const safeContext = sanitizeForAi(params.workspaceContext ?? {});
 
   if (byok) {
     const modeGuidance: Record<string, string> = {
@@ -839,10 +846,10 @@ export async function sendGeminiHeliumChat(params: {
       params.dryRun
         ? 'Dry-Run Mode is ON: clearly mention that proposed actions are previews.'
         : 'Confirm proposed actions clearly in plain English after calling tools.',
-      `Current Workspace Context JSON: ${JSON.stringify(params.workspaceContext ?? {}).slice(0, 12000)}`,
+      `Current Workspace Context JSON: ${JSON.stringify(safeContext).slice(0, 12000)}`,
     ].join('\n\n');
 
-    const historyText = params.history
+    const historyText = safeHistory
       .slice(-10)
       .filter((m) => m.content.trim().length > 0)
       .map((m) => `${m.role === 'user' ? 'User' : 'AI'}: ${m.content.trim()}`)
@@ -852,8 +859,8 @@ export async function sendGeminiHeliumChat(params: {
       byok,
       {
         input: historyText
-          ? `Conversation so far:\n${historyText}\n\nLatest user message:\n${params.message.trim()}`
-          : params.message.trim(),
+          ? `Conversation so far:\n${historyText}\n\nLatest user message:\n${safeMessage}`
+          : safeMessage,
         system_instruction: systemInstruction,
         tools: WORKSPACE_TOOLS,
         generation_config: { thinking_level: params.assistantMode === 'coach' ? 'medium' : 'low' },
@@ -902,9 +909,9 @@ export async function sendGeminiHeliumChat(params: {
   }>(
     '/api/ai/chat',
     {
-      message: params.message,
-      history: params.history.slice(-10),
-      workspaceContext: params.workspaceContext,
+      message: safeMessage,
+      history: safeHistory,
+      workspaceContext: safeContext,
       assistantMode: params.assistantMode,
       dryRun: params.dryRun,
     },
@@ -937,14 +944,15 @@ export async function sendGeminiHeliumCatchUp(
 ): Promise<GeminiCatchUpPayload> {
   assertNetworkAllowed();
   const byok = loadGeminiApiKey();
+  const safeSnapshot = sanitizeForAi(snapshot);
 
   if (byok) {
     const interaction = await callGeminiHeliumDirect(
       byok,
       {
         input: [
-          'Analyze this live workspace snapshot and return an honest, calm catch-up briefing with paceStatus, paceLabel, paceScore (0-100), headline, whereYouAreNow, paceReason, nextMoves (up to 3), and riskAlerts (up to 2).',
-          `Live Workspace Snapshot:\n${JSON.stringify(snapshot).slice(0, 16000)}`,
+          'Analyze this minimized workspace summary and return an honest, calm catch-up briefing with paceStatus, paceLabel, paceScore (0-100), headline, whereYouAreNow, paceReason, nextMoves (up to 3), and riskAlerts (up to 2).',
+          `Workspace Summary:\n${JSON.stringify(safeSnapshot).slice(0, 16000)}`,
         ].join('\n\n'),
         system_instruction:
           'You are an executive study & productivity pace coach inside Productive Registry. Base every number strictly on the provided JSON.',
@@ -973,7 +981,11 @@ export async function sendGeminiHeliumCatchUp(
     return safeJsonParse<GeminiCatchUpPayload>(extractOutputText(interaction), {});
   }
 
-  return postBackendJson<GeminiCatchUpPayload>('/api/ai/catchup', { snapshot }, signal);
+  return postBackendJson<GeminiCatchUpPayload>(
+    '/api/ai/catchup',
+    { snapshot: safeSnapshot },
+    signal
+  );
 }
 
 export async function importPlanWithGeminiHelium(params: {

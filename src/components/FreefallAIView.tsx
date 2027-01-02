@@ -3,7 +3,6 @@ import {
   BookOpen,
   Bot,
   Cpu,
-  Sparkles,
   Upload,
   Youtube,
 } from 'lucide-react';
@@ -12,7 +11,7 @@ import { getActiveAiInfo } from '../utils/localCatchUp';
 import { subscribeWebEdge } from '../utils/webEdgeAI';
 import { HeliumOrb3D } from './HeliumOrb3D';
 import { getNextBestAction } from '../utils/nextAction';
-import { getTodayKey } from '../utils/storage';
+import { formatReadableDate, getTodayKey } from '../utils/storage';
 
 // Heavy assistant and studios load only when opened.
 const AiAssistantTab = lazy(() =>
@@ -96,10 +95,6 @@ export function FreefallAIView() {
     [state.tests]
   );
 
-  const handleDailyBriefing = useCallback(() => {
-    setMode('chat');
-    setBriefingSignal(Date.now());
-  }, []);
 
   const handleBriefingConsumed = useCallback(() => {
     setBriefingSignal(0);
@@ -114,8 +109,8 @@ export function FreefallAIView() {
   }> = [
     { id: 'chat', label: 'Assistant', icon: Bot },
     { id: 'youtube', label: 'YouTube', icon: Youtube, count: youtubeCount },
-    { id: 'notebooklm', label: 'Notes', icon: BookOpen },
-    { id: 'openjarvis', label: 'Engines', icon: Cpu, badgeTone: activeAi.statusTone },
+    { id: 'notebooklm', label: 'Notebook', icon: BookOpen },
+    { id: 'openjarvis', label: 'Setup', icon: Cpu, badgeTone: activeAi.statusTone },
   ];
 
   return (
@@ -135,7 +130,7 @@ export function FreefallAIView() {
                 <button
                   type="button"
                   onClick={() => setActiveTab(contextSummary.action.tab)}
-                  className="pr-pill border border-line bg-surface px-3 py-1.5 font-medium text-ink-secondary transition-colors hover:border-line-strong hover:text-ink cursor-pointer"
+                  className="pr-pill inline-flex min-h-[44px] items-center border border-line bg-surface px-3.5 py-2 font-medium text-ink-secondary transition-colors hover:border-line-strong hover:text-ink cursor-pointer"
                 >
                   Next: {contextSummary.action.title}
                 </button>
@@ -143,7 +138,7 @@ export function FreefallAIView() {
                   <button
                     type="button"
                     onClick={() => setActiveTab('tests')}
-                    className="pr-pill border border-line bg-surface px-3 py-1.5 font-medium text-ink-secondary transition-colors hover:border-line-strong hover:text-ink cursor-pointer"
+                    className="pr-pill inline-flex min-h-[44px] items-center border border-line bg-surface px-3.5 py-2 font-medium text-ink-secondary transition-colors hover:border-line-strong hover:text-ink cursor-pointer"
                   >
                     {contextSummary.dueReviews} review{contextSummary.dueReviews === 1 ? '' : 's'} due
                   </button>
@@ -152,18 +147,11 @@ export function FreefallAIView() {
                   <button
                     type="button"
                     onClick={() => setActiveTab('tests')}
-                    className="pr-pill border border-line bg-surface px-3 py-1.5 font-medium text-ink-secondary transition-colors hover:border-line-strong hover:text-ink cursor-pointer"
+                    className="pr-pill inline-flex min-h-[44px] items-center border border-line bg-surface px-3.5 py-2 font-medium text-ink-secondary transition-colors hover:border-line-strong hover:text-ink cursor-pointer"
                   >
-                    {nextTest.title} · {nextTest.scheduledDate}
+                    {nextTest.title} · {formatReadableDate(nextTest.scheduledDate)}
                   </button>
                 )}
-                <span className="pr-pill inline-flex items-center gap-1.5 bg-surface-muted/70 px-3 py-1.5 font-medium text-ink-muted">
-                  <span
-                    aria-hidden="true"
-                    className={`h-1.5 w-1.5 rounded-full ${activeAi.ready ? 'bg-recovery' : 'bg-boards'}`}
-                  />
-                  {activeAi.shortLabel}
-                </span>
               </div>
             </div>
           </div>
@@ -171,25 +159,18 @@ export function FreefallAIView() {
             <button
               type="button"
               onClick={() => setPlanImportOpen(true)}
-              className="pr-pill inline-flex min-h-[36px] items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium text-ink-secondary transition-colors hover:bg-surface-muted/80 hover:text-ink cursor-pointer"
+              className="pr-pill inline-flex min-h-[44px] items-center gap-1.5 border border-line bg-surface px-4 py-2 text-sm font-medium text-ink-secondary transition-colors hover:border-line-strong hover:text-ink cursor-pointer"
             >
               <Upload className="h-3.5 w-3.5" aria-hidden="true" />
               <span>Import Plan</span>
-            </button>
-            <button
-              type="button"
-              onClick={handleDailyBriefing}
-              className="pr-pill inline-flex min-h-[36px] items-center gap-1.5 bg-primary px-4.5 py-1.5 text-xs font-semibold text-primary-ink cursor-pointer"
-            >
-              <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>Daily Briefing</span>
             </button>
           </div>
         </div>
 
         <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
-          <nav
-            aria-label="AI workspace tabs"
+          <div
+            role="tablist"
+            aria-label="Personal Assistant workspace"
             className="pr-segmented grid w-full max-w-full grid-cols-4 items-center gap-1 rounded-[28px] p-1 min-[430px]:inline-flex min-[430px]:w-auto min-[430px]:rounded-full"
           >
             {tabs.map(({ id, label, icon: Icon, count, badgeTone }) => {
@@ -197,17 +178,36 @@ export function FreefallAIView() {
               return (
                 <button
                   key={id}
+                  id={`assistant-tab-${id}`}
                   type="button"
+                  role="tab"
+                  aria-selected={active}
+                  aria-controls={`assistant-panel-${id}`}
+                  tabIndex={active ? 0 : -1}
                   onClick={() => setMode(id)}
-                  aria-current={active ? 'page' : undefined}
-                  className={`pr-pill inline-flex min-h-[44px] min-w-0 items-center justify-center gap-1 px-1.5 py-1.5 text-[11px] min-[430px]:shrink-0 min-[430px]:gap-1.5 min-[430px]:px-4 min-[430px]:text-xs transition-all whitespace-nowrap cursor-pointer ${
+                  onKeyDown={(e) => {
+                    if (!['ArrowRight', 'ArrowLeft', 'Home', 'End'].includes(e.key)) return;
+                    e.preventDefault();
+                    const index = tabs.findIndex((tab) => tab.id === id);
+                    const next =
+                      e.key === 'Home'
+                        ? tabs[0]
+                        : e.key === 'End'
+                          ? tabs[tabs.length - 1]
+                          : tabs[(index + (e.key === 'ArrowRight' ? 1 : -1) + tabs.length) % tabs.length];
+                    setMode(next.id);
+                    window.requestAnimationFrame(() =>
+                      document.getElementById(`assistant-tab-${next.id}`)?.focus()
+                    );
+                  }}
+                  className={`pr-pill inline-flex min-h-[44px] min-w-0 items-center justify-center gap-1 px-1.5 py-1.5 text-xs min-[430px]:shrink-0 min-[430px]:gap-1.5 min-[430px]:px-4 min-[430px]:text-xs transition-all whitespace-nowrap cursor-pointer ${
                     active
                       ? 'bg-surface text-ink font-semibold shadow-sm'
                       : 'text-ink-secondary font-medium hover:text-ink'
                   }`}
                 >
                   <Icon
-                    className={`h-3.5 w-3.5 ${active ? 'text-primary' : 'text-ink-muted'}`}
+                    className={`hidden h-3.5 w-3.5 min-[430px]:block ${active ? 'text-primary' : 'text-ink-muted'}`}
                     aria-hidden="true"
                   />
                   <span>{label}</span>
@@ -224,15 +224,23 @@ export function FreefallAIView() {
                     />
                   )}
                   {typeof count === 'number' && count > 0 && (
-                    <span className="ml-0.5 font-mono text-[11px] tabular-nums text-ink-muted">
+                    <span className="ml-0.5 hidden font-mono text-[11px] tabular-nums text-ink-muted min-[430px]:inline">
                       {count}
                     </span>
                   )}
                 </button>
               );
             })}
-          </nav>
-
+          </div>
+          <p className="max-w-md text-xs leading-relaxed text-ink-muted lg:text-right">
+            {mode === 'chat'
+              ? 'Built-in central manager: plan, review, quiz, log, and rebalance. Changes preview first. You confirm.'
+              : mode === 'youtube'
+                ? 'More tools: turn videos into notes and recall cards.'
+                : mode === 'notebooklm'
+                  ? 'More tools: study guides from your own notes.'
+                  : 'Setup: connect your Gemini/API key or choose a local/server option. No key? The local fallback still works. Linked external AI stays separate through MCP.'}
+          </p>
         </div>
       </div>
 
@@ -240,6 +248,12 @@ export function FreefallAIView() {
         fallback={
           <div aria-busy="true" className="pr-panel h-44 animate-pulse bg-surface-muted/50" />
         }
+      >
+      <div
+        id={`assistant-panel-${mode}`}
+        role="tabpanel"
+        aria-labelledby={`assistant-tab-${mode}`}
+        tabIndex={0}
       >
       {mode === 'chat' && (
         <AiAssistantTab
@@ -261,6 +275,7 @@ export function FreefallAIView() {
       {mode === 'openjarvis' && (
         <DesktopAppTab onOpenAssistant={() => setMode('chat')} />
       )}
+      </div>
       </Suspense>
     </div>
   );

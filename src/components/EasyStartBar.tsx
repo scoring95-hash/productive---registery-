@@ -1,13 +1,13 @@
 import React, { useMemo } from 'react';
-import { CheckCircle2, Feather, NotebookPen, Play, Sparkles, Timer } from 'lucide-react';
+import { CheckCircle2, Feather, NotebookPen, Play, Timer } from 'lucide-react';
 import { useStudy } from '../context/StudyContext';
 import { getBlockLog, getExecutionBlocks } from '../utils/storage';
-import { openPersonalAssistant } from './PersonalAssistantButton';
 
 /**
  * One-tap entry for low-energy moments. The targets stay fully visible —
  * this only removes the "where do I even begin?" decision. Every tile runs
- * an existing action: start the timer, ask the assistant, or quick-log.
+ * an existing action: start the timer or quick-log. Planning lives in
+ * the single Personal Assistant command head below, not duplicated here.
  */
 export function EasyStartBar() {
   const {
@@ -97,7 +97,7 @@ export function EasyStartBar() {
           </h2>
           <p className="pr-easy-muted mt-1 text-[13px] leading-relaxed">
             {allBlocksDone
-              ? 'Log anything extra, review a mistake, or let the assistant plan tomorrow.'
+              ? 'Log anything extra, review a mistake, or plan tomorrow with the Assistant below.'
               : `Next up: ${blockShort}. Your full target stays right here — no hiding, no pressure tricks.`}
           </p>
         </div>
@@ -149,11 +149,11 @@ export function EasyStartBar() {
         )}
       </p>
 
-      <div className="mt-4 grid grid-cols-2 gap-2.5 lg:grid-cols-4">
+      <div className="mt-4 grid grid-cols-2 gap-2.5 sm:grid-cols-3">
         <button
           type="button"
           onClick={() => startBlock(false)}
-          className="pr-start-tile pr-start-tile-primary"
+          className="pr-start-tile pr-start-tile-primary col-span-2 sm:col-span-1"
         >
           {allBlocksDone && !timerRunning ? (
             <CheckCircle2 className="h-5 w-5" aria-hidden="true" />
@@ -167,19 +167,6 @@ export function EasyStartBar() {
           <Timer className="h-5 w-5" aria-hidden="true" />
           <span>Just 2 minutes</span>
           <small>Low-energy start</small>
-        </button>
-        <button
-          type="button"
-          onClick={() =>
-            openPersonalAssistant(
-              'Plan my day for me. Keep it realistic, show me the first small step, and preview any changes before applying them.'
-            )
-          }
-          className="pr-start-tile"
-        >
-          <Sparkles className="h-5 w-5" aria-hidden="true" />
-          <span>Plan it for me</span>
-          <small>Personal Assistant</small>
         </button>
         <button type="button" onClick={() => openQuickLog()} className="pr-start-tile">
           <NotebookPen className="h-5 w-5" aria-hidden="true" />

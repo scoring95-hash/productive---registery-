@@ -45,7 +45,6 @@ import {
   getGeminiKeyStorageMode,
   hasGeminiApiKey,
   isGeminiKeyStorageEncrypted,
-  loadGeminiApiKey,
   saveGeminiApiKey,
   GeminiKeyStorageMode,
   testGeminiApiKey,
@@ -97,9 +96,10 @@ export function DesktopAppTab({
   const [savedKeyExists, setSavedKeyExists] = useState(() => hasGeminiApiKey());
   const keyStorageEncrypted = isGeminiKeyStorageEncrypted();
   const [keyStorageMode, setKeyStorageMode] = useState<GeminiKeyStorageMode>(
-    () => getGeminiKeyStorageMode() ?? (keyStorageEncrypted ? 'persistent' : 'session')
+    () => getGeminiKeyStorageMode() ?? 'session'
   );
-  const [keyInput, setKeyInput] = useState(() => loadGeminiApiKey());
+  // Never prefill a saved secret into the DOM. Paste a new key to replace it.
+  const [keyInput, setKeyInput] = useState('');
   const [showKey, setShowKey] = useState(false);
   const [heliumTesting, setHeliumTesting] = useState(false);
   const [heliumTestResult, setHeliumTestResult] = useState<{
@@ -116,9 +116,9 @@ export function DesktopAppTab({
 
   // Study pack export toggles (inside Advanced)
   const [incRoadmap, setIncRoadmap] = useState(true);
-  const [incErrors, setIncErrors] = useState(true);
-  const [incYouTube, setIncYouTube] = useState(true);
-  const [incNotes, setIncNotes] = useState(true);
+  const [incErrors, setIncErrors] = useState(false);
+  const [incYouTube, setIncYouTube] = useState(false);
+  const [incNotes, setIncNotes] = useState(false);
   const [incSessions, setIncSessions] = useState(true);
 
   // Quick test prompt
@@ -390,17 +390,17 @@ export function DesktopAppTab({
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
             <h2 className="pr-heading text-base font-bold text-ink sm:text-lg">
-              Choose Your System AI Engine
+              Assistant Setup
             </h2>
             <p className="mt-0.5 text-xs text-ink-secondary leading-relaxed">
-              Your selected engine powers Assistant, Quick AI (⌘J), Overview Catch Up, YouTube Studio, Notes, and Roadmap helpers everywhere.
+              The built-in Personal Assistant is your central manager everywhere. Connect your own Gemini/API key for cloud reasoning, choose a local/server option, or keep the instant local fallback — no key is required to use the Assistant.
             </p>
           </div>
           {onOpenAssistant && (
             <button
               type="button"
               onClick={onOpenAssistant}
-              className="pr-pill inline-flex min-h-[34px] items-center gap-1.5 border border-line bg-surface px-3.5 py-1.5 text-xs font-semibold text-ink hover:border-line-strong cursor-pointer"
+              className="pr-pill inline-flex min-h-[44px] items-center gap-1.5 border border-line bg-surface px-3.5 py-1.5 text-xs font-semibold text-ink hover:border-line-strong cursor-pointer"
             >
               <span>Open Assistant →</span>
             </button>
@@ -514,23 +514,26 @@ export function DesktopAppTab({
                     spellCheck={false}
                     value={keyInput}
                     onChange={(e) => setKeyInput(e.target.value)}
-                    placeholder="Paste your AIza… key from Google AI Studio"
+                    placeholder={
+                      savedKeyExists
+                        ? 'Saved key hidden — paste a new key to replace it'
+                        : 'Paste your AIza… key from Google AI Studio'
+                    }
                     aria-label="Personal Gemini API key"
-                    className="pr-control min-h-[48px] w-full px-3 pr-14 py-2 font-mono text-xs sm:min-h-[40px] sm:pr-10"
+                    className="pr-control min-h-[52px] w-full px-3 pr-16 py-2 font-mono text-sm sm:text-xs"
                   />
                   <button
                     type="button"
                     onClick={() => setShowKey((v) => !v)}
                     aria-label={showKey ? 'Hide API key' : 'Show API key'}
-                    data-compact-target
-                    className="absolute right-2 top-1/2 -translate-y-1/2 rounded-md p-1 text-ink-muted hover:text-ink cursor-pointer"
+                    className="absolute right-1 top-1/2 inline-flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded-md text-ink-muted hover:text-ink cursor-pointer"
                   >
                     {showKey ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
                   </button>
                 </div>
                 <button
                   type="submit"
-                  className="pr-btn-radius inline-flex min-h-[40px] items-center justify-center gap-1.5 bg-primary px-4 py-2 text-xs font-semibold text-primary-ink cursor-pointer whitespace-nowrap"
+                  className="pr-btn-radius inline-flex min-h-[44px] items-center justify-center gap-1.5 bg-primary px-4 py-2 text-xs font-semibold text-primary-ink cursor-pointer whitespace-nowrap"
                 >
                   <Check className="h-3.5 w-3.5" aria-hidden="true" />
                   <span>{savedKeyExists ? 'Update Key' : 'Save Key'}</span>
@@ -539,7 +542,7 @@ export function DesktopAppTab({
                   type="button"
                   disabled={heliumTesting}
                   onClick={() => void handleTestGeminiHelium()}
-                  className="pr-btn-radius inline-flex min-h-[40px] items-center justify-center gap-1.5 border border-line bg-surface px-4 py-2 text-xs font-semibold text-ink hover:border-line-strong disabled:opacity-50 cursor-pointer whitespace-nowrap"
+                  className="pr-btn-radius inline-flex min-h-[44px] items-center justify-center gap-1.5 border border-line bg-surface px-4 py-2 text-xs font-semibold text-ink hover:border-line-strong disabled:opacity-50 cursor-pointer whitespace-nowrap"
                 >
                   {heliumTesting ? (
                     <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
@@ -554,7 +557,7 @@ export function DesktopAppTab({
                     onClick={handleClearGeminiKey}
                     aria-label="Remove saved Gemini key"
                     title="Remove saved key from this browser"
-                    className="pr-btn-radius inline-flex min-h-[40px] items-center justify-center gap-1 border border-alert/35 bg-alert-soft/50 px-3 py-2 text-xs font-semibold text-alert hover:bg-alert-soft cursor-pointer"
+                    className="pr-btn-radius inline-flex min-h-[44px] items-center justify-center gap-1 border border-alert/35 bg-alert-soft/50 px-3 py-2 text-xs font-semibold text-alert hover:bg-alert-soft cursor-pointer"
                   >
                     <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
                     <span className="sm:hidden">Remove</span>
@@ -567,7 +570,7 @@ export function DesktopAppTab({
               <legend className="text-[11px] font-medium text-ink-secondary">
                 How should this key be stored?
               </legend>
-              <label className="flex items-start gap-2 text-[11px] text-ink-secondary cursor-pointer">
+              <label className="flex min-h-[44px] items-center gap-2 text-[11px] text-ink-secondary cursor-pointer">
                 <input
                   type="radio"
                   name="gemini-key-storage"
@@ -580,7 +583,7 @@ export function DesktopAppTab({
                   the tab closes. Recommended when workspace lock is off.
                 </span>
               </label>
-              <label className="flex items-start gap-2 text-[11px] text-ink-secondary cursor-pointer">
+              <label className="flex min-h-[44px] items-center gap-2 text-[11px] text-ink-secondary cursor-pointer">
                 <input
                   type="radio"
                   name="gemini-key-storage"
@@ -605,8 +608,8 @@ export function DesktopAppTab({
               <a
                 href="https://aistudio.google.com/apikey"
                 target="_blank"
-                rel="noreferrer"
-                className="inline-flex items-center gap-1 font-medium text-primary hover:underline whitespace-nowrap"
+                rel="noopener noreferrer"
+                className="inline-flex min-h-[44px] items-center gap-1 px-2 font-medium text-primary hover:underline whitespace-nowrap"
               >
                 Get free API key <ExternalLink className="h-3 w-3" aria-hidden="true" />
               </a>
@@ -694,13 +697,13 @@ export function DesktopAppTab({
             onBlur={() => persistServerConfig(baseUrl, selectedModel)}
             placeholder="http://127.0.0.1:8000"
             aria-label="Local AI server address"
-            className="pr-control min-h-[40px] flex-1 px-3 py-2 font-mono text-xs"
+            className="pr-control min-h-[44px] flex-1 px-3 py-2 font-mono text-xs"
           />
           <button
             type="button"
             onClick={() => void handleTestConnection()}
             disabled={testing}
-            className="pr-btn-radius inline-flex min-h-[40px] items-center justify-center gap-1.5 border border-primary bg-primary px-4 py-2 text-xs font-semibold text-primary-ink disabled:opacity-50 cursor-pointer whitespace-nowrap"
+            className="pr-btn-radius inline-flex min-h-[44px] items-center justify-center gap-1.5 border border-primary bg-primary px-4 py-2 text-xs font-semibold text-primary-ink disabled:opacity-50 cursor-pointer whitespace-nowrap"
           >
             {testing ? (
               <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
@@ -730,7 +733,7 @@ export function DesktopAppTab({
                   setSelectedModel(e.target.value);
                   persistServerConfig(baseUrl, e.target.value);
                 }}
-                className="pr-control min-h-[40px] w-full px-3 py-2 font-mono text-xs"
+                className="pr-control min-h-[44px] w-full px-3 py-2 font-mono text-xs"
               >
                 {probe.models.map((m) => (
                   <option key={m} value={m}>
@@ -746,13 +749,13 @@ export function DesktopAppTab({
                   persistServerConfig(baseUrl, e.target.value);
                 }}
                 placeholder="Auto-picked once connected"
-                className="pr-control min-h-[40px] w-full px-3 py-2 text-xs"
+                className="pr-control min-h-[44px] w-full px-3 py-2 text-xs"
               />
             )}
           </label>
 
           <div className="flex flex-col justify-end">
-            <label className="pr-card flex min-h-[40px] items-center gap-2.5 bg-canvas px-3 py-2 cursor-pointer text-xs">
+            <label className="pr-card flex min-h-[44px] items-center gap-2.5 bg-canvas px-3 py-2 cursor-pointer text-xs">
               <input
                 type="checkbox"
                 checked={isLocalServerDefault}
@@ -848,7 +851,7 @@ export function DesktopAppTab({
           <ShieldCheck className="mt-0.5 h-3.5 w-3.5 shrink-0 text-recovery" aria-hidden="true" />
           <span>
             Built-in <strong className="text-ink">Local Coach</strong>,{' '}
-            <strong className="text-ink">Notes Studio</strong>, and on-device models work 100% free with zero account.{' '}
+            <strong className="text-ink">Notebook</strong>, and on-device models work 100% free with zero account.{' '}
             <strong className="text-ink">Personal Assistant</strong> works via server config or your own encrypted Google AI Studio key.
           </span>
         </p>
@@ -857,7 +860,7 @@ export function DesktopAppTab({
       {/* Single quiet collapsible section for installs, exports & developer tools */}
       <details className="pr-panel p-4 sm:p-5 group">
         <summary className="flex cursor-pointer list-none items-center justify-between gap-2 text-sm font-semibold text-ink">
-          <span>Advanced &amp; Setup Guides</span>
+          <span>Local server &amp; study-pack guides</span>
           <ChevronDown className="h-4 w-4 text-ink-muted transition-transform group-open:rotate-180" aria-hidden="true" />
         </summary>
 
@@ -869,7 +872,7 @@ export function DesktopAppTab({
               <a
                 href="https://github.com/open-jarvis/OpenJarvis"
                 target="_blank"
-                rel="noreferrer"
+                rel="noopener noreferrer"
                 className="inline-flex items-center gap-1 text-primary hover:underline"
               >
                 OpenJarvis guide <ExternalLink className="h-3 w-3" aria-hidden="true" />
@@ -994,7 +997,7 @@ export function DesktopAppTab({
               <a
                 href="/.well-known/mcp.json"
                 target="_blank"
-                rel="noreferrer"
+                rel="noopener noreferrer"
                 className="inline-flex items-center gap-1 text-[11px] text-primary hover:underline"
               >
                 mcp.json <ExternalLink className="h-3 w-3" aria-hidden="true" />

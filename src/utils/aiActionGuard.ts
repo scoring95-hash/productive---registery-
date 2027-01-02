@@ -6,6 +6,9 @@
  * existing work always waits for explicit user confirmation.
  */
 
+import { pruneByRetention, redactSensitiveText } from './privacy';
+import { vaultGetItem, vaultRemoveItem, vaultSetItem } from './privacyCrypto';
+
 export const AI_ACTION_ALLOWLIST = new Set([
   'logStudySession',
   'addScheduledTask',
@@ -98,15 +101,40 @@ export interface AiActionAuditEntry {
 }
 
 const AUDIT_KEY = 'pr_ai_action_audit_v1';
-const MAX_AUDIT_ENTRIES = 100;
+const MAX_AUDIT_ENTRIES = 50;
+const AUDIT_RETENTION_DAYS = 90;
 
-/** Append to a small local audit trail (summaries only, never secrets). */
+export function loadAiActionAudit(): AiActionAuditEntry[] {
+  try {
+    const raw = vaultGetItem(AUDIT_KEY) ?? window.localStorage.getItem(AUDIT_KEY);
+    const list = raw ? (JSON.parse(raw) as AiActionAuditEntry[]) : [];
+    return pruneByRetention(Array.isArray(list) ? list : [], AUDIT_RETENTION_DAYS).slice(
+      -MAX_AUDIT_ENTRIES
+    );
+  } catch {
+    return [];
+  }
+}
+
+export function clearAiActionAudit(): void {
+  try {
+    vaultRemoveItem(AUDIT_KEY);
+    window.localStorage.removeItem(AUDIT_KEY);
+  } catch {
+    // Ignore restricted storage
+  }
+}
+
+/** Append to a small vault-backed audit trail (redacted summaries only). */
 export function recordAiActionAudit(entry: AiActionAuditEntry): void {
   try {
-    const raw = window.localStorage.getItem(AUDIT_KEY);
-    const list = raw ? (JSON.parse(raw) as AiActionAuditEntry[]) : [];
-    const next = [...(Array.isArray(list) ? list : []), entry].slice(-MAX_AUDIT_ENTRIES);
-    window.localStorage.setItem(AUDIT_KEY, JSON.stringify(next));
+    const safeEntry = { ...entry, summary: redactSensitiveText(entry.summary).slice(0, 240) };
+    const next = pruneByRetention(
+      [...loadAiActionAudit(), safeEntry],
+      AUDIT_RETENTION_DAYS
+    ).slice(-MAX_AUDIT_ENTRIES);
+    vaultSetItem(AUDIT_KEY, JSON.stringify(next));
+    window.localStorage.removeItem(AUDIT_KEY);
   } catch {
     // Audit is best-effort; never block the action on storage errors.
   }

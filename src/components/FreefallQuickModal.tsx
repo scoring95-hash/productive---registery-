@@ -38,6 +38,7 @@ import {
   GEMINI_HELIUM_LABEL,
   sendGeminiHeliumChat,
 } from '../utils/geminiHelium';
+import { scopeAiContext } from '../utils/privacy';
 import { SimpleMarkdown } from './SimpleMarkdown';
 import { HeliumOrb3D } from './HeliumOrb3D';
 import {
@@ -60,6 +61,7 @@ interface FreefallQuickModalProps {
   open: boolean;
   onClose: () => void;
   initialPrompt?: string | null;
+  initialDisplayLabel?: string | null;
   onInitialPromptConsumed?: () => void;
 }
 
@@ -68,19 +70,19 @@ function getContextSuggestions(tab: NavTab, subjects: string[]): string[] {
   switch (tab) {
     case 'today':
       return [
-        'Plan my remaining blocks',
+        'Plan my day',
         `Log 45m ${firstSub} notes`,
         'Turn on Light Day',
       ];
     case 'syllabus':
       return [
-        'Pick my next priority topic',
+        'Pick my next topic',
         'Break down my backlog',
         `Add chapter: ${firstSub} Review`,
       ];
     case 'tests':
       return [
-        'Find mistake patterns',
+        'Review mistakes',
         `Quiz me on ${firstSub}`,
         'Log mistake: double-check units',
       ];
@@ -92,9 +94,9 @@ function getContextSuggestions(tab: NavTab, subjects: string[]): string[] {
       ];
     case 'ai':
       return [
-        'Daily briefing',
+        'Plan my day',
         'Quiz me from my saved notes',
-        'Check weak spots',
+        'Review mistakes',
       ];
     case 'customize':
       return [
@@ -105,9 +107,9 @@ function getContextSuggestions(tab: NavTab, subjects: string[]): string[] {
     case 'overview':
     default:
       return [
-        'Plan my day calmly',
+        'Plan my day',
         'Quiz me on weak topics',
-        'Check what needs attention',
+        'Help me start',
       ];
   }
 }
@@ -116,6 +118,7 @@ export function FreefallQuickModal({
   open,
   onClose,
   initialPrompt,
+  initialDisplayLabel,
   onInitialPromptConsumed,
 }: FreefallQuickModalProps) {
   const {
@@ -125,12 +128,15 @@ export function FreefallQuickModal({
     setActiveTab,
     setTheme,
     startTimer,
-    applyProposedAction,
+    applyProposedActionsBatch,
+    canUndoHelium,
+    undoLastHeliumRun,
     showToast,
   } = useStudy();
 
   const dialogRef = useRef<HTMLDialogElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const headingRef = useRef<HTMLHeadingElement | null>(null);
   const endRef = useRef<HTMLDivElement | null>(null);
   const recRef = useRef<SpeechRecognitionInstance | null>(null);
   const abortRef = useRef<AbortController | null>(null);
@@ -153,7 +159,13 @@ export function FreefallQuickModal({
     () => getContextSuggestions(activeTab, ws.subjects),
     [activeTab, ws.subjects]
   );
-  const workspaceContext = useCompactAiContext();
+  const compactContext = useCompactAiContext();
+  // Quick Ask follows the stored privacy-mode categories, but never
+  // attaches raw notes because it has no per-message context preview.
+  const workspaceContext = scopeAiContext(
+    compactContext as unknown as Record<string, unknown>,
+    { ...getPrivacyPrefs().aiContextFlags, notes: false }
+  );
 
   useEffect(() => {
     const sync = () => setActiveAi(getActiveAiInfo());
@@ -179,7 +191,11 @@ export function FreefallQuickModal({
     if (open && !dialog.open) {
       setActiveAi(getActiveAiInfo());
       dialog.showModal();
-      window.setTimeout(() => inputRef.current?.focus(), 40);
+      window.setTimeout(() => {
+        // Avoid forcing the mobile keyboard open; touch users choose when to type.
+        if (window.matchMedia('(pointer: fine)').matches) inputRef.current?.focus();
+        else headingRef.current?.focus();
+      }, 40);
     } else if (!open && dialog.open) {
       abortRef.current?.abort();
       abortRef.current = null;
@@ -225,12 +241,13 @@ export function FreefallQuickModal({
   );
 
   const runPrompt = useCallback(
-    async (rawText: string, forceLocal = false, spokeInput = false) => {
+    async (rawText: string, forceLocal = false, spokeInput = false, displayLabel?: string) => {
       const text = rawText.trim();
       if (!text || busy) return;
 
       const userTurnId = `qu-${Date.now()}`;
-      setTurns((prev) => [...prev, { id: userTurnId, role: 'user', content: text }]);
+      const visibleText = displayLabel?.trim() || text;
+      setTurns((prev) => [...prev, { id: userTurnId, role: 'user', content: visibleText }]);
       setPrompt('');
       setBusy(true);
 
@@ -351,7 +368,7 @@ export function FreefallQuickModal({
                 updatedAt: now,
                 messages: [
                   ...t.messages,
-                  { id: `u-${Date.now()}`, role: 'user' as const, content: text, createdAt: now },
+                  { id: `u-${Date.now()}`, role: 'user' as const, content: visibleText, createdAt: now },
                   {
                     id: `a-${Date.now() + 1}`,
                     role: 'assistant' as const,
@@ -390,8 +407,8 @@ export function FreefallQuickModal({
     if (!open || !initialPrompt?.trim()) return;
     const toRun = initialPrompt.trim();
     onInitialPromptConsumed?.();
-    void runPrompt(toRun);
-  }, [open, initialPrompt, onInitialPromptConsumed, runPrompt]);
+    void runPrompt(toRun, false, false, initialDisplayLabel || undefined);
+  }, [open, initialPrompt, initialDisplayLabel, onInitialPromptConsumed, runPrompt]);
 
   if (!open) return null;
 
@@ -439,7 +456,13 @@ export function FreefallQuickModal({
   };
 
   const handleDecision = (turnId: string, act: AiProposedAction, decision: 'apply' | 'dismiss') => {
-    if (decision === 'apply') applyProposedAction(act);
+    if (decision === 'apply') {
+      const outcome = applyProposedActionsBatch([act]);
+      if (!outcome.appliedIds.includes(act.id)) {
+        showToast('That change could not be applied. Nothing was changed.', 'warning');
+        return;
+      }
+    }
     setTurns((prev) =>
       prev.map((t) =>
         t.id !== turnId
@@ -457,8 +480,7 @@ export function FreefallQuickModal({
   };
 
   const handleApplyAll = (turnId: string, pendingActions: AiProposedAction[]) => {
-    pendingActions.forEach((act) => applyProposedAction(act));
-    const idSet = new Set(pendingActions.map((a) => a.id));
+    const idSet = new Set(applyProposedActionsBatch(pendingActions).appliedIds);
     setTurns((prev) =>
       prev.map((t) =>
         t.id !== turnId
@@ -466,7 +488,7 @@ export function FreefallQuickModal({
           : {
               ...t,
               actions: t.actions?.map((a) =>
-                idSet.has(a.id) ? { ...a, status: 'applied' } : a
+                idSet.has(a.id) ? { ...a, status: 'applied' as const } : a
               ),
             }
       )
@@ -507,7 +529,7 @@ export function FreefallQuickModal({
     <dialog
       ref={dialogRef}
       className="pr-dialog"
-      aria-label="Personal Assistant quick ask"
+      aria-labelledby="quick-assistant-title"
       onCancel={(e) => {
         e.preventDefault();
         onClose();
@@ -522,8 +544,8 @@ export function FreefallQuickModal({
           <div className="flex items-center gap-2.5 min-w-0">
             <HeliumOrb3D size="sm" tone={activeAi.statusTone} />
             <div className="min-w-0">
-              <h2 className="pr-heading-sm flex items-center gap-2 text-sm font-bold text-ink">
-                <span>{activeAi.provider === 'gemini' ? 'Personal Assistant' : `Ask ${aiLabel}`}</span>
+              <h2 ref={headingRef} id="quick-assistant-title" tabIndex={-1} className="pr-heading-sm flex items-center gap-2 text-base font-bold text-ink outline-none">
+                <span>Personal Assistant</span>
               </h2>
               <p className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-ink-muted">
                 <span className="inline-flex items-center gap-1">
@@ -543,16 +565,16 @@ export function FreefallQuickModal({
                       window.dispatchEvent(new Event('pr-ai-navigate'));
                       onClose();
                     }}
-                    className="font-semibold text-primary hover:underline cursor-pointer"
+                    className="inline-flex min-h-[44px] items-center font-semibold text-primary hover:underline cursor-pointer"
                   >
-                    Set up key →
+                    Assistant Setup · API key →
                   </button>
                 )}
                 {activeAi.provider !== 'local-coach' && !activeAi.ready && (
                   <button
                     type="button"
                     onClick={handleSwitchToLocalCoach}
-                    className="text-ink-secondary hover:text-ink hover:underline cursor-pointer"
+                    className="inline-flex min-h-[44px] items-center text-ink-secondary hover:text-ink hover:underline cursor-pointer"
                   >
                     Use Local Coach
                   </button>
@@ -575,7 +597,7 @@ export function FreefallQuickModal({
                 aria-pressed={autoSpeak}
                 aria-label={autoSpeak ? 'Turn off spoken replies' : 'Auto-speak replies'}
                 title={autoSpeak ? 'Voice reply on' : 'Read replies aloud'}
-                className={`inline-flex h-8 w-8 items-center justify-center rounded-lg border transition-colors cursor-pointer ${
+                className={`inline-flex h-11 w-11 items-center justify-center rounded-lg border transition-colors cursor-pointer ${
                   autoSpeak
                     ? 'border-primary/40 bg-primary-soft text-primary'
                     : 'border-line bg-surface text-ink-secondary hover:text-ink'
@@ -594,7 +616,7 @@ export function FreefallQuickModal({
                 }}
                 aria-label="Clear quick chat"
                 title="Start fresh"
-                className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-line bg-surface text-ink-secondary hover:text-ink cursor-pointer"
+                className="inline-flex h-11 w-11 items-center justify-center rounded-lg border border-line bg-surface text-ink-secondary hover:text-ink cursor-pointer"
               >
                 <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
               </button>
@@ -603,7 +625,7 @@ export function FreefallQuickModal({
               type="button"
               onClick={onClose}
               aria-label={`Close quick ${aiLabel}`}
-              className="inline-flex h-9 w-9 sm:h-8 sm:w-8 items-center justify-center rounded-full sm:rounded-lg border border-line bg-surface text-ink-secondary hover:text-ink cursor-pointer"
+              className="inline-flex h-11 w-11 items-center justify-center rounded-full sm:rounded-lg border border-line bg-surface text-ink-secondary hover:text-ink cursor-pointer"
             >
               <X className="h-4 w-4" aria-hidden="true" />
             </button>
@@ -613,16 +635,27 @@ export function FreefallQuickModal({
         {/* Context-aware prompts when fresh */}
         {turns.length === 0 && !busy && (
           <div className="space-y-1.5">
-            <p className="text-[11px] font-medium text-ink-muted">
-              Suggested for this screen
+            <p className="text-xs font-medium text-ink-muted">
+              Your central manager can plan, log, review mistakes, quiz you, and rebalance missed work. Start here, or ask anything below.
             </p>
             <div className="flex flex-wrap items-center gap-1.5">
-              {contextPrompts.map((q) => (
+              {contextPrompts.map((q, index) => (
                 <button
                   key={q}
                   type="button"
-                  onClick={() => void runPrompt(q)}
-                  className="pr-pill min-h-[34px] border border-line bg-canvas px-3 py-1 text-xs text-ink-secondary transition-colors hover:border-line-strong hover:text-ink cursor-pointer"
+                  onClick={() => {
+                    if (/^(log|add|toggle|switch|start|turn on)\b/i.test(q)) {
+                      setPrompt(q);
+                      inputRef.current?.focus();
+                    } else {
+                      void runPrompt(q, false, false, q);
+                    }
+                  }}
+                  className={`pr-pill min-h-[44px] px-4 py-2 text-sm transition-colors cursor-pointer ${
+                    index === 0
+                      ? 'bg-primary font-semibold text-primary-ink hover:bg-primary-hover'
+                      : 'border border-line bg-canvas font-medium text-ink-secondary hover:border-line-strong hover:text-ink'
+                  }`}
                 >
                   {q}
                 </button>
@@ -633,7 +666,7 @@ export function FreefallQuickModal({
 
         {/* Multi-turn conversation area */}
         {(turns.length > 0 || busy) && (
-          <div className="min-h-0 flex-1 overflow-y-auto space-y-2.5 pr-1 pr-scroll-subtle">
+          <div role="log" aria-live="polite" aria-relevant="additions" aria-label="Personal Assistant conversation" className="min-h-0 flex-1 overflow-y-auto space-y-2.5 pr-1 pr-scroll-subtle">
             {turns.map((turn) => {
               if (turn.role === 'user') {
                 return (
@@ -662,7 +695,7 @@ export function FreefallQuickModal({
                         type="button"
                         onClick={() => speakTurn(turn.id, turn.content)}
                         aria-label={speakingTurnId === turn.id ? 'Stop speaking' : 'Read aloud'}
-                        className="inline-flex items-center gap-1 font-medium text-ink-secondary hover:text-ink cursor-pointer"
+                        className="inline-flex h-11 w-11 items-center justify-center rounded-lg font-medium text-ink-secondary hover:bg-surface hover:text-ink cursor-pointer"
                       >
                         {speakingTurnId === turn.id ? (
                           <VolumeX className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
@@ -681,7 +714,7 @@ export function FreefallQuickModal({
                           key={ua.id}
                           type="button"
                           onClick={() => handleUiAction(ua)}
-                          className="pr-pill inline-flex min-h-[30px] items-center gap-1 border border-line-strong bg-surface px-3 py-1 text-[11px] font-medium text-ink hover:bg-surface-muted cursor-pointer"
+                          className="pr-pill inline-flex min-h-[44px] items-center gap-1 border border-line-strong bg-surface px-3.5 py-2 text-sm font-medium text-ink hover:bg-surface-muted cursor-pointer"
                         >
                           <ArrowRight className="h-3 w-3 text-primary" aria-hidden="true" />
                           <span>{ua.label}</span>
@@ -692,15 +725,29 @@ export function FreefallQuickModal({
 
                   {turn.actions && turn.actions.length > 0 && (
                     <div className="space-y-1.5 border-t border-line pt-2.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <p className="text-sm font-semibold text-ink">
+                          Proposed changes ({pendingActions.length} waiting)
+                        </p>
+                        {canUndoHelium && (turn.actions ?? []).some((a) => a.status === 'applied') && (
+                          <button
+                            type="button"
+                            onClick={() => undoLastHeliumRun()}
+                            className="inline-flex min-h-[44px] items-center px-2 text-sm font-medium text-ink-secondary underline-offset-4 hover:text-ink hover:underline cursor-pointer"
+                          >
+                            Undo
+                          </button>
+                        )}
+                      </div>
                       {pendingActions.length > 1 && (
                         <div className="flex justify-end">
                           <button
                             type="button"
                             onClick={() => handleApplyAll(turn.id, pendingActions)}
-                            className="pr-pill inline-flex min-h-[28px] items-center gap-1 bg-primary px-3 py-0.5 text-[11px] font-semibold text-primary-ink cursor-pointer"
+                            className="pr-pill inline-flex min-h-[44px] items-center gap-1 bg-primary px-4 py-2 text-sm font-semibold text-primary-ink cursor-pointer"
                           >
-                            <Check className="h-3 w-3" aria-hidden="true" />
-                            Apply all ({pendingActions.length})
+                            <Check className="h-4 w-4" aria-hidden="true" />
+                            Confirm all ({pendingActions.length})
                           </button>
                         </div>
                       )}
@@ -709,7 +756,7 @@ export function FreefallQuickModal({
                         return (
                           <div
                             key={act.id}
-                            className="pr-control flex flex-wrap items-center justify-between gap-2 px-2.5 py-2 text-xs"
+                            className="pr-control flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 text-sm"
                           >
                             <span className="font-medium text-ink">{act.summary}</span>
                             {act.status === 'applied' ? (
@@ -719,7 +766,7 @@ export function FreefallQuickModal({
                                   setActiveTab(dest.tab);
                                   onClose();
                                 }}
-                                className="inline-flex items-center gap-1 text-recovery font-medium cursor-pointer"
+                                className="inline-flex min-h-[44px] items-center gap-1 px-2 text-recovery font-medium cursor-pointer"
                               >
                                 <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
                                 Applied · {dest.label}
@@ -731,14 +778,14 @@ export function FreefallQuickModal({
                                 <button
                                   type="button"
                                   onClick={() => handleDecision(turn.id, act, 'apply')}
-                                  className="pr-btn-radius inline-flex min-h-[30px] items-center gap-1 border border-primary bg-primary px-2.5 py-0.5 text-[11px] font-medium text-primary-ink cursor-pointer"
+                                  className="pr-btn-radius inline-flex min-h-[44px] items-center gap-1 border border-primary bg-primary px-3.5 py-2 text-sm font-semibold text-primary-ink cursor-pointer"
                                 >
-                                  <Check className="h-3 w-3" aria-hidden="true" /> Apply
+                                  <Check className="h-4 w-4" aria-hidden="true" /> Confirm
                                 </button>
                                 <button
                                   type="button"
                                   onClick={() => handleDecision(turn.id, act, 'dismiss')}
-                                  className="pr-btn-radius min-h-[30px] border border-line px-2.5 py-0.5 text-[11px] text-ink-secondary cursor-pointer"
+                                  className="pr-btn-radius inline-flex min-h-[44px] items-center border border-line px-3.5 py-2 text-sm text-ink-secondary cursor-pointer"
                                 >
                                   Skip
                                 </button>
@@ -755,7 +802,17 @@ export function FreefallQuickModal({
             {busy && (
               <div role="status" aria-live="polite" className="flex items-center gap-2 rounded-2xl bg-surface-muted/45 px-3.5 py-2.5 text-xs text-ink-muted">
                 <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
-                <span>Your Personal Assistant is thinking…</span>
+                <span className="flex-1">Your Personal Assistant is thinking…</span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    abortRef.current?.abort();
+                    setBusy(false);
+                  }}
+                  className="pr-pill inline-flex min-h-[44px] items-center border border-line bg-surface px-3.5 text-xs font-semibold text-ink cursor-pointer"
+                >
+                  Stop
+                </button>
               </div>
             )}
             <div ref={endRef} />
@@ -763,13 +820,13 @@ export function FreefallQuickModal({
         )}
 
         {/* Composer */}
-        <form onSubmit={(e) => void handleSubmit(e)} className="flex items-center gap-2">
+        <form onSubmit={(e) => void handleSubmit(e)} className="sticky bottom-0 flex items-center gap-2 bg-surface/95 pb-[env(safe-area-inset-bottom)] pt-1 backdrop-blur">
           <button
             type="button"
             onClick={handleVoice}
             aria-label={listening ? 'Stop voice input' : 'Voice command (speaks reply back)'}
             title="Tap to speak — replies read aloud automatically"
-            className={`pr-btn-radius inline-flex h-10 w-10 shrink-0 items-center justify-center border cursor-pointer ${
+            className={`pr-btn-radius inline-flex h-12 w-12 shrink-0 items-center justify-center border cursor-pointer ${
               listening
                 ? 'border-alert bg-alert text-alert-ink'
                 : 'border-line bg-surface-muted/60 text-ink-secondary hover:text-ink'
@@ -787,13 +844,13 @@ export function FreefallQuickModal({
                 : 'Ask anything, log time, add a task, or run a command…'
             }
             aria-label="Ask your Personal Assistant"
-            className="pr-control h-10 min-w-0 flex-1 px-3 text-sm"
+            className="pr-control h-12 min-w-0 flex-1 px-3.5 text-base sm:text-sm"
           />
           <button
             type="submit"
             disabled={busy || !prompt.trim()}
             aria-label="Send message"
-            className="pr-btn-radius inline-flex h-10 items-center justify-center gap-1 border border-primary bg-primary px-3.5 text-xs font-semibold text-primary-ink disabled:opacity-50 cursor-pointer"
+            className="pr-btn-radius inline-flex h-12 min-w-12 items-center justify-center gap-1 border border-primary bg-primary px-4 text-sm font-semibold text-primary-ink disabled:opacity-50 cursor-pointer"
           >
             {busy ? (
               <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
@@ -804,18 +861,36 @@ export function FreefallQuickModal({
         </form>
 
         <div className="flex items-center justify-between border-t border-line pt-2 text-[11px] text-ink-muted">
-          <span>Changes wait for your confirmation<span className="pr-keyboard-hint"> · ⌘J anytime</span></span>
-          <button
-            type="button"
-            onClick={() => {
-              setActiveTab('ai');
-              onClose();
-            }}
-            className="inline-flex items-center gap-1 font-medium text-primary hover:underline cursor-pointer"
-          >
-            <span>Open Personal Assistant</span>
-            <ArrowRight className="h-3 w-3" aria-hidden="true" />
-          </button>
+          <span>Changes preview first. You confirm.<span className="pr-keyboard-hint"> · ⌘J anytime</span></span>
+          <span className="flex items-center gap-1">
+            <button
+              type="button"
+              onClick={() => {
+                try {
+                  window.sessionStorage.setItem('pr-ai-section', 'openjarvis');
+                } catch {
+                  // Ignore
+                }
+                setActiveTab('ai');
+                window.dispatchEvent(new Event('pr-ai-navigate'));
+                onClose();
+              }}
+              className="inline-flex min-h-[44px] items-center px-2 font-medium text-ink-secondary hover:text-ink hover:underline cursor-pointer"
+            >
+              Setup
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setActiveTab('ai');
+                onClose();
+              }}
+              className="inline-flex min-h-[44px] items-center gap-1 px-2 font-medium text-primary hover:underline cursor-pointer"
+            >
+              <span>Open Personal Assistant</span>
+              <ArrowRight className="h-3 w-3" aria-hidden="true" />
+            </button>
+          </span>
         </div>
       </div>
     </dialog>

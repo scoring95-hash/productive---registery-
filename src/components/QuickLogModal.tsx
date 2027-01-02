@@ -224,7 +224,7 @@ export function QuickLogModal() {
                 setMode('lecture');
                 setOverrideGate(false);
               }}
-              className={`pr-btn-radius min-h-[34px] px-3 py-1.5 text-xs font-semibold transition-colors cursor-pointer sm:min-h-0 ${
+              className={`pr-btn-radius min-h-[44px] px-3.5 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
                 mode === 'lecture'
                   ? 'bg-primary text-primary-ink'
                   : 'text-ink-secondary hover:text-ink'
@@ -235,7 +235,7 @@ export function QuickLogModal() {
             <button
               type="button"
               onClick={() => setMode('error')}
-              className={`pr-btn-radius min-h-[34px] px-3 py-1.5 text-xs font-semibold transition-colors cursor-pointer sm:min-h-0 ${
+              className={`pr-btn-radius min-h-[44px] px-3.5 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
                 mode === 'error'
                   ? 'bg-primary text-primary-ink'
                   : 'text-ink-secondary hover:text-ink'

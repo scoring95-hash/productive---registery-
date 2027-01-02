@@ -61,7 +61,7 @@ export function WeeklyReviewPanel() {
           </p>
         </div>
         <PersonalAssistantButton
-          label="Plan next week with me"
+          label="Review my week"
           prompt={`Here is my weekly review: ${formatMinutesAsClock(review.completedMinutes)} completed of ${formatMinutesAsClock(review.plannedMinutes)} planned (${review.completionPct ?? '—'}%), ${review.activeDays} active days, strongest subject ${review.strongestSubject?.subject ?? 'none yet'}, needs attention ${review.weakestSubject?.subject ?? 'none'}, recurring mistakes: ${review.recurringMistakes.map((m) => `${m.type} (${m.count})`).join(', ') || 'none'}. Help me plan next week realistically, protecting rest.`}
         />
       </div>
@@ -105,7 +105,7 @@ export function WeeklyReviewPanel() {
 
       {(review.recurringMistakes.length > 0 || review.subjectStats.length > 0) && (
         <details className="group mt-3">
-          <summary className="cursor-pointer list-none text-xs font-medium text-ink-secondary transition-colors hover:text-ink [&::-webkit-details-marker]:hidden">
+          <summary className="flex min-h-[44px] cursor-pointer list-none items-center text-xs font-medium text-ink-secondary transition-colors hover:text-ink [&::-webkit-details-marker]:hidden">
             See the detail
             <span aria-hidden="true" className="ml-1 inline-block transition-transform group-open:rotate-90">›</span>
           </summary>

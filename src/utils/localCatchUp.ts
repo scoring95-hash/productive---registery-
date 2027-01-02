@@ -485,7 +485,11 @@ export async function runUnifiedCatchUp(input: CatchUpInput): Promise<CatchUpSna
   // 2.5 System Personal Assistant (server-side /api/ai/catchup)
   if (cfg.provider === 'gemini') {
     try {
-      const payload = await sendGeminiHeliumCatchUp(input as unknown as Record<string, unknown>);
+      // Cloud catch-up gets the same minimized summary as local engines,
+      // not the full plan metadata, recharge dates, goals, or error text.
+      const payload = await sendGeminiHeliumCatchUp(
+        JSON.parse(compactContext) as Record<string, unknown>
+      );
       return mergeAiJson(base, payload, `${GEMINI_HELIUM_LABEL} · System AI`);
     } catch {
       return {
