@@ -108,7 +108,9 @@ export function DesktopAppTab({
     message: string;
   } | null>(null);
 
-  const [edgeReady, setEdgeReady] = useState(() => getWebEdgeSnapshot().status === 'ready');
+  const [edgeSnap, setEdgeSnap] = useState(() => getWebEdgeSnapshot());
+  const edgeReady = edgeSnap.status === 'ready';
+  const edgeUnsupported = edgeSnap.webGpuSupported === false;
 
   const [testing, setTesting] = useState(false);
   const [probe, setProbe] = useState<OpenJarvisProbeResult | null>(null);
@@ -144,7 +146,7 @@ export function DesktopAppTab({
       setSavedKeyExists(hasGeminiApiKey());
     };
     const unsubEdge = subscribeWebEdge(() => {
-      setEdgeReady(getWebEdgeSnapshot().status === 'ready');
+      setEdgeSnap(getWebEdgeSnapshot());
     });
     window.addEventListener('pr-openjarvis-config-updated', syncOj);
     window.addEventListener('pr-gemini-status-updated', syncGemini);
@@ -177,7 +179,12 @@ export function DesktopAppTab({
       model: selectedModel,
       provider,
     });
-    if (provider === 'gemini' && heliumStatus === 'offline-shield') {
+    if (provider === 'browser-edge' && edgeUnsupported) {
+      showToast(
+        'On-device AI is unsupported in this browser, so no model download is offered. Local Coach answers meanwhile.',
+        'warning'
+      );
+    } else if (provider === 'gemini' && heliumStatus === 'offline-shield') {
       showToast(
         'Personal Assistant selected, but Strict Offline Shield still blocks cloud calls. Local fallback remains available.',
         'warning'
@@ -383,8 +390,11 @@ export function DesktopAppTab({
       : heliumStatus === 'needs-key'
         ? 'Cloud reasoning needs your API key below (or a configured server). The built-in Assistant and its local fallback still work without one.'
         : heliumMeta.detail;
-  // Truthful Setup headline: only claim Server AI is ready when it is.
-  const setupHeadline =
+  // Truthful Setup headline: only claim Server AI is ready when it is,
+  // and never invite a switch to on-device AI this browser cannot run.
+  const setupHeadline = edgeUnsupported
+    ? 'On-device AI is unsupported in this browser, so its model download is hidden. The Assistant answers locally meanwhile; use Server AI, your own key, Local Coach, or a local server instead.'
+    :
     heliumStatus === 'server-ready'
       ? 'Server AI is ready by default — no setup needed. Optionally switch to on-device AI for offline/private use, or add your own Gemini/API key.'
       : heliumStatus === 'byok-ready'
@@ -429,8 +439,10 @@ export function DesktopAppTab({
     {
       id: 'browser-edge',
       title: 'WebGPU Edge',
-      badge: edgeReady ? 'Ready' : 'Optional',
-      desc: 'Run Gemma privately right inside your browser tab.',
+      badge: edgeUnsupported ? 'Unsupported' : edgeReady ? 'Ready' : 'Optional',
+      desc: edgeUnsupported
+        ? 'This browser cannot run WebGPU models, so no download is offered here.'
+        : 'Run Gemma privately right inside your browser tab.',
       tone: edgeReady ? 'ready' : 'warning',
       icon: Cpu,
     },
@@ -509,21 +521,29 @@ export function DesktopAppTab({
                   <span className={`text-[10.5px] font-semibold ${selected ? 'text-primary' : 'text-ink-muted'}`}>
                     {selected
                       ? card.id === 'gemini' && heliumStatus === 'offline-shield'
-                        ? 'Selected · blocked by Shield'
+                        ? 'Selected engine · paused by Shield — Local Coach answers now'
                         : card.id === 'gemini' && heliumStatus === 'needs-key'
-                          ? 'Selected · add a key for cloud'
+                          ? 'Selected engine · key needed for cloud — Local Coach answers now'
                           : card.id === 'gemini' && heliumStatus === 'checking'
-                            ? 'Selected · checking…'
-                            : card.id === 'browser-edge' && !edgeReady
-                              ? 'Selected · not ready yet'
+                            ? 'Selected engine · checking… — Local Coach answers meanwhile'
+                            : card.id === 'browser-edge' && edgeUnsupported
+                              ? 'Selected engine · unsupported here — Local Coach answers now'
+                              : card.id === 'browser-edge' && !edgeReady
+                                ? 'Selected engine · model not loaded — Local Coach answers now'
                               : card.id === 'openjarvis' && !probe?.ok
                                 ? 'Selected · connect a server below'
                                 : 'Active everywhere'
-                      : card.id === 'gemini' && heliumStatus === 'offline-shield'
+                      : card.id === 'local-coach' &&
+                          activeProvider === 'gemini' &&
+                          (heliumStatus === 'offline-shield' || heliumStatus === 'needs-key')
+                        ? 'Answering now as fallback · click to select'
+                        : card.id === 'gemini' && heliumStatus === 'offline-shield'
                         ? 'Click to select · Shield still blocks cloud'
                         : card.id === 'gemini' && heliumStatus === 'needs-key'
                           ? 'Click to select · key needed for cloud'
-                          : 'Click to activate'}
+                          : card.id === 'browser-edge' && edgeUnsupported
+                            ? 'Unsupported on this browser'
+                            : 'Click to activate'}
                   </span>
                 </button>
               </TiltCard3D>
@@ -744,8 +764,46 @@ export function DesktopAppTab({
         </div>
       </TiltCard3D>
 
-      {/* Option 1: On-Device AI (inside this browser, no separate app needed) */}
-      <WebEdgePanel onOpenAssistant={onOpenAssistant} />
+      {/* Option 1: On-Device AI. When this browser cannot run WebGPU
+          models, hide the model download entirely instead of showing a
+          large download beside an "unsupported" label. */}
+      {edgeUnsupported ? (
+        <div className="pr-panel p-4 sm:p-5 space-y-3">
+          <h2 className="pr-heading text-base font-bold text-ink sm:text-lg">
+            On-Device AI — unsupported in this browser
+          </h2>
+          <p className="text-xs leading-relaxed text-ink-secondary">
+            This browser or device does not expose WebGPU, which the on-device
+            model needs to run. The model download is hidden because the model
+            could not run here even after downloading.
+            {edgeSnap.savedModels.length > 0
+              ? ' A model saved earlier stays in browser storage, but it cannot run in this browser.'
+              : ''}{' '}
+            Local Coach answers meanwhile, or use Server AI, your own Gemini
+            key, or a local server below.
+          </p>
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              onClick={() => selectEngine('local-coach', 'Local Coach')}
+              className="pr-pill inline-flex min-h-[44px] items-center border border-primary bg-primary px-4 py-2 text-xs font-semibold text-primary-ink cursor-pointer"
+            >
+              Use Local Coach
+            </button>
+            {onOpenAssistant && (
+              <button
+                type="button"
+                onClick={onOpenAssistant}
+                className="pr-pill inline-flex min-h-[44px] items-center border border-line bg-surface px-4 py-2 text-xs font-semibold text-ink hover:border-line-strong cursor-pointer"
+              >
+                Open Assistant →
+              </button>
+            )}
+          </div>
+        </div>
+      ) : (
+        <WebEdgePanel onOpenAssistant={onOpenAssistant} />
+      )}
 
       {/* Option 2: Connect a Computer (Optional) */}
       <div className="pr-panel p-4 sm:p-5 space-y-4">

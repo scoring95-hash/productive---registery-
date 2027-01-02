@@ -14,6 +14,64 @@ import type { NavTab } from '../types/study';
 
 export const ASSISTANT_TRUST_COPY = 'Changes preview first. You confirm.';
 
+/** Manager scope line used where the trust copy would otherwise repeat. */
+export const ASSISTANT_SCOPE_COPY = 'Plan · log · review · quiz · rebalance';
+
+export type ProposedActionGroup =
+  | 'Today & plan'
+  | 'Roadmap & goals'
+  | 'Tests & mistakes'
+  | 'Recall'
+  | 'Habits & recovery'
+  | 'App settings';
+
+export const PROPOSED_ACTION_GROUP_ORDER: ProposedActionGroup[] = [
+  'Today & plan',
+  'Roadmap & goals',
+  'Tests & mistakes',
+  'Recall',
+  'Habits & recovery',
+  'App settings',
+];
+
+/** Destination grouping so a long proposal list scans by where it lands. */
+export function getProposedActionGroup(actionName: string): ProposedActionGroup {
+  switch (actionName) {
+    case 'addChapterItem':
+    case 'updateChapterStatus':
+    case 'addGoalItem':
+    case 'completeGoal':
+      return 'Roadmap & goals';
+    case 'addErrorLogEntry':
+    case 'addScheduledTest':
+      return 'Tests & mistakes';
+    case 'addGrillCard':
+    case 'generateErrorFlashcards':
+      return 'Recall';
+    case 'markHabitDone':
+    case 'addRechargeDate':
+    case 'removeRechargeDate':
+    case 'setMvdMode':
+    case 'logTechMinutes':
+      return 'Habits & recovery';
+    case 'navigateToTab':
+    case 'setAppTheme':
+    case 'setDepthMode':
+      return 'App settings';
+    default:
+      return 'Today & plan';
+  }
+}
+
+export function groupProposedActions<T extends { name: string }>(
+  actions: T[]
+): Array<{ group: ProposedActionGroup; actions: T[] }> {
+  return PROPOSED_ACTION_GROUP_ORDER.map((group) => ({
+    group,
+    actions: actions.filter((action) => getProposedActionGroup(action.name) === group),
+  })).filter((entry) => entry.actions.length > 0);
+}
+
 export const ASSISTANT_PREVIEW_INSTRUCTION =
   'Preview any changes before applying them, and keep my visible targets and accountability intact.';
 

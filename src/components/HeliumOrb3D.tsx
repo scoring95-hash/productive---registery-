@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 
 export type HeliumOrbSize = 'xs' | 'sm' | 'md' | 'lg';
 export type HeliumOrbTone = 'ready' | 'warning' | 'offline' | 'local';
@@ -30,9 +30,38 @@ export function HeliumOrb3D({
   className = '',
   label,
 }: HeliumOrb3DProps) {
+  const orbRef = useRef<HTMLSpanElement>(null);
+  const [inViewport, setInViewport] = useState(true);
+  const [documentVisible, setDocumentVisible] = useState(
+    () => typeof document === 'undefined' || document.visibilityState !== 'hidden'
+  );
+
+  useEffect(() => {
+    const onVisibilityChange = () => {
+      setDocumentVisible(document.visibilityState !== 'hidden');
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    return () => document.removeEventListener('visibilitychange', onVisibilityChange);
+  }, []);
+
+  useEffect(() => {
+    const node = orbRef.current;
+    if (!node || typeof IntersectionObserver === 'undefined') return;
+    const observer = new IntersectionObserver(
+      ([entry]) => setInViewport(entry.isIntersecting),
+      { rootMargin: '80px' }
+    );
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, []);
+
+  const effectivelyPaused = paused || !inViewport || !documentVisible;
+
   return (
     <span
-      className={`pr-helium-orb ${SIZE_MAP[size]} pr-orb-tone-${tone} ${paused ? 'pr-orb-paused' : ''} ${className}`}
+      ref={orbRef}
+      data-orb-paused={effectivelyPaused ? 'true' : undefined}
+      className={`pr-helium-orb ${SIZE_MAP[size]} pr-orb-tone-${tone} ${effectivelyPaused ? 'pr-orb-paused' : ''} ${className}`}
       role={label ? 'img' : undefined}
       aria-label={label}
       aria-hidden={label ? undefined : true}

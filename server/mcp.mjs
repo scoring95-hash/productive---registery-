@@ -1,11 +1,13 @@
-import crypto from 'node:crypto';
 import express from 'express';
 import {
+  concurrencyMiddleware,
+  jsonContentTypeMiddleware,
   normalizeOrigin,
   parseAllowedOrigins,
   rateLimitMiddleware,
   redactSensitiveText,
   resolvePublicBaseUrl,
+  sendError,
 } from './security.mjs';
 import {
   AGENT_PACKET_SCHEMA,
@@ -13,6 +15,7 @@ import {
   getAgentAccessInfo,
   validateAgentPacket,
 } from './agentPacket.mjs';
+import { sanitizeMcpSessionId } from './sessionId.mjs';
 
 const TRUST_PROXY = process.env.TRUST_PROXY === '1' || process.env.TRUST_PROXY === 'true';
 const MCP_ALLOWED_ORIGINS = parseAllowedOrigins(process.env.MCP_ALLOWED_ORIGINS);
@@ -21,6 +24,14 @@ const MAX_BATCH = 10;
 // 1mb HTTP body parser below.
 const MAX_TOOL_ARGS_BYTES = 256 * 1024;
 const SNAPSHOT_ANALYSIS_ENABLED = process.env.MCP_ENABLE_SNAPSHOT_ANALYSIS === '1';
+// In-flight POST /mcp caps (per client / server-wide), env-tunable.
+function mcpIntEnv(name, fallback, min, max) {
+  const value = Number(process.env[name]);
+  if (!Number.isFinite(value) || value <= 0) return fallback;
+  return Math.min(max, Math.max(min, Math.floor(value)));
+}
+const MCP_CONCURRENCY_PER_CLIENT = mcpIntEnv('MCP_CONCURRENCY_PER_CLIENT', 4, 1, 100);
+const MCP_CONCURRENCY_GLOBAL = mcpIntEnv('MCP_CONCURRENCY_GLOBAL', 32, 1, 1000);
 
 export const MCP_SERVER_INFO = {
   name: 'productive-registry',
@@ -190,8 +201,10 @@ function parseTimestamp(label) {
   return 0;
 }
 
-function parseYouTubeUrl(raw) {
+export function parseYouTubeUrl(raw) {
   const input = String(raw ?? '').trim();
+  // Cap before URL parsing / regex work: real YouTube links are short.
+  if (input.length > 2048) return { isValid: false };
   if (/^[A-Za-z0-9_-]{11}$/.test(input)) {
     return {
       isValid: true,
@@ -205,7 +218,12 @@ function parseYouTubeUrl(raw) {
   try {
     const u = new URL(/^https?:\/\//i.test(input) ? input : `https://${input}`);
     const host = u.hostname.replace(/^www\./, '').toLowerCase();
-    const playlistId = u.searchParams.get('list');
+    const rawPlaylistId = u.searchParams.get('list');
+    // Only interpolate a strictly-shaped playlist id into URLs.
+    const playlistId =
+      rawPlaylistId && /^[A-Za-z0-9_-]{10,60}$/.test(rawPlaylistId)
+        ? rawPlaylistId
+        : null;
     let videoId = null;
 
     if (host === 'youtu.be') {
@@ -227,20 +245,30 @@ function parseYouTubeUrl(raw) {
       }
     }
 
-    if (!videoId && !playlistId) return { isValid: false };
+    const isYouTubeHost =
+      host === 'youtu.be' ||
+      host === 'youtube.com' ||
+      host === 'm.youtube.com' ||
+      host === 'youtube-nocookie.com';
+    if (!isYouTubeHost || (!videoId && !playlistId)) return { isValid: false };
 
-    const tParam = u.searchParams.get('t') || u.searchParams.get('start') || '';
+    // Bounded quantifiers + input cap (CodeQL polynomial-regex
+    // #8/#9/#10): a timestamp is at most a few digits per unit, and
+    // the result is clamped to a plausible position (7 days).
+    const tParam = (u.searchParams.get('t') || u.searchParams.get('start') || '').slice(0, 32);
     let startSeconds = 0;
-    if (/^\d+$/.test(tParam)) startSeconds = Number(tParam);
+    if (/^\d{1,10}$/.test(tParam)) startSeconds = Number(tParam);
     else if (tParam) {
-      const h = tParam.match(/(\d+)h/i);
-      const m = tParam.match(/(\d+)m/i);
-      const s = tParam.match(/(\d+)s/i);
+      const h = tParam.match(/(\d{1,4})h/i);
+      const m = tParam.match(/(\d{1,5})m/i);
+      const s = tParam.match(/(\d{1,6})s/i);
       startSeconds =
         (h ? Number(h[1]) * 3600 : 0) +
         (m ? Number(m[1]) * 60 : 0) +
         (s ? Number(s[1]) : 0);
     }
+    if (!Number.isFinite(startSeconds) || startSeconds < 0) startSeconds = 0;
+    startSeconds = Math.min(startSeconds, 7 * 24 * 3600);
 
     const params = new URLSearchParams({ rel: '0', modestbranding: '1' });
     if (startSeconds > 0) params.set('start', String(startSeconds));
@@ -1054,16 +1082,89 @@ function jsonRpcError(id, code, message, data) {
   };
 }
 
+const JSON_RPC_METHOD_PATTERN = /^[A-Za-z][A-Za-z0-9_./-]{0,127}$/;
+
+function isPlainObject(value) {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+}
+
+/** Echo only a spec-shaped id (string / finite number / null). */
+function safeJsonRpcId(msg) {
+  if (!isPlainObject(msg)) return null;
+  const { id } = msg;
+  if (typeof id === 'string' && id.length <= 128) return id;
+  if (typeof id === 'number' && Number.isFinite(id)) return id;
+  return null;
+}
+
+/**
+ * Strict JSON-RPC 2.0 shape validation before dispatch: plain object,
+ * `jsonrpc: "2.0"`, bounded method name, spec-shaped id when present,
+ * and object-only params (this server takes named params; positional
+ * arrays, scalars, and oversized names/URIs are rejected). Returns
+ * `{ ok: true, hasId }` or `{ ok: false, code, message }`.
+ */
+export function validateJsonRpcMessage(msg) {
+  if (!isPlainObject(msg)) {
+    return { ok: false, code: -32600, message: 'Invalid JSON-RPC 2.0 request.' };
+  }
+  if (msg.jsonrpc !== '2.0') {
+    return { ok: false, code: -32600, message: 'Invalid JSON-RPC 2.0 request.' };
+  }
+  if (typeof msg.method !== 'string' || !JSON_RPC_METHOD_PATTERN.test(msg.method)) {
+    return { ok: false, code: -32600, message: 'Invalid JSON-RPC 2.0 request: bad method.' };
+  }
+  const hasId = Object.prototype.hasOwnProperty.call(msg, 'id') && msg.id !== undefined;
+  if (
+    hasId &&
+    msg.id !== null &&
+    typeof msg.id !== 'string' &&
+    typeof msg.id !== 'number'
+  ) {
+    return { ok: false, code: -32600, message: 'Invalid JSON-RPC 2.0 request: bad id.' };
+  }
+  if (typeof msg.id === 'string' && msg.id.length > 128) {
+    return { ok: false, code: -32600, message: 'Invalid JSON-RPC 2.0 request: bad id.' };
+  }
+  if (typeof msg.id === 'number' && !Number.isFinite(msg.id)) {
+    return { ok: false, code: -32600, message: 'Invalid JSON-RPC 2.0 request: bad id.' };
+  }
+  if (msg.params !== undefined && !isPlainObject(msg.params)) {
+    return { ok: false, code: -32602, message: 'Invalid params: expected an object.' };
+  }
+  const params = msg.params ?? {};
+  if (msg.method === 'tools/call' || msg.method === 'prompts/get') {
+    if (typeof params.name !== 'string' || !params.name || params.name.length > 128) {
+      return { ok: false, code: -32602, message: 'Missing required parameter: name' };
+    }
+    if (params.arguments !== undefined && !isPlainObject(params.arguments)) {
+      return { ok: false, code: -32602, message: 'Invalid params: arguments must be an object.' };
+    }
+  }
+  if (msg.method === 'resources/read') {
+    if (typeof params.uri !== 'string' || !params.uri || params.uri.length > 2048) {
+      return { ok: false, code: -32602, message: 'Missing required parameter: uri' };
+    }
+  }
+  return { ok: true, hasId };
+}
+
 function handleSingleMessage(msg, reqHeaders, publicBaseUrl) {
-  if (!msg || typeof msg !== 'object' || msg.jsonrpc !== '2.0' || typeof msg.method !== 'string') {
-    return { isNotification: false, body: jsonRpcError(msg?.id, -32600, 'Invalid JSON-RPC 2.0 request.') };
+  const validation = validateJsonRpcMessage(msg);
+  if (!validation.ok) {
+    return {
+      isNotification: false,
+      body: jsonRpcError(safeJsonRpcId(msg), validation.code, validation.message),
+    };
   }
 
-  const hasId = Object.prototype.hasOwnProperty.call(msg, 'id') && msg.id !== undefined;
+  const { hasId } = validation;
   const { id, method, params } = msg;
 
-  // Notifications carry no id and expect 202 Accepted with no body
-  if (!hasId || method.startsWith('notifications/')) {
+  // Notifications carry no id and expect 202 Accepted with no body.
+  // A notifications/* message WITH an id is a request and is answered
+  // (method-not-found) rather than silently dropped.
+  if (!hasId) {
     return { isNotification: true, body: null };
   }
 
@@ -1073,10 +1174,10 @@ function handleSingleMessage(msg, reqHeaders, publicBaseUrl) {
       const protocolVersion = SUPPORTED_PROTOCOL_VERSIONS.has(requested)
         ? requested
         : DEFAULT_PROTOCOL_VERSION;
-      const sessionId = reqHeaders['mcp-session-id'] || crypto.randomUUID();
+      const sessionId = sanitizeMcpSessionId(reqHeaders['mcp-session-id']);
       return {
         isNotification: false,
-        sessionId: String(sessionId),
+        sessionId,
         protocolVersion,
         body: {
           jsonrpc: '2.0',
@@ -1197,7 +1298,7 @@ export function mountMcpRoutes(app) {
   });
   const preflight = (req, res) => {
     if (!setCorsHeaders(req, res)) {
-      res.status(403).json({ error: 'Cross-origin requests are not allowed.' });
+      sendError(res, 403, 'Cross-origin requests are not allowed.', 'FORBIDDEN_ORIGIN', req);
       return;
     }
     res.status(204).end();
@@ -1235,7 +1336,7 @@ export function mountMcpRoutes(app) {
     // MCP Streamable HTTP spec: return 405 when a client asks for standalone SSE streams not offered
     if (accept === 'text/event-stream' || (accept.includes('text/event-stream') && !accept.includes('application/json') && !accept.includes('text/html') && !accept.includes('*/*'))) {
       res.setHeader('Allow', 'POST, DELETE, OPTIONS');
-      res.status(405).json({ error: 'Standalone SSE stream not supported; send JSON-RPC requests via POST /mcp.' });
+      sendError(res, 405, 'Standalone SSE stream not supported; send JSON-RPC requests via POST /mcp.', 'METHOD_NOT_ALLOWED', req);
       return;
     }
     const base = getPublicBaseUrl(req);
@@ -1278,8 +1379,25 @@ export function mountMcpRoutes(app) {
     message: 'Too many MCP requests. Please wait a moment and try again.',
   });
 
+  const mcpConcurrency = concurrencyMiddleware({
+    maxPerClient: MCP_CONCURRENCY_PER_CLIENT,
+    maxGlobal: MCP_CONCURRENCY_GLOBAL,
+    trustProxy: TRUST_PROXY,
+    message: 'Too many MCP requests in progress. Please wait for the current one to finish.',
+  });
+  const mcpJsonGuard = jsonContentTypeMiddleware({
+    onReject: (req, res) => {
+      setCorsHeaders(req, res);
+      res
+        .status(415)
+        .json(jsonRpcError(null, -32600, 'Content-Type must be application/json.'));
+    },
+  });
+
   app.post(
     '/mcp',
+    mcpJsonGuard,
+    mcpConcurrency,
     (req, res, next) => {
       setCorsHeaders(req, res);
       if (req.body && typeof req.body === 'object') {
@@ -1340,9 +1458,9 @@ export function mountMcpRoutes(app) {
     }
   );
 
-  app.all('/mcp', (req, res) => {
+  app.all('/mcp', discoveryLimit, (req, res) => {
     setCorsHeaders(req, res);
     res.setHeader('Allow', 'GET, POST, DELETE, OPTIONS');
-    res.status(405).json({ error: 'Method not allowed.' });
+    sendError(res, 405, 'Method not allowed.', 'METHOD_NOT_ALLOWED', req);
   });
 }

@@ -1,4 +1,5 @@
 import { StudyOSState } from '../types/study';
+import { isSecretLikeKey } from './privacy';
 import { daysBetweenKeys, isDateKey } from './reviewSchedule';
 
 export interface BackupValidation {
@@ -28,7 +29,6 @@ const MAX_BACKUP_DEPTH = 12;
 const MAX_BACKUP_NODES = 200000;
 const MAX_BACKUP_STRING = 250000;
 const MAX_BACKUP_ARRAY = 20000;
-const SECRET_KEY_PATTERN = /api[_-]?key|access[_-]?token|gemini.*key|password|passphrase/i;
 const URL_KEY_PATTERN = /(url|link|href)$/i;
 
 /**
@@ -67,7 +67,12 @@ function checkBackupLimits(candidate: unknown): string | null {
     }
     if (isRecord(value)) {
       for (const [childKey, childValue] of Object.entries(value)) {
-        if (SECRET_KEY_PATTERN.test(childKey) && typeof childValue === 'string' && childValue.trim()) {
+        if (
+          isSecretLikeKey(childKey) &&
+          childValue !== null &&
+          childValue !== undefined &&
+          !(typeof childValue === 'string' && !childValue.trim())
+        ) {
           return 'Invalid backup: it contains credential-like fields. Backups must never contain API keys or passwords.';
         }
         stack.push({ value: childValue, depth: depth + 1, key: childKey });

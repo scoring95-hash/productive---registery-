@@ -19,8 +19,8 @@ const privacyPanel = readFileSync('src/components/PrivacySettingsPanel.tsx', 'ut
 const agentPanel = readFileSync('src/components/AgentAccessPanel.tsx', 'utf8');
 
 test('Assistant Setup does not claim a blocked/needs-key engine is active everywhere', () => {
-  assert.match(desktop, /Selected · blocked by Shield/);
-  assert.match(desktop, /Selected · add a key for cloud/);
+  assert.match(desktop, /paused by Shield — Local Coach answers now/);
+  assert.match(desktop, /key needed for cloud — Local Coach answers now/);
   assert.match(desktop, /Cloud reasoning is paused by Strict Offline Shield/);
   assert.match(desktop, /page memory only \(lost on reload\)/);
 });

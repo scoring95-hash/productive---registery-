@@ -2,7 +2,8 @@ import React, { Suspense, lazy, useMemo, useState } from 'react';
 import { Check, Moon, Plus, Sparkles, Trash2 } from 'lucide-react';
 import { HabitMark } from '../types/study';
 import { useStudy } from '../context/StudyContext';
-import { getWeekDateKeys } from '../utils/storage';
+import { getTodayKey, getWeekDateKeys } from '../utils/storage';
+import { getHabitStreakRecovery } from '../utils/momentum';
 
 const MonthlyHabitMatrix = lazy(() =>
   import('./MonthlyHabitMatrix').then((m) => ({ default: m.MonthlyHabitMatrix }))
@@ -92,6 +93,32 @@ export function HabitChecklistPanel() {
   const isRecharge = rechargeDates.includes(selectedDate);
   const weekKeys = useMemo(() => getWeekDateKeys(selectedDate), [selectedDate]);
 
+  // Streak recovery is always judged as of the real today, whatever week
+  // is being browsed, and its only action marks today — never a past day.
+  const todayKey = getTodayKey();
+  const streakRecovery = useMemo(
+    () => getHabitStreakRecovery(state, todayKey),
+    [state, todayKey]
+  );
+  const recoveryById = useMemo(
+    () => new Map(streakRecovery.map((entry) => [entry.habitId, entry])),
+    [streakRecovery]
+  );
+  const recoveryPriority = useMemo(
+    () =>
+      [
+        ...streakRecovery
+          .filter((entry) => entry.status === 'at-risk')
+          .sort((a, b) => b.streak - a.streak),
+        ...streakRecovery
+          .filter(
+            (entry) => entry.status === 'restart' && entry.previousStreak > 0
+          )
+          .sort((a, b) => b.previousStreak - a.previousStreak),
+      ].slice(0, 3),
+    [streakRecovery]
+  );
+
   const stats = useMemo(() => {
     const doneToday = habits.filter((h) => dayLog[h.id] === 'done').length;
     const greenMin =
@@ -156,9 +183,12 @@ export function HabitChecklistPanel() {
   };
 
   const handleMarkAllDoneToday = () => {
+    // Bulk-done is a claim about today only. It must never backfill a
+    // browsed past (or future) date, so it is hidden off-today as well.
+    if (selectedDate !== todayKey) return;
     for (const h of habits) {
       if (dayLog[h.id] !== 'done') {
-        setHabitMark(selectedDate, h.id, 'done');
+        setHabitMark(todayKey, h.id, 'done');
       }
     }
   };
@@ -254,14 +284,14 @@ export function HabitChecklistPanel() {
               <span>Fill ○ Rest</span>
             </button>
           )}
-          {habits.length > 0 && !allDoneToday && (
+          {habits.length > 0 && !allDoneToday && selectedDate === todayKey && (
             <button
               type="button"
               onClick={handleMarkAllDoneToday}
               className="pr-pill inline-flex items-center gap-1 border border-line bg-surface px-3 py-1.5 text-xs font-medium text-ink-secondary hover:border-line-strong hover:text-ink cursor-pointer whitespace-nowrap"
             >
               <Check className="h-3 w-3" aria-hidden="true" />
-              <span>All ✓</span>
+              <span>All ✓ today</span>
             </button>
           )}
           <button
@@ -288,6 +318,50 @@ export function HabitChecklistPanel() {
             }}
             className="h-full rounded-full transition-[width] duration-200"
           />
+        </div>
+      )}
+
+      {recoveryPriority.length > 0 && (
+        <div
+          className="rounded-2xl border border-line bg-surface-muted/55 px-4 py-3"
+          aria-label="Habit streak recovery for today"
+        >
+          <p className="text-xs font-semibold text-ink">
+            Streak recovery — today
+            {selectedDate !== todayKey ? ' (you are browsing another day)' : ''}
+          </p>
+          <ul className="mt-2 space-y-2.5">
+            {recoveryPriority.map((entry) => (
+              <li
+                key={entry.habitId}
+                className="flex flex-wrap items-start justify-between gap-2"
+              >
+                <div className="min-w-0 max-w-xl">
+                  <p className="text-sm font-semibold text-ink">
+                    {entry.label} · {entry.headline}
+                  </p>
+                  <p className="mt-0.5 text-xs leading-relaxed text-ink-secondary">
+                    {entry.detail}
+                  </p>
+                </div>
+                {entry.canMarkDoneToday && (
+                  <button
+                    type="button"
+                    onClick={() => setHabitMark(todayKey, entry.habitId, 'done')}
+                    className="pr-pill inline-flex min-h-[44px] shrink-0 items-center gap-1 bg-primary px-3.5 py-2 text-xs font-semibold text-primary-ink hover:bg-primary-hover cursor-pointer whitespace-nowrap"
+                  >
+                    <Check className="h-3.5 w-3.5" aria-hidden="true" />
+                    I did it today
+                  </button>
+                )}
+              </li>
+            ))}
+          </ul>
+          <p className="mt-2.5 text-[11px] leading-relaxed text-ink-muted">
+            Recovery counts today only: past days are never backfilled, and
+            there is no bonus XP — a done mark counts the same as any real
+            check-in. Mark it only after you have done it.
+          </p>
         </div>
       )}
 
@@ -432,6 +506,11 @@ export function HabitChecklistPanel() {
                             </>
                           )}
                         </p>
+                        {recoveryById.get(h.id) && (
+                          <p className="mt-0.5 text-xs font-medium text-ink-secondary">
+                            {recoveryById.get(h.id)?.headline}
+                          </p>
+                        )}
                       </div>
                     </button>
                     <button
@@ -499,6 +578,11 @@ export function HabitChecklistPanel() {
                         {h.detail && (
                           <p className="mt-0.5 text-[11px] text-ink-muted leading-tight">
                             {h.detail}
+                          </p>
+                        )}
+                        {recoveryById.get(h.id) && (
+                          <p className="mt-0.5 text-[11px] font-medium text-ink-secondary leading-tight">
+                            {recoveryById.get(h.id)?.headline}
                           </p>
                         )}
                       </td>

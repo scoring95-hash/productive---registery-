@@ -65,6 +65,10 @@ import {
   sendGeminiHeliumChat,
 } from '../../utils/geminiHelium';
 import { describeAiActionDetail } from '../../utils/aiActionGuard';
+import {
+  ASSISTANT_SCOPE_COPY,
+  groupProposedActions,
+} from '../../utils/assistantContext';
 import { scopeAiContext } from '../../utils/privacy';
 import { getPrivacyPrefs, updatePrivacyPrefs } from '../../utils/privacyCrypto';
 import { SimpleMarkdown } from '../SimpleMarkdown';
@@ -790,7 +794,7 @@ export function AiAssistantTab({
               aria-expanded={showThreadsDrawer}
               className="pr-pill inline-flex min-h-[44px] flex-1 items-center justify-center border border-line bg-surface px-3 py-2 text-xs font-medium text-ink-secondary hover:text-ink cursor-pointer lg:hidden"
             >
-              {showThreadsDrawer ? 'Hide chats & advanced' : `Chats & advanced (${threads.length})`}
+              {showThreadsDrawer ? 'Hide chats & advanced' : 'Chats & advanced'}
             </button>
           </div>
 
@@ -938,7 +942,6 @@ export function AiAssistantTab({
                   : provider === 'openjarvis'
                     ? 'Your configured local server receives the same minimized context. Only connect to a server you run.'
                     : 'The selected on-device engine answers here, so this context does not leave the device.'}{' '}
-                Changes always wait for your confirmation.
               </p>
               <details className="rounded-xl bg-surface-muted/45 p-3">
                 <summary className="min-h-[44px] cursor-pointer text-xs font-semibold text-ink">
@@ -1025,7 +1028,7 @@ export function AiAssistantTab({
             <div className="min-w-0">
               <p className="text-sm font-semibold text-ink">Ask your Personal Assistant</p>
               <p className="mt-0.5 text-xs text-ink-muted">
-                {dryRun ? 'Preview only — nothing will be applied.' : 'Changes preview first. You confirm.'}
+                {dryRun ? 'Preview only — nothing will be applied.' : ASSISTANT_SCOPE_COPY}
               </p>
             </div>
 
@@ -1096,8 +1099,7 @@ export function AiAssistantTab({
           </div>
 
           {/* Engine + included context, in one quiet line */}
-          <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-ink-muted">
-            <span>Built-in Personal Assistant</span>
+          <div className="flex flex-wrap items-center justify-end gap-2 text-[11px] text-ink-muted">
             <span className="hidden sm:inline">Enter to send · Shift+Enter for a new line</span>
           </div>
         </div>
@@ -1107,6 +1109,7 @@ export function AiAssistantTab({
             {[
               {
                 label: 'Plan my day',
+                outcome: 'Outcome: a realistic day plan · effort stays yours',
                 detail: `${contextSummary.tasksDoneToday}/${contextSummary.tasksToday} planned tasks done`,
                 prompt:
                   'Plan my day around my visible targets and current commitments. Keep the plan realistic, preserve accountability, and preview any changes before applying them.',
@@ -1114,12 +1117,14 @@ export function AiAssistantTab({
               },
               {
                 label: 'Help me start',
+                outcome: 'Outcome: first step named · you do the block',
                 detail: contextSummary.action.title,
                 prompt: contextSummary.action.assistantPrompt,
                 mode: 'general' as AssistantMode,
               },
               {
                 label: 'Review mistakes',
+                outcome: 'Outcome: mistakes turned into recall practice',
                 detail:
                   contextSummary.dueReviews > 0
                     ? `${contextSummary.dueReviews} review${contextSummary.dueReviews === 1 ? '' : 's'} due`
@@ -1130,6 +1135,7 @@ export function AiAssistantTab({
               },
               {
                 label: 'Quiz me',
+                outcome: 'Outcome: active recall, one question at a time',
                 detail: `Active recall · ${subjects[0]}`,
                 prompt: `Quiz me on ${subjects[0]} with short active-recall questions. Ask one question at a time and wait for my answer.`,
                 mode: 'quiz' as AssistantMode,
@@ -1156,6 +1162,9 @@ export function AiAssistantTab({
                   </span>
                   <span className="mt-1 block truncate text-xs text-ink-muted">
                     {workflow.detail}
+                  </span>
+                  <span className="mt-0.5 block text-xs text-ink-muted">
+                    {workflow.outcome}
                   </span>
                 </span>
                 <ArrowRight
@@ -1338,8 +1347,8 @@ export function AiAssistantTab({
 
                 {message.actions && message.actions.length > 0 && (
                   <div className="mt-3 space-y-2 border-t border-line pt-3">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <p className="text-sm font-semibold text-ink">
+                    <div className="sticky top-0 z-10 flex flex-wrap items-center justify-between gap-2 bg-surface-muted/95 py-1 backdrop-blur">
+                      <p className="text-sm font-semibold text-ink" role="status">
                         Proposed changes ({pendingActions.length} waiting)
                       </p>
                       <span className="flex flex-wrap items-center gap-1">
@@ -1376,7 +1385,12 @@ export function AiAssistantTab({
                       </span>
                     </div>
 
-                    {message.actions.map((action) => {
+                    {groupProposedActions(message.actions).map(({ group, actions: groupActions }) => (
+                      <div key={group} className="space-y-2">
+                        <p className="pt-1 text-xs font-semibold uppercase tracking-wide text-ink-muted">
+                          {group} · {groupActions.filter((a) => !a.status || a.status === 'pending').length} waiting
+                        </p>
+                        {groupActions.map((action) => {
                       const destination = getActionDestination(action.name);
                       const detail = describeAiActionDetail(
                         action.name,
@@ -1432,7 +1446,9 @@ export function AiAssistantTab({
                           )}
                         </div>
                       );
-                    })}
+                        })}
+                      </div>
+                    ))}
                   </div>
                 )}
               </article>
@@ -1447,14 +1463,6 @@ export function AiAssistantTab({
             >
               <Loader2 className="h-4 w-4 shrink-0 animate-spin" aria-hidden="true" />
               <span className="flex-1">Your Personal Assistant is thinking…</span>
-              <button
-                type="button"
-                onClick={stopGeneration}
-                className="pr-pill inline-flex min-h-[44px] items-center gap-1.5 border border-line bg-surface px-3.5 py-2 text-sm font-semibold text-ink cursor-pointer"
-              >
-                <Square className="h-3.5 w-3.5" aria-hidden="true" />
-                Stop
-              </button>
             </div>
           )}
           <div ref={chatEndRef} />

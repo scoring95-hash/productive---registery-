@@ -34,6 +34,7 @@ import { WeeklyReviewPanel } from './WeeklyReviewPanel';
 import { ConfirmDialog } from './ConfirmDialog';
 import { loadAgentAccessStore } from '../utils/agentAccess';
 import { getDailyPlanCounts } from '../utils/planCounts';
+import { getHonestPaceDisplay } from '../utils/momentum';
 import {
   computeStreak,
   daysBetween,
@@ -1024,7 +1025,7 @@ export function OverviewView() {
       const nextSnapshot = await runUnifiedCatchUp(snapshotPayload);
       setLastCatchUp(nextSnapshot);
       showToast(
-        `Pace check ready (${nextSnapshot.engineLabel || activeAi.shortLabel}): ${nextSnapshot.paceLabel}`,
+        `Pace check ready (${nextSnapshot.engineLabel || activeAi.shortLabel}): ${getHonestPaceDisplay(nextSnapshot).label}`,
         'success'
       );
     } catch (err) {
@@ -1095,20 +1096,13 @@ export function OverviewView() {
             Progress
           </h2>
           <p className="mt-0.5 flex flex-wrap items-center gap-x-1.5 text-xs text-ink-muted">
-            <span>
-              {formatReadableDate(selectedDate)}
-              {ws.profileTag ? ` · ${ws.profileTag}` : ''}
-            </span>
-            {isRechargeToday && (
-              <span className="font-semibold text-boards">{' · Recharge day ○'}</span>
-            )}
             {quickStartHidden && !quickStartUndoVisible && (
               <button
                 type="button"
                 onClick={handleUndoQuickStart}
                 className="font-medium text-ink-secondary underline-offset-4 hover:text-ink hover:underline cursor-pointer"
               >
-                {' · Show setup'}
+                {'Show setup'}
               </button>
             )}
             <button
@@ -1123,7 +1117,7 @@ export function OverviewView() {
               }}
               className="font-medium text-ink-secondary underline-offset-4 hover:text-ink hover:underline cursor-pointer"
             >
-              {' · Month files'}
+              {'Month files'}
             </button>
           </p>
           {(planMeta?.monthLabel || planMeta?.goal || planMeta?.motto) && (
@@ -1571,11 +1565,11 @@ export function OverviewView() {
                         : 'text-alert'
                   }`}
                 >
-                  {lastCatchUp.paceLabel}
+                  {getHonestPaceDisplay(lastCatchUp).label}
                 </span>{' '}
                 <span aria-hidden="true" className="text-ink-muted">·</span>{' '}
-                <span className="font-mono font-medium tabular-nums text-ink-secondary">
-                  {lastCatchUp.paceScore}/100
+                <span className="font-medium tabular-nums text-ink-secondary">
+                  {getHonestPaceDisplay(lastCatchUp).scoreLabel}
                 </span>{' '}
                 <span aria-hidden="true" className="text-ink-muted">·</span>{' '}
                 <span className="text-ink-muted">
