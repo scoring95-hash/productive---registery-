@@ -43,7 +43,7 @@ export function Toast() {
                 toast.action?.onClick();
                 dismissToast();
               }}
-              className="pr-pill shrink-0 bg-primary px-3 py-1 text-[11px] font-semibold text-primary-ink transition-colors hover:bg-primary-hover cursor-pointer"
+              className="pr-pill inline-flex min-h-[44px] shrink-0 items-center bg-primary px-3.5 py-1 text-xs font-semibold text-primary-ink transition-colors hover:bg-primary-hover cursor-pointer"
             >
               {toast.action.label}
             </button>
@@ -52,7 +52,7 @@ export function Toast() {
             type="button"
             onClick={dismissToast}
             aria-label="Dismiss notification"
-            className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-ink-muted transition-colors hover:bg-surface-muted hover:text-ink cursor-pointer"
+            className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-ink-muted transition-colors hover:bg-surface-muted hover:text-ink cursor-pointer"
           >
             <X className="h-3.5 w-3.5" aria-hidden="true" />
           </button>

@@ -120,6 +120,7 @@ function StudyShell() {
   );
   const [quickAiOpen, setQuickAiOpen] = useState(false);
   const [quickAiPrompt, setQuickAiPrompt] = useState<string | null>(null);
+  const [quickAiDisplayLabel, setQuickAiDisplayLabel] = useState<string | null>(null);
   const [commandOpen, setCommandOpen] = useState(false);
   const [isLocked, setIsLocked] = useState<boolean>(() => hasAppPasscode());
   const ws = state.settings.workspace;
@@ -160,6 +161,7 @@ function StudyShell() {
       lockAppVault({ broadcast });
       setQuickAiOpen(false);
       setQuickAiPrompt(null);
+      setQuickAiDisplayLabel(null);
       setCommandOpen(false);
       setIsLocked(true);
     };
@@ -172,11 +174,20 @@ function StudyShell() {
     };
     const onOpenQuickAi = (ev: Event) => {
       if (hasAppPasscode() && isLocked) return;
-      const detail = (ev as CustomEvent<string | undefined>).detail;
+      const detail = (
+        ev as CustomEvent<
+          string | { prompt?: string; displayLabel?: string } | undefined
+        >
+      ).detail;
       if (typeof detail === 'string' && detail.trim()) {
         setQuickAiPrompt(detail.trim());
+        setQuickAiDisplayLabel(null);
+      } else if (detail && typeof detail === 'object' && detail.prompt?.trim()) {
+        setQuickAiPrompt(detail.prompt.trim());
+        setQuickAiDisplayLabel(detail.displayLabel?.trim() || null);
       } else {
         setQuickAiPrompt(null);
+        setQuickAiDisplayLabel(null);
       }
       setQuickAiOpen(true);
     };
@@ -325,6 +336,7 @@ function StudyShell() {
         <TopBar
           onOpenQuickAi={() => {
             setQuickAiPrompt(null);
+            setQuickAiDisplayLabel(null);
             setQuickAiOpen(true);
           }}
         />
@@ -355,7 +367,7 @@ function StudyShell() {
                   markBackupExported();
                   showToast('Backup downloaded.', 'success');
                 }}
-                className="font-semibold text-primary underline-offset-4 hover:underline cursor-pointer"
+                className="inline-flex min-h-[44px] items-center font-semibold text-primary underline-offset-4 hover:underline cursor-pointer"
               >
                 Export backup
               </button>
@@ -370,7 +382,7 @@ function StudyShell() {
                     // Ignore storage restrictions
                   }
                 }}
-                className="font-medium text-ink-muted hover:text-ink cursor-pointer"
+                className="inline-flex min-h-[44px] items-center px-2 font-medium text-ink-muted hover:text-ink cursor-pointer"
               >
                 Later
               </button>
@@ -381,7 +393,7 @@ function StudyShell() {
         <main
           id="main-content"
           tabIndex={-1}
-          className="mx-auto w-full max-w-[1360px] flex-1 px-4 pb-28 pt-5 sm:px-8 sm:pt-8 lg:px-11 lg:pb-20"
+          className="mx-auto w-full max-w-[1360px] flex-1 px-4 pb-28 pt-4 sm:px-8 sm:pt-7 lg:px-11 lg:pb-20"
         >
           <Suspense fallback={<ViewLoading />}>
             {activeTab === 'overview' && <OverviewView />}
@@ -409,19 +421,25 @@ function StudyShell() {
           <FreefallQuickModal
             open={quickAiOpen}
             onClose={() => {
-          setQuickAiOpen(false);
-          setQuickAiPrompt(null);
-        }}
+              setQuickAiOpen(false);
+              setQuickAiPrompt(null);
+              setQuickAiDisplayLabel(null);
+            }}
             initialPrompt={quickAiPrompt}
-            onInitialPromptConsumed={() => setQuickAiPrompt(null)}
+            initialDisplayLabel={quickAiDisplayLabel}
+            onInitialPromptConsumed={() => {
+              setQuickAiPrompt(null);
+              setQuickAiDisplayLabel(null);
+            }}
           />
         )}
         {commandOpen && (
           <CommandPalette
             open={commandOpen}
             onClose={() => setCommandOpen(false)}
-            onOpenQuickAi={(prompt) => {
+            onOpenQuickAi={(prompt, displayLabel) => {
               setQuickAiPrompt(prompt || null);
+              setQuickAiDisplayLabel(displayLabel || null);
               setQuickAiOpen(true);
             }}
           />

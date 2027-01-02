@@ -12,9 +12,9 @@ choose a cloud AI engine or export a backup yourself.
 - **Today, without the noise** — one clear next step (overdue work, due
   spaced reviews, upcoming tests, priority topics), with everything else
   progressively disclosed.
-- **Personal Assistant** — plan my day, catch me up, review my mistakes,
-  quiz me, rebalance missed work, explain a topic. Proposed changes always
-  wait for your confirmation, with dismiss and undo.
+- **Personal Assistant** — one built-in assistant woven through every
+  screen with plain actions (Plan my day, Help me start, Review mistakes,
+  Quiz me). Proposed changes preview first; you confirm, skip, or undo.
 - **Spaced review** — error-log entries and recall cards return after
   1, 3, 7, then 14 days until mastered.
 - **Weekly review** — planned vs completed time, subject balance,
@@ -67,13 +67,19 @@ For richer reasoning you can connect Gemini in either of two ways:
    (see `.env.example`). The key stays on the server; the browser only
    calls `/api/ai/*`.
 2. **Your own key (BYOK)** — paste your Google AI Studio key in
-   **Assistant → Engines**. It is stored encrypted in your browser vault
-   and used to call Google directly.
+   **Assistant → Engines**. Session-only storage is the default; persistent
+   storage is optional and encrypted only when the workspace passcode vault
+   is enabled. The key is used to call Google directly and is never included
+   in backups.
 
-Other engines: on-device WebGPU models and a self-hosted local server
-(OpenJarvis/Ollama/LiteRT-LM). You can choose which context is included,
-and every change the assistant proposes needs your confirmation before it
-is applied.
+Other built-in engines: on-device WebGPU models and a self-hosted local
+server (OpenJarvis/Ollama/LiteRT-LM) live under **Assistant → Advanced**,
+with reply style and context controls. Everyday screens stay simple: one
+contextual Assistant bar per page at most. Linked/external AI is separate
+and connects only through MCP in Agent Access, with scoped permission,
+approval, and Private Mode — it is not mixed into everyday Assistant
+surfaces. Every change the built-in assistant proposes needs your
+confirmation before it is applied.
 
 > **Public deployment warning:** do not expose an unrestricted owner-funded
 > Gemini key to the internet. AI endpoints are rate-limited and same-origin
@@ -124,8 +130,17 @@ working.
 
 ## Privacy & backups
 
-- Data is local-first; export a backup from **Customize → Backup & Local
-  Data**, or a password-protected copy from **Customize → Privacy**.
+- New installs start in **Private** mode (Local Coach + Strict Offline
+  Shield). **Balanced** allows minimized cloud context; **Connected** also
+  allows mistake summaries and saved-video titles. Raw notes remain off
+  unless explicitly enabled, and Assistant → Advanced previews the exact
+  context sent with the next message.
+- Assistant chats have a retention choice (7/30/90 days or until deleted);
+  the redacted AI-action audit is capped and kept up to 90 days. Both can be
+  cleared in Privacy.
+- Data is local-first; a password-protected backup from **Customize →
+  Privacy** is recommended. Plain JSON export warns first because anyone
+  with the file can read it.
 - Restoring validates the file first and asks for confirmation with a
   summary of what will be replaced.
 - Backups from a newer app format are rejected with a clear message

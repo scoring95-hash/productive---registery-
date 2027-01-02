@@ -1,13 +1,12 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { Check, Flame, Pencil, Plus, RotateCcw, Sparkles, Trash2 } from 'lucide-react';
+import { Check, Flame, Pencil, Plus, RotateCcw, Trash2 } from 'lucide-react';
 import { MistakeType, Subject } from '../types/study';
 import { useStudy } from '../context/StudyContext';
 import { BUILTIN_GRILL_BANK, GrillQuestion } from '../data/grillBank';
 import { getTodayKey } from '../utils/storage';
-import { LocalAiStrip } from './LocalAiStrip';
-import { generateCardsWithLocalAi } from '../utils/localAiAssist';
 import { isReviewDue, reviewDueLabel } from '../utils/reviewSchedule';
-import { PersonalAssistantButton } from './PersonalAssistantButton';
+import { AssistantActionBar } from './AssistantActionBar';
+import { getAssistantPageContext } from '../utils/assistantContext';
 
 type GrillSource = 'mixed' | 'errors' | 'bridge' | 'custom';
 
@@ -48,8 +47,6 @@ export function GrillMeView() {
     showToast,
   } = useStudy();
 
-  const [aiBusy, setAiBusy] = useState(false);
-  const [aiSummary, setAiSummary] = useState<{ headline: string; bullets: string[]; engineLabel: string } | null>(null);
 
   const ws = state.settings.workspace;
   const subjects = ws.subjects;
@@ -340,39 +337,6 @@ export function GrillMeView() {
         <div className="flex flex-wrap items-center gap-2 shrink-0">
           <button
             type="button"
-            disabled={aiBusy}
-            onClick={async () => {
-              setAiBusy(true);
-              try {
-                const res = await generateCardsWithLocalAi(
-                  state,
-                  subjectFilter !== 'All' ? subjectFilter : undefined
-                );
-                for (const card of res.cards) {
-                  addGrillCard(card);
-                }
-                if (res.cards.length > 0) {
-                  showToast(
-                    `Added ${res.cards.length} card${res.cards.length === 1 ? '' : 's'} with ${res.engineLabel}.`,
-                    'success'
-                  );
-                }
-                setAiSummary({
-                  headline: res.summary,
-                  bullets: res.cards.map((c) => `${c.subject}: ${c.question}`).slice(0, 3),
-                  engineLabel: res.engineLabel,
-                });
-              } finally {
-                setAiBusy(false);
-              }
-            }}
-            className="pr-pill inline-flex min-h-[36px] items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium text-ink-secondary hover:bg-surface-muted/80 hover:text-ink disabled:opacity-60 whitespace-nowrap transition-colors cursor-pointer"
-          >
-            <Sparkles className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
-            <span>{aiBusy ? 'Generating…' : 'Generate Cards'}</span>
-          </button>
-          <button
-            type="button"
             onClick={() => {
               resetCardForm();
               setShowAddCard((v) => !v);
@@ -385,13 +349,15 @@ export function GrillMeView() {
         </div>
       </section>
 
-      {aiSummary && (
-        <LocalAiStrip
-          headline={aiSummary.headline}
-          bullets={aiSummary.bullets}
-          engineLabel={aiSummary.engineLabel}
-          onDismiss={() => setAiSummary(null)}
-          onOpenAiTab={() => setActiveTab('ai')}
+      {!sessionActive && (
+        <AssistantActionBar
+          context={getAssistantPageContext('grill', {
+            subject: subjectFilter !== 'All' ? subjectFilter : undefined,
+            dueCards: availablePool.filter(
+              (i) => i.reviewDueDate && i.reviewDueDate <= getTodayKey()
+            ).length,
+            openErrors: state.errorLog.filter((e) => e.status === 'Revisit').length,
+          })}
         />
       )}
 
@@ -488,10 +454,6 @@ export function GrillMeView() {
               <span>
                 Spaced review: items return after 1, 3, 7, then 14 days.
               </span>
-              <PersonalAssistantButton
-                label="Quiz me with Assistant"
-                prompt={`Quiz me on ${subjects[0] || 'my current topics'} with active recall, one question at a time, focusing on my weakest areas.`}
-              />
               {BUILTIN_GRILL_BANK.length > 0 && (
                 <label className="inline-flex items-center gap-2 cursor-pointer">
                   <input

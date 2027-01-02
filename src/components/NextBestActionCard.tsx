@@ -96,7 +96,7 @@ export function NextBestActionCard() {
             </p>
           )}
         </div>
-        <div className="flex shrink-0 flex-wrap gap-2 sm:flex-col sm:items-stretch">
+        <div className="flex w-full shrink-0 flex-col gap-2 sm:w-auto sm:items-stretch">
           <button
             type="button"
             onClick={handleCta}
@@ -114,12 +114,12 @@ export function NextBestActionCard() {
           </button>
           <PersonalAssistantButton
             prompt={action.assistantPrompt}
-            label="Help me with this"
+            label="Help me start"
           />
           <button
             type="button"
             onClick={() => openQuickLog()}
-            className="pr-pill inline-flex min-h-[40px] items-center justify-center gap-1.5 px-4 py-2 text-xs font-medium text-ink-secondary transition-colors hover:bg-surface-muted/70 hover:text-ink cursor-pointer"
+            className="pr-pill inline-flex min-h-[44px] items-center justify-center gap-1.5 px-4 py-2 text-xs font-medium text-ink-secondary transition-colors hover:bg-surface-muted/70 hover:text-ink cursor-pointer"
           >
             <NotebookPen className="h-3.5 w-3.5" aria-hidden="true" />
             <span>Log in seconds</span>
@@ -129,7 +129,7 @@ export function NextBestActionCard() {
 
       {alternatives.length > 0 && (
         <details className="group mt-4 border-t border-line/70 pt-3">
-          <summary className="cursor-pointer list-none text-xs font-medium text-ink-secondary transition-colors hover:text-ink [&::-webkit-details-marker]:hidden">
+          <summary className="flex min-h-[44px] cursor-pointer list-none items-center text-xs font-medium text-ink-secondary transition-colors hover:text-ink [&::-webkit-details-marker]:hidden">
             {alternatives.length} other priorit{alternatives.length === 1 ? 'y' : 'ies'} when you are ready
             <span aria-hidden="true" className="ml-1 inline-block transition-transform group-open:rotate-90">›</span>
           </summary>
@@ -139,7 +139,7 @@ export function NextBestActionCard() {
                 <button
                   type="button"
                   onClick={() => setActiveTab(alt.tab)}
-                  className="flex w-full items-center justify-between gap-3 rounded-xl px-3 py-2 text-left text-xs transition-colors hover:bg-surface-muted/70 cursor-pointer"
+                  className="flex min-h-[44px] w-full items-center justify-between gap-3 rounded-xl px-3 py-2 text-left text-xs transition-colors hover:bg-surface-muted/70 cursor-pointer"
                 >
                   <span className="min-w-0">
                     <span className="block truncate font-medium text-ink">{alt.title}</span>

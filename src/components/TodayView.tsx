@@ -8,14 +8,12 @@ import {
   ChevronDown,
   ChevronLeft,
   ChevronRight,
-  Loader2,
   Pause,
   Pencil,
   Play,
   Plus,
   RotateCcw,
   SlidersHorizontal,
-  Sparkles,
   Trash2,
   X,
 } from 'lucide-react';
@@ -42,9 +40,7 @@ import { BudgetBar24h } from './BudgetBar24h';
 import { NumberInput } from './NumberInput';
 import { HabitChecklistPanel } from './HabitChecklistPanel';
 import { TodayScheduledTasks } from './TodayScheduledTasks';
-import { LocalAiStrip } from './LocalAiStrip';
 import { NextBestActionCard } from './NextBestActionCard';
-import { suggestTodayFocus, TodayFocusSuggestion } from '../utils/localAiAssist';
 
 function makeButtonLabel(label: string, fallback: string): string {
   const cleaned = label
@@ -101,8 +97,6 @@ export function TodayView() {
   const [optionsOpen, setOptionsOpen] = useState(false);
   const optionsMenuRef = useRef<HTMLDivElement | null>(null);
   const [budgetExpanded, setBudgetExpanded] = useState(false);
-  const [aiBusy, setAiBusy] = useState(false);
-  const [aiSuggestion, setAiSuggestion] = useState<TodayFocusSuggestion | null>(null);
 
   useEffect(() => {
     if (!optionsOpen) return;
@@ -382,27 +376,6 @@ export function TodayView() {
             </button>
           )}
 
-          <button
-            type="button"
-            disabled={aiBusy}
-            onClick={async () => {
-              setAiBusy(true);
-              try {
-                const res = await suggestTodayFocus(state, selectedDate);
-                setAiSuggestion(res);
-              } finally {
-                setAiBusy(false);
-              }
-            }}
-            className="pr-pill inline-flex min-h-[36px] items-center gap-1.5 bg-primary px-4 py-1.5 text-xs font-semibold text-primary-ink shadow-xs hover:bg-primary-hover disabled:opacity-60 transition-colors cursor-pointer whitespace-nowrap"
-          >
-            {aiBusy ? (
-              <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
-            ) : (
-              <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
-            )}
-            <span>{aiBusy ? 'Thinking…' : 'Assistant plan'}</span>
-          </button>
 
           <div ref={optionsMenuRef} className="relative">
             <button
@@ -466,34 +439,6 @@ export function TodayView() {
 
       <NextBestActionCard />
 
-      {aiSuggestion && (
-        <LocalAiStrip
-          headline={aiSuggestion.headline}
-          bullets={aiSuggestion.bullets}
-          engineLabel={aiSuggestion.engineLabel}
-          onDismiss={() => setAiSuggestion(null)}
-          onOpenAiTab={() => setActiveTab('ai')}
-          primaryAction={
-            aiSuggestion.suggestedTask
-              ? {
-                  label: `Add "${aiSuggestion.suggestedTask.title.slice(0, 26)}${aiSuggestion.suggestedTask.title.length > 26 ? '…' : ''}"`,
-                  onClick: () => {
-                    const t = aiSuggestion.suggestedTask!;
-                    addScheduledTask({
-                      date: selectedDate,
-                      slot: t.slot,
-                      title: t.title,
-                      hours: t.hours,
-                      done: false,
-                    });
-                    showToast('Added to Today’s Plan.', 'success');
-                    setAiSuggestion(null);
-                  },
-                }
-              : undefined
-          }
-        />
-      )}
 
       {/* Collapsible 24-Hour Daily Budget (quiet one-line summary until expanded) */}
       {features.showBudgetBar && budgetExpanded && (

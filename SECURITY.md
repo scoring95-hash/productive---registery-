@@ -25,8 +25,20 @@ keys are handled, and how to deploy the optional server safely.
   **AES-256-GCM**; the key is derived with **PBKDF2-HMAC-SHA256 (600,000
   iterations for new vaults)** plus HKDF domain separation. Existing vaults
   keep their stored iteration count and still unlock.
-- Local Coach answers entirely on-device. Strict Offline Shield blocks cloud
-  AI, model downloads, and LAN AI.
+- Local Coach answers entirely on-device. New installs start in **Private**
+  mode with Strict Offline Shield blocking cloud AI, external embeds/model
+  downloads, and LAN AI. **Balanced** and **Connected** are explicit
+  opt-ins with progressively broader, still category-scoped context.
+- Assistant context is summary-first and previewable in Assistant →
+  Advanced. Notes, mistake summaries, and saved-video titles are off by
+  default in Balanced mode; raw notes remain off in Connected mode unless
+  explicitly enabled. Credential/contact-shaped text is redacted and
+  secret-like fields are stripped before provider use, on both client and
+  server.
+- Assistant chats follow the user's retention choice (7/30/90 days or
+  until deleted; caps still apply). The AI-action audit stores redacted
+  summaries only, is vault-backed, capped at 50 entries/90 days, and can be
+  cleared in Privacy.
 - Backups/exports contain workspace state only — **never API keys, passcodes,
   or tokens**. Import validation rejects backups containing credential-like
   fields, unsafe URLs, or excessive depth/size/complexity, and dangerous
@@ -36,11 +48,12 @@ keys are handled, and how to deploy the optional server safely.
 
 | Feature | What is sent | Where |
 | --- | --- | --- |
-| Personal Assistant (Gemini) | Your message, recent history, and only the context categories you enable | Google Gemini, via the app server (server key) or directly from your browser (your key) |
-| YouTube search/analyze, NotebookLM parse, plan import, catch-up | The query/text/snapshot you submit | App server → Google Gemini |
+| Personal Assistant (Gemini) | Your message, recent history, today's core summary, and only the context categories you enable | Google Gemini, via the app server (server key) or directly from your browser (your key) |
+| YouTube search/analyze, NotebookLM parse, plan import | The query/text you submit | App server → Google Gemini |
+| Catch-up | A minimized pace summary (metrics, next blocks, limited titles/goals/milestones), not the full workspace | App server → Google Gemini, or directly with your key |
 | On-device AI model download | Nothing personal; downloads the model file | Hugging Face / jsDelivr (HTTPS only) |
 | Local/LAN AI server | Prompts + enabled context | The local address **you** configured (public addresses are refused) |
-| MCP `analyze_workspace_snapshot` | **The entire backup object you pass** | The MCP server you connected to — only use a deployment you trust |
+| MCP `analyze_workspace_snapshot` | **The entire object you explicitly pass**; credential-like fields are rejected | The MCP server you connected to — only use a deployment you trust; prefer a minimized summary |
 
 AI-proposed actions are allowlisted, argument-sanitized, previewed for
 confirmation, and undoable. Auto-apply is off by default and, when enabled,
@@ -49,12 +62,13 @@ wait for review. Applied actions are recorded in a small local audit trail.
 
 ## API-key handling
 
-- **Your browser key (BYOK):** stored either **session-only** (default when
-  workspace lock is off; removed when the tab closes) or persistently on the
-  device. Persistent storage is AES-256-GCM encrypted when the workspace lock
-  is on, and **plaintext localStorage when it is off** — the UI warns about
-  this explicitly. Keys are never included in backups/exports and are sent
-  only to `generativelanguage.googleapis.com`.
+- **Your browser key (BYOK):** **session-only by default** (removed when
+  the tab closes) or persistently on the device if you choose it. Persistent
+  storage is AES-256-GCM encrypted when the workspace lock is on, and
+  **plaintext localStorage when it is off** — the UI warns about this
+  explicitly. A saved key is not prefilled into the settings form, can be
+  deleted in Privacy or Engines, is never included in backups/exports, and
+  is sent only to `generativelanguage.googleapis.com`.
 - **Server key (`GEMINI_API_KEY`):** read from the server environment only.
   Never commit it; `.env` is git-ignored and `.env.example` contains
   placeholders only.
@@ -91,6 +105,13 @@ wait for review. Applied actions are recorded in a small local audit trail.
   phrase, especially for backups you store elsewhere.
 - There is no passcode recovery: it never leaves your device.
 
+Production responses use CSP, `Referrer-Policy: no-referrer`, restrictive
+Permissions-Policy, frame denial, and `Cache-Control: no-store` for API/MCP
+responses. External links use `noopener noreferrer`; YouTube embeds use the
+privacy-enhanced host and no-referrer. Discreet Mode is visual
+shoulder-surfing protection only — it is not encryption and does not hide
+content from assistive technology or someone controlling the device.
+
 ## Residual risks
 
 - The LiteRT-LM WebGPU runtime loads from jsDelivr (pinned version) and model
@@ -104,6 +125,12 @@ wait for review. Applied actions are recorded in a small local audit trail.
   and response-size caps). Only connect to servers you run.
 - Rate limiting is in-memory per instance; multi-instance deployments need
   platform-level limits as well.
+- There is no account system or authenticated per-user server workspace.
+  Live linked-AI access to personal data therefore cannot be safely offered
+  by the public MCP endpoint yet; it needs scoped agent identity/auth,
+  consent, revocation, and an encrypted sync or local-bridge design. Until
+  then MCP personal-data analysis is manual snapshot-only and receives
+  nothing by default.
 
 ## Reporting
 

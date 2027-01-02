@@ -7,7 +7,6 @@ import {
   Pencil,
   Plus,
   RotateCcw,
-  Sparkles,
   Trash2,
 } from 'lucide-react';
 import {
@@ -25,7 +24,8 @@ import { daysBetween, getTodayKey, shiftDateKey } from '../utils/storage';
 import { LocalAiStrip } from './LocalAiStrip';
 import { analyzeErrorPatterns, ErrorPatternInsight } from '../utils/localAiAssist';
 import { initialReviewSchedule, isReviewDue, reviewDueLabel } from '../utils/reviewSchedule';
-import { PersonalAssistantButton } from './PersonalAssistantButton';
+import { AssistantActionBar } from './AssistantActionBar';
+import { getAssistantPageContext } from '../utils/assistantContext';
 
 const EXAM_ACCENTS: { id: CardAccent; label: string; text: string; border: string }[] = [
   { id: 'primary', label: 'Primary', text: 'text-primary', border: 'border-primary/45' },
@@ -284,24 +284,30 @@ export function TestsErrorLogView() {
             Track upcoming checks, spot repeat mistakes, and turn gaps into quick reviews.
           </p>
         </div>
-        <button
-          type="button"
-          disabled={aiBusy}
-          onClick={async () => {
-            setAiBusy(true);
-            try {
-              const res = await analyzeErrorPatterns(state);
-              setAiInsight(res);
-            } finally {
-              setAiBusy(false);
-            }
-          }}
-          className="pr-pill inline-flex min-h-[36px] self-start sm:self-auto items-center gap-1.5 bg-primary px-4.5 py-1.5 text-xs font-semibold text-primary-ink shadow-xs hover:bg-primary-hover disabled:opacity-60 transition-colors whitespace-nowrap cursor-pointer"
-        >
-          <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
-          <span>{aiBusy ? 'Analyzing…' : 'Find Patterns'}</span>
-        </button>
       </section>
+
+      <AssistantActionBar
+        context={getAssistantPageContext('tests', {
+          subject: errSubject,
+          openErrors: openCount,
+          dueReviews: dueCount,
+          upcomingTestTitle: [...state.tests]
+            .filter((t) => t.status === 'Upcoming')
+            .sort((a, b) => a.scheduledDate.localeCompare(b.scheduledDate))[0]?.title,
+          upcomingTestDate: [...state.tests]
+            .filter((t) => t.status === 'Upcoming')
+            .sort((a, b) => a.scheduledDate.localeCompare(b.scheduledDate))[0]?.scheduledDate,
+        })}
+        busy={aiBusy}
+        onSecondary={async () => {
+          setAiBusy(true);
+          try {
+            setAiInsight(await analyzeErrorPatterns(state));
+          } finally {
+            setAiBusy(false);
+          }
+        }}
+      />
 
       {aiInsight && (
         <LocalAiStrip
@@ -313,7 +319,7 @@ export function TestsErrorLogView() {
           primaryAction={
             aiInsight.cards.length > 0
               ? {
-                  label: `Save ${aiInsight.cards.length} review card${aiInsight.cards.length === 1 ? '' : 's'}`,
+                  label: `Confirm: save ${aiInsight.cards.length} review card${aiInsight.cards.length === 1 ? '' : 's'}`,
                   onClick: () => {
                     for (const card of aiInsight.cards) {
                       addGrillCard(card);
@@ -848,12 +854,6 @@ export function TestsErrorLogView() {
             <span className="font-mono text-xs tabular-nums text-alert">
               {dueCount > 0 ? `${dueCount} due · ` : ''}{openCount} to revisit
             </span>
-            {openCount > 0 && (
-              <PersonalAssistantButton
-                label="Review with Assistant"
-                prompt="Review my open mistakes with me one at a time. Quiz me on the takeaway before revealing it, and keep it encouraging."
-              />
-            )}
           </div>
         </div>
 

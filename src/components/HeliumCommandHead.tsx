@@ -4,7 +4,6 @@ import {
   CalendarClock,
   Check,
   CheckCircle2,
-  Compass,
   Loader2,
   Mic,
   MicOff,
@@ -34,12 +33,19 @@ import { subscribeWebEdge } from '../utils/webEdgeAI';
 import { HeliumOrb3D } from './HeliumOrb3D';
 import { SimpleMarkdown } from './SimpleMarkdown';
 import { getSpeechRecognitionCtor, SpeechRecognitionInstance } from './ai/shared';
+import {
+  getPrivacyPrefs,
+  vaultGetItem,
+  vaultSetItem,
+} from '../utils/privacyCrypto';
 
 const AUTO_APPLY_KEY = 'productive_registry_helium_auto_apply_v1';
 
 function loadAutoApply(): boolean {
   try {
-    return localStorage.getItem(AUTO_APPLY_KEY) === 'true';
+    // Auto-apply is a Connected-mode opt-in only; Private/Balanced always preview.
+    if (getPrivacyPrefs().mode !== 'connected') return false;
+    return (vaultGetItem(AUTO_APPLY_KEY) ?? localStorage.getItem(AUTO_APPLY_KEY)) === 'true';
   } catch {
     return false;
   }
@@ -47,7 +53,8 @@ function loadAutoApply(): boolean {
 
 function saveAutoApply(val: boolean): void {
   try {
-    localStorage.setItem(AUTO_APPLY_KEY, val ? 'true' : 'false');
+    vaultSetItem(AUTO_APPLY_KEY, val ? 'true' : 'false');
+    localStorage.removeItem(AUTO_APPLY_KEY);
   } catch {
     // Ignore storage errors
   }
@@ -86,6 +93,7 @@ export function HeliumCommandHead({
   const [autoSpeak, setAutoSpeak] = useState(false);
   const [speaking, setSpeaking] = useState(false);
   const [autoApply, setAutoApply] = useState<boolean>(() => loadAutoApply());
+  const [privacyMode, setPrivacyMode] = useState(() => getPrivacyPrefs().mode);
   const [result, setResult] = useState<HeliumCommandResult | null>(null);
   const [actionsState, setActionsState] = useState<AiProposedAction[]>([]);
   const [activeAi, setActiveAi] = useState(() => getActiveAiInfo());
@@ -95,7 +103,11 @@ export function HeliumCommandHead({
   const ttsSupported = useMemo(() => isSpeechSynthesisSupported(), []);
 
   useEffect(() => {
-    const sync = () => setActiveAi(getActiveAiInfo());
+    const sync = () => {
+      setActiveAi(getActiveAiInfo());
+      setPrivacyMode(getPrivacyPrefs().mode);
+      setAutoApply(loadAutoApply());
+    };
     const focusBar = () => inputRef.current?.focus();
     const unsub = subscribeWebEdge(sync);
     window.addEventListener('pr-openjarvis-config-updated', sync);
@@ -284,38 +296,12 @@ export function HeliumCommandHead({
                 </span>
               </div>
               <p className="pr-hero-card-muted mt-0.5 text-xs sm:text-[13px] leading-snug">
-                Tell me what you need — I sort out your day, track pace, shift missed tasks into off days, and run the whole app.
+                Your central manager for the whole system: plan, review, quiz, log, and rebalance from one place.
               </p>
             </div>
           </div>
 
           <div className="flex w-full flex-wrap items-center justify-between gap-3 sm:w-auto sm:shrink-0 sm:justify-start">
-            <button
-              type="button"
-              role="switch"
-              aria-checked={autoApply}
-              onClick={() => {
-                const next = !autoApply;
-                setAutoApply(next);
-                saveAutoApply(next);
-                showToast(
-                  next
-                    ? 'Auto-apply ON for low-impact additions only. Moves, completions, and removals always wait for your review (Undo available).'
-                    : 'Ask-first ON: your Personal Assistant previews actions before applying.',
-                  'info'
-                );
-              }}
-              title="Automatically apply Personal Assistant plans with 1-click Undo"
-              className={`pr-pill inline-flex min-h-[34px] items-center gap-1.5 px-3 text-[11px] font-semibold transition-all cursor-pointer whitespace-nowrap ${
-                autoApply
-                  ? 'bg-emerald-500/25 text-emerald-100 ring-1 ring-emerald-300/45'
-                  : 'pr-hero-card-btn-subtle'
-              }`}
-            >
-              <Zap className="h-3 w-3" aria-hidden="true" />
-              <span>{autoApply ? 'Auto-Apply ON' : 'Preview First'}</span>
-            </button>
-
             <div className="flex items-center gap-2" title={`Live Pace Score: ${brief.paceScore}/100 (${brief.paceLabel})`}>
               <svg width="54" height="54" viewBox="0 0 54 54" className="shrink-0 -rotate-90" aria-hidden="true">
                 <circle
@@ -364,7 +350,7 @@ export function HeliumCommandHead({
                 void runPrompt('What should I do right now?', 'autopilot');
               }
             }}
-            className="inline-flex min-h-[44px] items-center text-left font-semibold text-white underline-offset-4 hover:underline cursor-pointer sm:min-h-0"
+            className="inline-flex min-h-[44px] items-center text-left font-semibold text-white underline-offset-4 hover:underline cursor-pointer"
           >
             Next: {brief.nextMoves[0]?.label || 'Start a focus block'}
           </button>
@@ -378,9 +364,9 @@ export function HeliumCommandHead({
               type="text"
               value={input}
               onChange={(e) => setInput(e.target.value)}
-              placeholder="Ask anything…"
+              placeholder="Ask anything — “plan today”, “quiz me”, “log 40m Physics”…"
               aria-label="Command Personal Assistant"
-              className="w-full min-h-[52px] rounded-2xl border border-white/18 bg-black/22 px-4 pr-28 text-sm sm:min-h-[46px] sm:pr-20 text-white placeholder:text-white/55 focus:border-white/45 focus:outline-none shadow-inner"
+              className="w-full min-h-[52px] rounded-2xl border border-white/18 bg-black/22 px-4 pr-36 text-sm sm:min-h-[52px] sm:pr-36 text-white placeholder:text-white/55 focus:border-white/45 focus:outline-none shadow-inner"
             />
             <div className="absolute right-2 flex items-center gap-1">
               {ttsSupported && (
@@ -396,7 +382,7 @@ export function HeliumCommandHead({
                   }}
                   aria-label={autoSpeak ? 'Mute voice replies' : 'Speak replies aloud'}
                   title={autoSpeak ? 'Voice replies ON' : 'Voice replies OFF'}
-                  className={`inline-flex h-8 w-8 items-center justify-center rounded-xl transition-colors cursor-pointer ${
+                  className={`inline-flex h-11 w-11 items-center justify-center rounded-xl transition-colors cursor-pointer ${
                     autoSpeak || speaking ? 'bg-white/24 text-white' : 'text-white/65 hover:bg-white/12 hover:text-white'
                   }`}
                 >
@@ -408,7 +394,7 @@ export function HeliumCommandHead({
                 onClick={handleVoiceToggle}
                 aria-label={listening ? 'Stop listening' : 'Speak to your Personal Assistant'}
                 title={listening ? 'Listening… click to stop' : 'Speak command'}
-                className={`inline-flex h-8 w-8 items-center justify-center rounded-xl transition-colors cursor-pointer ${
+                className={`inline-flex h-11 w-11 items-center justify-center rounded-xl transition-colors cursor-pointer ${
                   listening ? 'bg-rose-500 text-white' : 'text-white/75 hover:bg-white/14 hover:text-white'
                 }`}
               >
@@ -428,11 +414,60 @@ export function HeliumCommandHead({
             ) : (
               <Send className="h-3.5 w-3.5" aria-hidden="true" />
             )}
-            <span className="hidden sm:inline">{busy ? 'Thinking…' : 'Run'}</span>
+            <span className="hidden sm:inline">{busy ? 'Thinking…' : 'Ask'}</span>
           </button>
         </form>
 
-        {/* One-Click Autonomous Action Chips */}
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+          <p className="text-[11px] leading-relaxed text-white/70" role="status">
+            {autoApply
+              ? 'Auto-apply is on for low-impact additions only. Moves, completions, and removals still preview first, with undo after applying.'
+              : 'Changes preview first. You confirm.'}
+          </p>
+          <details className="group relative">
+            <summary className="inline-flex min-h-[44px] cursor-pointer list-none items-center text-[11px] font-semibold text-white/80 underline-offset-4 hover:text-white hover:underline">
+              Assistant options
+            </summary>
+            <div className="mt-1 max-w-sm rounded-2xl bg-black/35 p-3 ring-1 ring-white/20">
+              {privacyMode === 'connected' ? (
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={autoApply}
+                  aria-label="Auto-apply low-impact additions"
+                  onClick={() => {
+                    const next = !autoApply;
+                    setAutoApply(next);
+                    saveAutoApply(next);
+                    showToast(
+                      next
+                        ? 'Auto-apply ON for low-impact additions only. Moves, completions, and removals always wait for your review (Undo available).'
+                        : 'Ask-first ON: your Personal Assistant previews actions before applying.',
+                      'info'
+                    );
+                  }}
+                  className={`pr-pill inline-flex min-h-[44px] items-center gap-2 px-3.5 text-xs font-semibold cursor-pointer ${
+                    autoApply
+                      ? 'bg-emerald-500/25 text-emerald-100 ring-1 ring-emerald-300/45'
+                      : 'pr-hero-card-btn-subtle'
+                  }`}
+                >
+                  <Zap className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Auto-apply low-impact additions: {autoApply ? 'On' : 'Off'}</span>
+                </button>
+              ) : (
+                <p className="text-[11px] leading-relaxed text-white/75">
+                  Preview-first is always on in Private and Balanced modes. Auto-apply is an optional Connected-mode setting for low-impact additions only.
+                </p>
+              )}
+              <p className="mt-2 text-[11px] leading-relaxed text-white/65">
+                API key, provider, and local-engine setup live in Assistant → Setup. The Assistant also works with the local fallback when no key is connected.
+              </p>
+            </div>
+          </details>
+        </div>
+
+        {/* Suggested workflows */}
         <div className="grid grid-cols-1 gap-2 pb-0.5 min-[360px]:grid-cols-2 min-[520px]:flex min-[520px]:items-center min-[520px]:overflow-x-auto min-[520px]:pr-scroll-x">
           <button
             type="button"
@@ -441,16 +476,7 @@ export function HeliumCommandHead({
             className="pr-hero-card-btn inline-flex min-h-[44px] w-full min-[360px]:col-span-2 min-[520px]:col-span-1 items-center gap-1.5 px-3.5 text-left text-xs font-semibold cursor-pointer min-[520px]:w-auto min-[520px]:shrink-0 min-[520px]:whitespace-nowrap"
           >
             <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>Plan my day — preview changes</span>
-          </button>
-          <button
-            type="button"
-            disabled={busy}
-            onClick={() => void runPrompt('Where am I right now and am I going on pace?', 'status')}
-            className="pr-hero-card-btn-subtle inline-flex min-h-[44px] w-full items-center gap-1.5 px-3.5 text-left text-xs font-medium cursor-pointer min-[520px]:w-auto min-[520px]:shrink-0 min-[520px]:whitespace-nowrap"
-          >
-            <Compass className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>Check my pace</span>
+            <span>Plan my day</span>
           </button>
           <button
             type="button"
@@ -459,7 +485,7 @@ export function HeliumCommandHead({
             className="pr-hero-card-btn-subtle inline-flex min-h-[44px] w-full items-center gap-1.5 px-3.5 text-left text-xs font-medium cursor-pointer min-[520px]:w-auto min-[520px]:shrink-0 min-[520px]:whitespace-nowrap"
           >
             <CalendarClock className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>Move missed work to off days — preview first</span>
+            <span>Rebalance missed work</span>
           </button>
           {canUndoHelium && (
             <button
@@ -469,17 +495,17 @@ export function HeliumCommandHead({
                   setActionsState((prev) => prev.map((a) => ({ ...a, status: 'pending' })));
                 }
               }}
-              className="pr-pill shrink-0 inline-flex min-h-[34px] items-center gap-1.5 bg-white/20 px-3.5 text-xs font-semibold text-white ring-1 ring-white/30 hover:bg-white/30 cursor-pointer whitespace-nowrap"
+              className="pr-pill shrink-0 inline-flex min-h-[44px] items-center gap-1.5 bg-white/20 px-3.5 text-xs font-semibold text-white ring-1 ring-white/30 hover:bg-white/30 cursor-pointer whitespace-nowrap"
             >
               <Undo2 className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>Undo Last Run</span>
+              <span>Undo last Assistant changes</span>
             </button>
           )}
         </div>
 
         {/* Live Response, Off-Day Recovery Plan & Action Execution Queue */}
         {result && (
-          <div className="rounded-2xl bg-black/30 p-4 ring-1 ring-white/20 space-y-3.5 animate-soft-in">
+          <div className="rounded-2xl bg-black/30 p-4 ring-1 ring-white/20 space-y-3.5 animate-soft-in" role="log" aria-live="polite" aria-label="Personal Assistant reply and proposed changes">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-white">
                 <HeliumOrb3D size="xs" tone={result.usedCloud ? 'ready' : 'local'} />
@@ -490,9 +516,9 @@ export function HeliumCommandHead({
                   <button
                     type="button"
                     onClick={onOpenAiEngines}
-                    className="inline-flex items-center gap-1 text-[11px] font-semibold text-amber-200 hover:underline cursor-pointer"
+                    className="inline-flex min-h-[44px] items-center gap-1 px-2 text-[11px] font-semibold text-amber-200 hover:underline cursor-pointer"
                   >
-                    <span>Connect Personal Assistant Key</span>
+                    <span>Assistant Setup · API key</span>
                     <ArrowRight className="h-3 w-3" aria-hidden="true" />
                   </button>
                 )}
@@ -503,7 +529,7 @@ export function HeliumCommandHead({
                     setActionsState([]);
                   }}
                   aria-label="Clear Personal Assistant reply"
-                  className="inline-flex items-center gap-1 text-[11px] text-white/75 hover:text-white cursor-pointer"
+                  className="inline-flex min-h-[44px] items-center gap-1 px-2 text-[11px] text-white/75 hover:text-white cursor-pointer"
                 >
                   <RotateCcw className="h-3 w-3" aria-hidden="true" />
                   <span>Hide</span>
@@ -548,16 +574,16 @@ export function HeliumCommandHead({
               <div className="space-y-2 pt-0.5">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <p className="text-[11px] font-semibold text-white">
-                    Action Plan ({pendingActions.length} ready · {actionsState.length - pendingActions.length} done)
+                    Proposed changes — preview ({pendingActions.length} waiting · {actionsState.length - pendingActions.length} done)
                   </p>
                   {pendingActions.length > 0 && (
                     <button
                       type="button"
                       onClick={handleApplyAll}
-                      className="pr-pill inline-flex min-h-[30px] items-center gap-1.5 bg-white px-3.5 text-[11px] font-bold text-slate-900 shadow-sm hover:bg-white/90 cursor-pointer"
+                      className="pr-pill inline-flex min-h-[44px] items-center gap-1.5 bg-white px-4 text-xs font-bold text-slate-900 shadow-sm hover:bg-white/90 cursor-pointer"
                     >
                       <Check className="h-3.5 w-3.5" aria-hidden="true" />
-                      <span>Apply All ({pendingActions.length})</span>
+                      <span>Confirm all ({pendingActions.length})</span>
                     </button>
                   )}
                 </div>
@@ -570,7 +596,7 @@ export function HeliumCommandHead({
                         key={act.id}
                         className="flex items-center justify-between gap-2 rounded-xl bg-white/12 px-3 py-2 text-[11px] ring-1 ring-white/20"
                       >
-                        <span className="min-w-0 truncate font-medium text-white">{act.summary}</span>
+                        <span className="min-w-0 font-medium leading-snug text-white">{act.summary}</span>
                         {done ? (
                           <span className="inline-flex shrink-0 items-center gap-1 text-emerald-200 font-semibold">
                             <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
@@ -583,9 +609,9 @@ export function HeliumCommandHead({
                             <button
                               type="button"
                               onClick={() => handleApplyOne(act)}
-                              className="pr-pill bg-white/25 px-3 py-1 text-[10.5px] font-semibold text-white ring-1 ring-white/30 hover:bg-white/35 cursor-pointer"
+                              className="pr-pill inline-flex min-h-[44px] items-center bg-white/25 px-3.5 py-1 text-xs font-semibold text-white ring-1 ring-white/30 hover:bg-white/35 cursor-pointer"
                             >
-                              Apply
+                              Confirm
                             </button>
                             <button
                               type="button"
@@ -596,7 +622,7 @@ export function HeliumCommandHead({
                                   )
                                 )
                               }
-                              className="pr-pill px-2.5 py-1 text-[10.5px] font-medium text-white/75 hover:bg-white/15 hover:text-white cursor-pointer"
+                              className="pr-pill inline-flex min-h-[44px] items-center px-3 py-1 text-xs font-medium text-white/75 hover:bg-white/15 hover:text-white cursor-pointer"
                             >
                               Skip
                             </button>

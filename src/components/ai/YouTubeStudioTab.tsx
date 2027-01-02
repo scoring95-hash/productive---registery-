@@ -506,7 +506,7 @@ export function YouTubeStudioTab({
         actionPlan: [
           `Re-watch key timestamp markers (${timestampCues.length} saved).`,
           `Send ${localCards.length} generated flashcards to ${ws.navLabels.grill}.`,
-          'Open Notes Studio for Q&A, Glossary, and 2-host audio recap.',
+          'Open Notebook for Q&A, Glossary, and 2-host audio recap.',
         ],
         notebookNotes: guide.markdown,
         flashcards: localCards,
@@ -635,9 +635,14 @@ export function YouTubeStudioTab({
     const snippet = ytTranscript.trim().slice(0, 500);
     window.dispatchEvent(
       new CustomEvent('pr-open-quick-ai', {
-        detail: snippet
-          ? `Summarize & quiz my notes for "${title}": ${snippet}`
-          : `Give me 3 focus questions to keep in mind while watching "${title}" (${ytSubject}).`,
+        detail: {
+          prompt: snippet
+            ? `Summarize & quiz my notes for "${title}": ${snippet}`
+            : `Give me 3 focus questions to keep in mind while watching "${title}" (${ytSubject}).`,
+          displayLabel: snippet
+            ? `Summarize and quiz my notes for “${title}”`
+            : `Focus questions for “${title}”`,
+        },
       })
     );
   };
@@ -984,7 +989,7 @@ export function YouTubeStudioTab({
               </div>
               <div>
                 <p className="font-semibold text-ink">3. Save &amp; review</p>
-                <p className="mt-0.5 text-[11px] text-ink-muted">Saved videos sync straight into Notes Studio, Q&amp;A, and flashcards.</p>
+                <p className="mt-0.5 text-[11px] text-ink-muted">Saved videos sync straight into Notebook, Q&amp;A, and flashcards.</p>
               </div>
             </div>
           )}
@@ -1042,7 +1047,7 @@ export function YouTubeStudioTab({
                         title={ytTitleEdit || ytDraft.title}
                         src={embedUrl}
                         className="h-full w-full"
-                        referrerPolicy="strict-origin-when-cross-origin"
+                        referrerPolicy="no-referrer"
                         allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
                         allowFullScreen
                       />

@@ -4,6 +4,15 @@
 // local storage inventory, selective data clearing, and sanitization helpers.
 // Zero network calls.
 
+import {
+  AiContextFlags,
+  ChatRetentionDays,
+  DEFAULT_AI_CONTEXT_FLAGS,
+  PRIVACY_MODE_CONFIGS,
+  PrivacyMode,
+  stripSecretFields,
+} from './privacy';
+
 export const PRIVACY_LOCK_KEY = 'productive_registry_lock_v1';
 export const PRIVACY_VAULT_KEY = 'productive_registry_vault_v1';
 export const PRIVACY_PREFS_KEY = 'productive_registry_privacy_prefs_v1';
@@ -55,15 +64,26 @@ export const COOLDOWN_SECONDS = 15;
 export type AutoLockMinutes = 0 | 5 | 15 | 30;
 
 export interface PrivacyPrefs {
+  mode: PrivacyMode;
   discreetMode: boolean;
   strictOffline: boolean;
   lockOnHide: boolean;
+  chatRetentionDays: ChatRetentionDays;
+  aiContextFlags: AiContextFlags;
 }
 
+/**
+ * New installs start Private. Existing installs without a stored mode are
+ * inferred in getPrivacyPrefs() so their current behavior is not silently
+ * changed beyond safer AI-context defaults.
+ */
 const DEFAULT_PRIVACY_PREFS: PrivacyPrefs = {
+  mode: 'private',
   discreetMode: false,
-  strictOffline: false,
+  strictOffline: true,
   lockOnHide: false,
+  chatRetentionDays: 7,
+  aiContextFlags: { ...DEFAULT_AI_CONTEXT_FLAGS },
 };
 
 export interface StoredLockRecord {
@@ -346,16 +366,39 @@ export function isWebCryptoAvailable(): boolean {
 
 // ---------- Privacy Preferences (Discreet Mode, Offline Shield, Lock on Hide) ----------
 
+function normalizeAiContextFlags(raw: unknown): AiContextFlags {
+  const flags = raw && typeof raw === 'object' ? (raw as Partial<AiContextFlags>) : {};
+  return {
+    roadmap: flags.roadmap !== false,
+    errors: Boolean(flags.errors),
+    youtube: Boolean(flags.youtube),
+    notes: Boolean(flags.notes),
+  };
+}
+
 export function getPrivacyPrefs(): PrivacyPrefs {
   if (typeof window === 'undefined') return DEFAULT_PRIVACY_PREFS;
   try {
     const raw = window.localStorage.getItem(PRIVACY_PREFS_KEY);
     if (!raw) return DEFAULT_PRIVACY_PREFS;
     const parsed = JSON.parse(raw) as Partial<PrivacyPrefs>;
+    const strictOffline = Boolean(parsed.strictOffline);
+    const mode: PrivacyMode =
+      parsed.mode === 'private' || parsed.mode === 'balanced' || parsed.mode === 'connected'
+        ? parsed.mode
+        : strictOffline
+          ? 'private'
+          : 'balanced';
+    const retention = [0, 7, 30, 90].includes(Number(parsed.chatRetentionDays))
+      ? (Number(parsed.chatRetentionDays) as ChatRetentionDays)
+      : PRIVACY_MODE_CONFIGS[mode].chatRetentionDays;
     return {
+      mode,
       discreetMode: Boolean(parsed.discreetMode),
-      strictOffline: Boolean(parsed.strictOffline),
+      strictOffline,
       lockOnHide: Boolean(parsed.lockOnHide),
+      chatRetentionDays: retention,
+      aiContextFlags: normalizeAiContextFlags(parsed.aiContextFlags),
     };
   } catch {
     return DEFAULT_PRIVACY_PREFS;
@@ -363,7 +406,25 @@ export function getPrivacyPrefs(): PrivacyPrefs {
 }
 
 export function updatePrivacyPrefs(patch: Partial<PrivacyPrefs>): PrivacyPrefs {
-  const next: PrivacyPrefs = { ...getPrivacyPrefs(), ...patch };
+  const current = getPrivacyPrefs();
+  const modeConfig = patch.mode ? PRIVACY_MODE_CONFIGS[patch.mode] : null;
+  const next: PrivacyPrefs = {
+    ...current,
+    ...(modeConfig
+      ? {
+          strictOffline: modeConfig.strictOffline,
+          chatRetentionDays: modeConfig.chatRetentionDays,
+          aiContextFlags: { ...modeConfig.aiContextFlags },
+        }
+      : {}),
+    ...patch,
+    aiContextFlags: normalizeAiContextFlags(patch.aiContextFlags ?? current.aiContextFlags),
+  };
+  // A mode preset was applied above; an explicit category patch in the
+  // same call still wins because normalizeAiContextFlags reads patch first.
+  if (modeConfig && !patch.aiContextFlags) {
+    next.aiContextFlags = { ...modeConfig.aiContextFlags };
+  }
   try {
     window.localStorage.setItem(PRIVACY_PREFS_KEY, JSON.stringify(next));
   } catch {
@@ -378,12 +439,20 @@ export function updatePrivacyPrefs(patch: Partial<PrivacyPrefs>): PrivacyPrefs {
   return next;
 }
 
+let titleBeforeDiscreet: string | null = null;
+
 export function applyDiscreetModeDom(enabled: boolean): void {
   if (typeof document === 'undefined') return;
   if (enabled) {
     document.documentElement.setAttribute('data-privacy-blur', 'true');
+    if (titleBeforeDiscreet === null) titleBeforeDiscreet = document.title;
+    document.title = 'Productive Registry';
   } else {
     document.documentElement.removeAttribute('data-privacy-blur');
+    if (titleBeforeDiscreet !== null) {
+      document.title = titleBeforeDiscreet;
+      titleBeforeDiscreet = null;
+    }
   }
 }
 
@@ -1032,7 +1101,10 @@ export async function encryptWorkspaceBackup(
   }
   const salt = crypto.getRandomValues(new Uint8Array(16));
   const key = await deriveAesKey(clean, salt, PBKDF2_ITERATIONS, ['encrypt']);
-  const { ivB64, ciphertextB64 } = await aesEncryptString(key, JSON.stringify(data));
+  const { ivB64, ciphertextB64 } = await aesEncryptString(
+    key,
+    JSON.stringify(stripSecretFields(data))
+  );
   return {
     format: ENCRYPTED_BACKUP_FORMAT,
     savedAt: new Date().toISOString(),

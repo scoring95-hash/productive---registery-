@@ -1,7 +1,6 @@
 import React, { useMemo } from 'react';
 import { NotebookPen, Play, Sparkles } from 'lucide-react';
 import { useStudy } from '../context/StudyContext';
-import { getAssistantBrief } from '../utils/momentum';
 import { getBlockLog, getExecutionBlocks, getTodayKey } from '../utils/storage';
 import { openPersonalAssistant } from './PersonalAssistantButton';
 
@@ -13,6 +12,7 @@ import { openPersonalAssistant } from './PersonalAssistantButton';
 export function FloatingQuickActions() {
   const {
     state,
+    activeTab,
     timer,
     startTimer,
     openFocusMode,
@@ -34,7 +34,7 @@ export function FloatingQuickActions() {
     );
   }, [state]);
 
-  if (focusModeOpen || quickLogOpen || planImportOpen) return null;
+  if (focusModeOpen || quickLogOpen || planImportOpen || activeTab === 'ai') return null;
 
   const startFocus = () => {
     if (timer) {
@@ -51,8 +51,9 @@ export function FloatingQuickActions() {
   };
 
   const askAssistant = () => {
-    const brief = getAssistantBrief(state, getTodayKey(), new Date().getHours());
-    openPersonalAssistant(brief.prompt);
+    // Ask means ask: open a blank sheet with suggestions, never auto-run
+    // a brief the user did not request.
+    openPersonalAssistant();
   };
 
   return (
@@ -65,7 +66,7 @@ export function FloatingQuickActions() {
         <NotebookPen className="h-4 w-4" aria-hidden="true" />
         <span>Log</span>
       </button>
-      <button type="button" onClick={askAssistant} className="pr-floating-action">
+      <button type="button" onClick={askAssistant} aria-label="Ask Personal Assistant" className="pr-floating-action">
         <Sparkles className="h-4 w-4" aria-hidden="true" />
         <span>Ask</span>
       </button>

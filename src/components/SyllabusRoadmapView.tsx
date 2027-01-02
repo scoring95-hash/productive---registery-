@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { ArrowRight, Check, Clock, Pencil, Plus, RotateCcw, Search, Sparkles, Trash2, X } from 'lucide-react';
+import { ArrowRight, Check, Clock, Pencil, Plus, RotateCcw, Search, Trash2, X } from 'lucide-react';
 import {
   CardAccent,
   ChapterPlanGroup,
@@ -17,6 +17,8 @@ import {
   getTodayKey,
 } from '../utils/storage';
 import { LocalAiStrip } from './LocalAiStrip';
+import { AssistantActionBar } from './AssistantActionBar';
+import { getAssistantPageContext } from '../utils/assistantContext';
 import { RoadmapFocusSuggestion, suggestRoadmapNext } from '../utils/localAiAssist';
 
 const STATUS_OPTIONS: ChapterStatus[] = [
@@ -384,23 +386,6 @@ export function SyllabusRoadmapView() {
           </button>
           <button
             type="button"
-            disabled={aiBusy}
-            onClick={async () => {
-              setAiBusy(true);
-              try {
-                const res = await suggestRoadmapNext(state);
-                setAiSuggestion(res);
-              } finally {
-                setAiBusy(false);
-              }
-            }}
-            className="pr-pill inline-flex min-h-[36px] items-center gap-1.5 border border-line bg-surface px-3.5 py-1.5 text-xs font-medium text-ink shadow-xs hover:bg-surface-muted disabled:opacity-60 transition-colors whitespace-nowrap cursor-pointer"
-          >
-            <Sparkles className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
-            <span>{aiBusy ? 'Thinking…' : 'Suggest Next'}</span>
-          </button>
-          <button
-            type="button"
             onClick={() => setPlanImportOpen(true)}
             className="pr-pill inline-flex min-h-[36px] items-center gap-1.5 bg-primary px-4 py-1.5 text-xs font-semibold text-primary-ink shadow-xs hover:bg-primary-hover transition-colors whitespace-nowrap cursor-pointer"
           >
@@ -408,6 +393,23 @@ export function SyllabusRoadmapView() {
           </button>
         </div>
       </section>
+
+      <AssistantActionBar
+        context={getAssistantPageContext('syllabus', {
+          subject: subjectFilter !== 'All' ? subjectFilter : undefined,
+          pendingRoadmap: state.chapters.filter((c) => c.status === 'Priority Pending').length,
+          needsPractice: state.chapters.filter((c) => c.status === 'Needs Practice').length,
+        })}
+        busy={aiBusy}
+        onPrimary={async () => {
+          setAiBusy(true);
+          try {
+            setAiSuggestion(await suggestRoadmapNext(state));
+          } finally {
+            setAiBusy(false);
+          }
+        }}
+      />
 
       {aiSuggestion && (
         <LocalAiStrip

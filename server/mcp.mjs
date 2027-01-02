@@ -133,8 +133,34 @@ MCP Endpoint (Streamable HTTP): ${DEFAULT_PUBLIC_URL}/mcp
 - **Customize**: 6 themes, 10 starter profiles (Class 1–5, School, JEE, NEET, Class 11–12 Boards, Degree, Skilled Work & Coding), module visibility, labels, blocks, and JSON backup import/export.
 
 ## Data Privacy Note
-Personal study logs and cards are stored privately in each user's browser \`localStorage\` — this remote MCP endpoint cannot read your browser directly. Export a JSON backup in **Customize** and pass it to \`analyze_workspace_snapshot\` whenever you want an AI client to analyze your real data.
+Personal study logs and cards are stored privately in each user's browser \`localStorage\` — this remote MCP endpoint cannot read your browser directly and receives no personal data by default. Linked AI is separate from the built-in Assistant. Do not pass a full backup to an MCP server you do not trust; \`analyze_workspace_snapshot\` sends whatever object you pass to that server, rejects credential-like fields, and should be treated as a manual legacy fallback until scoped summaries are available.
 `;
+
+const SECRET_KEY_PATTERN =
+  /api[_-]?key|access[_-]?token|refresh[_-]?token|auth[_-]?token|bearer|password|passphrase|passcode|secret|credential|private[_-]?key/i;
+
+function containsSecretField(value, depth = 0, seen = { nodes: 0 }) {
+  if (!value || typeof value !== 'object' || depth > 12) return false;
+  seen.nodes += 1;
+  if (seen.nodes > 50000) return true;
+  if (Array.isArray(value)) {
+    return value.some((item) => containsSecretField(item, depth + 1, seen));
+  }
+  return Object.entries(value).some(
+    ([key, child]) =>
+      (SECRET_KEY_PATTERN.test(key) && typeof child === 'string' && child.trim()) ||
+      containsSecretField(child, depth + 1, seen)
+  );
+}
+
+function redactText(value) {
+  return String(value ?? '')
+    .replace(/AIza[0-9A-Za-z_-]{10,}/g, '[redacted API key]')
+    .replace(/\b(?:sk|rk|pk)-[A-Za-z0-9_-]{12,}\b/g, '[redacted API key]')
+    .replace(/\bBearer\s+[A-Za-z0-9._~+/=-]{8,}/gi, 'Bearer [redacted]')
+    .replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi, '[redacted email]')
+    .slice(0, 500);
+}
 
 function clampNum(val, fallback, min, max) {
   const n = Number(val);
@@ -466,7 +492,7 @@ const TOOLS = [
     name: 'analyze_workspace_snapshot',
     title: 'Analyze Exported Workspace Backup',
     description:
-      'Analyzes a JSON backup exported from Productive Registry (Customize → Backups) to summarize progress, open errors, priority items, and next recommended actions. WARNING: the backup you pass is sent to this MCP server — only use a deployment you trust, and never include API keys or secrets in a snapshot.',
+      'Manual legacy fallback: analyzes a JSON backup object you explicitly pass to summarize progress, open errors, priority items, and next actions. WARNING: the entire object is sent to this MCP server — only use a deployment you trust, prefer a minimized summary, and never include API keys or secrets. Credential-like fields are rejected.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -733,8 +759,13 @@ function executeTool(name, rawArgs = {}, publicBaseUrl = DEFAULT_PUBLIC_URL) {
 
     case 'analyze_workspace_snapshot': {
       const snap = args.snapshot;
-      if (!snap || typeof snap !== 'object') {
+      if (!snap || typeof snap !== 'object' || Array.isArray(snap)) {
         return errTool('Please provide a valid JSON backup object in `snapshot`.');
+      }
+      if (containsSecretField(snap)) {
+        return errTool(
+          'Snapshot rejected: it contains credential-like fields. Remove API keys, tokens, passwords, and secrets before using MCP.'
+        );
       }
       const chapters = (Array.isArray(snap.chapters) ? snap.chapters : []).slice(0, 10000);
       const errors = (Array.isArray(snap.errorLog) ? snap.errorLog : []).slice(0, 10000);
@@ -745,19 +776,21 @@ function executeTool(name, rawArgs = {}, publicBaseUrl = DEFAULT_PUBLIC_URL) {
         .filter((c) => c?.status === 'Priority Pending' || c?.highRoi)
         .filter((c) => c?.status !== 'Done')
         .slice(0, 5)
-        .map((c) => `${c.subject || 'General'}: ${c.title || 'Untitled'}`);
+        .map((c) => redactText(`${c.subject || 'General'}: ${c.title || 'Untitled'}`));
       const openErrors = errors
         .filter((e) => e?.status === 'Revisit')
         .slice(0, 5)
-        .map((e) => `${e.subject || 'General'} · ${e.chapter || ''} — ${e.summary || ''}`.trim());
+        .map((e) => redactText(`${e.subject || 'General'} · ${e.chapter || ''} — ${e.summary || ''}`.trim()));
       const upcomingTests = tests
         .filter((t) => t?.status === 'Upcoming')
         .slice(0, 3)
-        .map((t) => `${t.title || 'Test'} (${t.scheduledDate || 'unscheduled'})`);
+        .map((t) => redactText(`${t.title || 'Test'} (${t.scheduledDate || 'unscheduled'})`));
 
       const payload = {
-        appName: snap.settings?.workspace?.appName || 'Productive Registry',
-        profile: snap.settings?.workspace?.profileTag || 'Custom',
+        appName: redactText(snap.settings?.workspace?.appName || 'Productive Registry'),
+        profile: redactText(snap.settings?.workspace?.profileTag || 'Custom'),
+        privacy:
+          'Manual snapshot only. MCP receives no personal data by default and cannot read your browser.',
         chaptersTotal: chapters.length,
         chaptersDone: done,
         completionPct: chapters.length > 0 ? Math.round((done / chapters.length) * 100) : 0,

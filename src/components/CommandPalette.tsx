@@ -53,26 +53,26 @@ interface CommandItem {
 interface CommandPaletteProps {
   open: boolean;
   onClose: () => void;
-  onOpenQuickAi: (initialPrompt?: string) => void;
+  onOpenQuickAi: (initialPrompt?: string, displayLabel?: string) => void;
 }
 
 function getContextPrompt(tab: NavTab): string {
   switch (tab) {
     case 'today':
-      return 'Plan my remaining blocks for today';
+      return 'Plan my day';
     case 'syllabus':
-      return 'Pick my next priority roadmap item';
+      return 'Pick my next topic';
     case 'tests':
-      return 'Find patterns in my open mistakes';
+      return 'Review mistakes';
     case 'grill':
-      return 'Quiz me on weak topics';
+      return 'Quiz me';
     case 'ai':
-      return 'Summarize my saved notes';
+      return 'Help me start';
     case 'customize':
-      return 'Suggest a calm daily routine';
+      return 'Make my routine calmer';
     case 'overview':
     default:
-      return 'Plan my day calmly';
+      return 'Plan my day';
   }
 }
 
@@ -125,13 +125,19 @@ export function CommandPalette({
   const [activeAi, setActiveAi] = useState(() => getActiveAiInfo());
   const inputRef = useRef<HTMLInputElement | null>(null);
   const listRef = useRef<HTMLDivElement | null>(null);
+  const panelRef = useRef<HTMLDivElement | null>(null);
+  const previousFocusRef = useRef<HTMLElement | null>(null);
 
   const ws = state.settings.workspace;
-  const aiLabel = ws.navLabels.ai || 'AI';
+  const aiLabel =
+    !ws.navLabels.ai || ws.navLabels.ai.trim().toLowerCase() === 'ai'
+      ? 'Personal Assistant'
+      : ws.navLabels.ai;
   const dark = isDarkTheme(normalizeThemeId(state.settings.theme));
 
   useEffect(() => {
     if (!open) return;
+    previousFocusRef.current = document.activeElement as HTMLElement | null;
     setQuery('');
     setActiveIndex(0);
     setActiveAi(getActiveAiInfo());
@@ -147,6 +153,7 @@ export function CommandPalette({
       window.removeEventListener('pr-gemini-config-updated', sync);
       window.removeEventListener('pr-openjarvis-config-updated', sync);
       window.clearTimeout(t);
+      previousFocusRef.current?.focus?.();
     };
   }, [open]);
 
@@ -167,12 +174,12 @@ export function CommandPalette({
       {
         id: 'ai-context',
         group: 'Ask Assistant',
-        label: `Ask ${activeAi.provider === 'gemini' ? 'Personal Assistant' : aiLabel}: ${ctxPrompt}`,
-        subtitle: `${activeAi.label} · tailored to this screen`,
+        label: ctxPrompt,
+        subtitle: `Ask ${aiLabel} · changes preview first`,
         keywords: `ask ai coach plan help assistant gemini helium ${aiLabel}`,
         shortcut: '⌘J',
         icon: Sparkles,
-        onSelect: () => onOpenQuickAi(ctxPrompt),
+        onSelect: () => onOpenQuickAi(ctxPrompt, ctxPrompt),
       },
       {
         id: 'ai-brief',
@@ -181,7 +188,7 @@ export function CommandPalette({
         subtitle: brief.facts.join(' · '),
         keywords: 'morning brief evening wrap up assistant plan today tomorrow',
         icon: Sunrise,
-        onSelect: () => onOpenQuickAi(brief.prompt),
+        onSelect: () => onOpenQuickAi(brief.prompt, brief.title),
       },
       ...(comeback.relevant
         ? [
@@ -192,15 +199,15 @@ export function CommandPalette({
               subtitle: `Welcome back after ${comeback.missedDays} missed day${comeback.missedDays === 1 ? '' : 's'}`,
               keywords: 'comeback missed days restart rebalance catch up',
               icon: History,
-              onSelect: () => onOpenQuickAi(comeback.rebalancePrompt),
+              onSelect: () => onOpenQuickAi(comeback.rebalancePrompt, 'Rebalance missed work'),
             },
           ]
         : []),
       {
         id: 'ai-engines',
         group: 'Ask Assistant',
-        label: 'Configure Personal Assistant & AI Engines',
-        subtitle: 'Add a free Gemini API key, test status, or switch to Local Coach / WebGPU',
+        label: 'Setup · Assistant API key & engine',
+        subtitle: 'Connect Gemini/API, choose local/server, or keep the local fallback',
         keywords: 'gemini helium api key byok engines local coach ollama webgpu',
         icon: Sparkles,
         onSelect: () => {
@@ -242,16 +249,6 @@ export function CommandPalette({
             },
           ]
         : []),
-      {
-        id: 'act-ask-ai',
-        group: 'Quick Actions',
-        label: `Open Quick ${aiLabel}`,
-        subtitle: 'Chat, speak by voice, or run commands without leaving this view',
-        keywords: 'assistant chat ai help voice',
-        shortcut: '⌘J',
-        icon: Sparkles,
-        onSelect: () => onOpenQuickAi(),
-      },
       {
         id: 'act-import-plan',
         group: 'Quick Actions',
@@ -329,7 +326,7 @@ export function CommandPalette({
       {
         id: 'nav-ai',
         group: 'Go To',
-        label: ws.navLabels.ai || 'AI Studio',
+        label: aiLabel,
         shortcut: 'Alt+6',
         keywords: 'notes youtube local ai assistant',
         icon: Sparkles,
@@ -381,7 +378,10 @@ export function CommandPalette({
         keywords: 'offline shield network block privacy',
         icon: WifiOff,
         onSelect: () => {
-          updatePrivacyPrefs({ strictOffline: !privacy.strictOffline });
+          updatePrivacyPrefs({
+            strictOffline: !privacy.strictOffline,
+            mode: !privacy.strictOffline ? 'private' : 'balanced',
+          });
           showToast(
             !privacy.strictOffline
               ? 'Strict Offline Shield on.'
@@ -504,12 +504,12 @@ export function CommandPalette({
     const askLive: CommandItem = {
       id: 'ai-ask-live',
       group: 'Ask Assistant',
-      label: `Ask ${aiLabel}: “${trimmed}”`,
-      subtitle: `Run right now via ${activeAi.shortLabel} (or natural-language command)`,
+      label: `Ask Assistant: “${trimmed}”`,
+      subtitle: 'Changes preview first. You confirm.',
       keywords: trimmed,
       shortcut: 'Enter',
       icon: Sparkles,
-      onSelect: () => onOpenQuickAi(trimmed),
+      onSelect: () => onOpenQuickAi(trimmed, trimmed),
     };
 
     return matches.length === 0 ? [askLive] : [...matches, askLive];
@@ -522,18 +522,37 @@ export function CommandPalette({
   useEffect(() => {
     if (!open) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
+      const target = e.target as HTMLElement | null;
+      const fromCombobox = target === inputRef.current;
+      if (e.key === 'Tab' && panelRef.current) {
+        const focusable = Array.from(
+          panelRef.current.querySelectorAll<HTMLElement>(
+            'input, button:not([disabled])'
+          )
+        ).filter((el) => el.tabIndex >= 0 && el.offsetParent !== null);
+        if (focusable.length > 0) {
+          const first = focusable[0];
+          const last = focusable[focusable.length - 1];
+          if (e.shiftKey && document.activeElement === first) {
+            e.preventDefault();
+            last.focus();
+          } else if (!e.shiftKey && document.activeElement === last) {
+            e.preventDefault();
+            first.focus();
+          }
+        }
+      } else if (e.key === 'Escape') {
         e.preventDefault();
         onClose();
-      } else if (e.key === 'ArrowDown') {
+      } else if (e.key === 'ArrowDown' && fromCombobox) {
         e.preventDefault();
         setActiveIndex((i) => (filtered.length > 0 ? (i + 1) % filtered.length : 0));
-      } else if (e.key === 'ArrowUp') {
+      } else if (e.key === 'ArrowUp' && fromCombobox) {
         e.preventDefault();
         setActiveIndex((i) =>
           filtered.length > 0 ? (i - 1 + filtered.length) % filtered.length : 0
         );
-      } else if (e.key === 'Enter' && filtered[activeIndex]) {
+      } else if (e.key === 'Enter' && fromCombobox && filtered[activeIndex]) {
         e.preventDefault();
         const chosen = filtered[activeIndex];
         onClose();
@@ -566,7 +585,7 @@ export function CommandPalette({
 
   return (
     <div
-      className="pr-command-palette fixed inset-0 z-50 flex items-start justify-center bg-black/40 backdrop-blur-xs px-4 pt-[12vh]"
+      className="pr-command-palette fixed inset-0 z-50 flex items-start justify-center bg-black/40 backdrop-blur-xs px-4 pb-[max(1rem,env(safe-area-inset-bottom))] pt-[max(12vh,env(safe-area-inset-top))]"
       role="dialog"
       aria-modal="true"
       aria-label="Command palette"
@@ -574,25 +593,35 @@ export function CommandPalette({
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="pr-command-palette-panel pr-panel w-full max-w-xl overflow-hidden shadow-2xl animate-soft-in">
+      <div ref={panelRef} className="pr-command-palette-panel pr-panel w-full max-w-xl overflow-hidden shadow-2xl animate-soft-in">
         {/* Search Input */}
         <div className="flex items-center gap-3 border-b border-line/70 px-4 py-3.5">
           <Search className="h-4 w-4 shrink-0 text-ink-muted" aria-hidden="true" />
+          <label htmlFor="command-palette-search" className="sr-only">
+            Search commands or ask your Personal Assistant
+          </label>
           <input
             ref={inputRef}
+            id="command-palette-search"
             type="text"
+            role="combobox"
+            aria-expanded="true"
+            aria-controls="command-palette-list"
+            aria-activedescendant={
+              filtered[activeIndex] ? `command-option-${filtered[activeIndex].id}` : undefined
+            }
+            aria-autocomplete="list"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder={`Search anything, jump to a view, or ask ${aiLabel}…`}
-            className="min-w-0 flex-1 bg-transparent text-sm text-ink placeholder:text-ink-muted focus:outline-none"
+            placeholder="Search, jump to a view, or ask Assistant…"
+            className="min-h-[44px] min-w-0 flex-1 bg-transparent text-base text-ink placeholder:text-ink-muted focus:outline-none sm:text-sm"
           />
           {query && (
             <button
               type="button"
-              onClick={() => setQuery('')}
+              onClick={() => { setQuery(''); inputRef.current?.focus(); }}
               aria-label="Clear search"
-                data-compact-target
-              className="rounded-full p-1 text-ink-muted hover:bg-surface-muted hover:text-ink cursor-pointer"
+              className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-ink-muted hover:bg-surface-muted hover:text-ink cursor-pointer"
             >
               <X className="h-3.5 w-3.5" aria-hidden="true" />
             </button>
@@ -601,7 +630,7 @@ export function CommandPalette({
             type="button"
             onClick={onClose}
             aria-label="Close command palette"
-            className="inline-flex shrink-0 items-center justify-center rounded-full bg-surface-muted px-2 font-mono text-[10px] font-medium text-ink-muted hover:text-ink cursor-pointer"
+            className="inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-full bg-surface-muted px-2 font-mono text-[10px] font-medium text-ink-muted hover:text-ink cursor-pointer"
           >
             <X className="h-4 w-4 sm:hidden" aria-hidden="true" />
             <span className="hidden sm:inline">Esc</span>
@@ -609,15 +638,15 @@ export function CommandPalette({
         </div>
 
         {/* Results */}
-        <div ref={listRef} className="pr-command-palette-list max-h-[54dvh] overflow-y-auto p-2 space-y-2 pr-scroll-subtle">
+        <div ref={listRef} id="command-palette-list" role="listbox" aria-label="Commands" className="pr-command-palette-list max-h-[54dvh] overflow-y-auto p-2 space-y-2 pr-scroll-subtle">
           {filtered.length === 0 ? (
             <p className="px-4 py-8 text-center text-xs text-ink-muted">
-              No matching commands or items for “{query}”.
+              No matching commands. Press Enter to ask your Personal Assistant instead.
             </p>
           ) : (
             groups.map((group) => (
-              <div key={group.name} className="space-y-0.5">
-                <p className="px-3 pt-1.5 pb-1 text-[11px] font-medium text-ink-muted">
+              <div key={group.name} role="group" aria-labelledby={`command-group-${group.name.replace(/\s+/g, '-').toLowerCase()}`} className="space-y-0.5">
+                <p id={`command-group-${group.name.replace(/\s+/g, '-').toLowerCase()}`} className="px-3 pt-1.5 pb-1 text-[11px] font-medium text-ink-muted">
                   {group.name}
                 </p>
                 {group.items.map(({ item, flatIdx }) => {
@@ -626,14 +655,18 @@ export function CommandPalette({
                   return (
                     <button
                       key={item.id}
+                      id={`command-option-${item.id}`}
                       type="button"
+                      role="option"
+                      tabIndex={-1}
+                      aria-selected={active}
                       data-cmd-idx={flatIdx}
                       onMouseEnter={() => setActiveIndex(flatIdx)}
                       onClick={() => {
                         onClose();
                         item.onSelect();
                       }}
-                      className={`flex w-full items-center justify-between gap-3 rounded-xl px-3 py-2.5 text-left transition-colors cursor-pointer ${
+                      className={`flex min-h-[52px] w-full items-center justify-between gap-3 rounded-xl px-3 py-2.5 text-left transition-colors cursor-pointer ${
                         active
                           ? 'bg-primary-soft/75 text-ink'
                           : 'text-ink-secondary hover:bg-surface-muted/60 hover:text-ink'
@@ -672,8 +705,8 @@ export function CommandPalette({
 
         {/* Footer hint */}
         <div className="pr-keyboard-hint flex items-center justify-between border-t border-line/60 bg-surface-muted/30 px-4 py-2 text-[11px] text-ink-muted">
-          <span>↑↓ navigate · Enter run or ask {aiLabel}</span>
-          <span>Engine: {activeAi.shortLabel}</span>
+          <span>↑↓ navigate · Enter to open or ask Assistant</span>
+          <span>Central Assistant · changes preview first</span>
         </div>
       </div>
     </div>

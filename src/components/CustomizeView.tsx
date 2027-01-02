@@ -52,6 +52,8 @@ import { BudgetBar24h } from './BudgetBar24h';
 import { ConfirmDialog } from './ConfirmDialog';
 import { NumberInput } from './NumberInput';
 import { PlanMetaBudgetPanel } from './PlanMetaBudgetPanel';
+import { AssistantActionBar } from './AssistantActionBar';
+import { getAssistantPageContext } from '../utils/assistantContext';
 
 const MonthlyFilesPanel = lazy(() =>
   import('./MonthlyFilesPanel').then((m) => ({ default: m.MonthlyFilesPanel }))
@@ -299,6 +301,7 @@ export function CustomizeView() {
     return 'themes';
   });
   const [confirmResetOpen, setConfirmResetOpen] = useState(false);
+  const [plainExportOpen, setPlainExportOpen] = useState(false);
   const [pendingBlueprintId, setPendingBlueprintId] = useState<string | null>(null);
   const [blueprintCategory, setBlueprintCategory] = useState<'All' | BlueprintCategory>('All');
   const [importError, setImportError] = useState<string | null>(null);
@@ -545,11 +548,31 @@ export function CustomizeView() {
             return (
               <button
                 key={tab.id}
+                id={`customize-tab-${tab.id}`}
                 type="button"
                 role="tab"
                 aria-selected={active}
+                tabIndex={active ? 0 : -1}
                 onClick={() => setSection(tab.id)}
-                className={`pr-pill min-h-[34px] shrink-0 px-3.5 py-1.5 text-xs whitespace-nowrap transition-all duration-150 cursor-pointer ${
+                onKeyDown={(e) => {
+                  if (!['ArrowRight', 'ArrowLeft', 'Home', 'End'].includes(e.key)) return;
+                  e.preventDefault();
+                  const index = SECTION_TABS.findIndex((item) => item.id === tab.id);
+                  const next =
+                    e.key === 'Home'
+                      ? SECTION_TABS[0]
+                      : e.key === 'End'
+                        ? SECTION_TABS[SECTION_TABS.length - 1]
+                        : SECTION_TABS[
+                            (index + (e.key === 'ArrowRight' ? 1 : -1) + SECTION_TABS.length) %
+                              SECTION_TABS.length
+                          ];
+                  setSection(next.id);
+                  window.requestAnimationFrame(() =>
+                    document.getElementById(`customize-tab-${next.id}`)?.focus()
+                  );
+                }}
+                className={`pr-pill min-h-[44px] shrink-0 px-3.5 py-1.5 text-xs whitespace-nowrap transition-all duration-150 cursor-pointer ${
                   active
                     ? 'bg-surface font-semibold text-ink shadow-xs'
                     : 'font-medium text-ink-muted hover:text-ink'
@@ -561,6 +584,14 @@ export function CustomizeView() {
           })}
         </div>
       </section>
+
+      <AssistantActionBar
+        compact
+        context={getAssistantPageContext('customize', {
+          subject: newSubject,
+          customizeSection: section,
+        })}
+      />
 
       {/* 1. Theme Gallery */}
       {show('themes') && (
@@ -2258,7 +2289,7 @@ export function CustomizeView() {
                   Backup & Local Data
                 </h2>
                 <p className="mt-0.5 text-xs leading-relaxed text-ink-secondary">
-                  Your plan and logs stay private on this device. Export a JSON snapshot anytime to back up your data or move to another device.
+                  Your plan and logs stay on this device. A protected backup is recommended; plain JSON is readable by anyone who gets the file. API keys are never included.
                 </p>
                 <p
                   className={`mt-2 text-xs font-medium ${backupStatus.due ? 'text-alert' : 'text-ink-muted'}`}
@@ -2277,15 +2308,19 @@ export function CustomizeView() {
               <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
-                  onClick={() => {
-                    exportStateAsJson(state);
-                    markBackupExported();
-                    showToast('JSON backup downloaded.', 'success');
-                  }}
-                  className="pr-btn-radius inline-flex min-h-[40px] items-center gap-1.5 bg-primary px-4 py-2 text-xs font-semibold text-primary-ink hover:bg-primary-hover cursor-pointer"
+                  onClick={() => setSection('privacy')}
+                  className="pr-btn-radius inline-flex min-h-[44px] items-center gap-1.5 bg-primary px-4 py-2 text-xs font-semibold text-primary-ink hover:bg-primary-hover cursor-pointer"
                 >
                   <Download className="h-3.5 w-3.5" aria-hidden="true" />
-                  Export JSON
+                  Protected backup
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setPlainExportOpen(true)}
+                  className="pr-btn-radius inline-flex min-h-[44px] items-center gap-1.5 border border-line bg-canvas px-4 py-2 text-xs font-medium text-ink hover:border-line-strong hover:bg-surface-muted cursor-pointer"
+                >
+                  Export plain JSON
                 </button>
 
                 <button
@@ -2317,6 +2352,21 @@ export function CustomizeView() {
           </section>
         </>
       )}
+
+      <ConfirmDialog
+        open={plainExportOpen}
+        title="Download a plain, readable backup?"
+        description="Anyone who can open this JSON file can read your workspace. It contains no API keys, but a protected backup in Privacy is safer for storage or sharing."
+        confirmLabel="Download plain JSON"
+        destructive
+        onCancel={() => setPlainExportOpen(false)}
+        onConfirm={() => {
+          exportStateAsJson(state);
+          markBackupExported();
+          setPlainExportOpen(false);
+          showToast('Plain JSON backup downloaded. Store it somewhere private.', 'success');
+        }}
+      />
 
       <ConfirmDialog
         open={Boolean(pendingBlueprint)}

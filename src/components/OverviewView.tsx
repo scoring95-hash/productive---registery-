@@ -970,6 +970,17 @@ export function OverviewView() {
 
   return (
     <div className="space-y-5 animate-soft-in sm:space-y-6">
+      <header className="flex flex-wrap items-end justify-between gap-x-4 gap-y-1 px-0.5">
+        <h1 className="pr-heading text-[28px] font-semibold tracking-[-0.025em] text-ink sm:text-[34px]">
+          {ws.navLabels.overview || 'Overview'}
+        </h1>
+        <p className="pb-1 text-xs text-ink-muted">
+          {formatReadableDate(selectedDate)}
+          {ws.profileTag ? ` · ${ws.profileTag}` : ''}
+          {isRechargeToday ? ' · Recharge day' : ''}
+        </p>
+      </header>
+
       {/* One-tap entry first: a lazy or low-energy user can begin before
           reading anything else. Targets remain visible inside the bar. */}
       <EasyStartBar />
@@ -993,9 +1004,9 @@ export function OverviewView() {
       {/* Top Heading + Segmented View Switcher + Primary Actions */}
       <section className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
         <div>
-          <h1 className="pr-heading text-[28px] font-semibold tracking-[-0.025em] text-ink sm:text-[34px]">
-            {ws.navLabels.overview || 'Overview'}
-          </h1>
+          <h2 className="pr-heading text-xl font-semibold tracking-[-0.025em] text-ink sm:text-2xl">
+            Progress
+          </h2>
           <p className="mt-0.5 flex flex-wrap items-center gap-x-1.5 text-xs text-ink-muted">
             <span>
               {formatReadableDate(selectedDate)}
@@ -1064,7 +1075,7 @@ export function OverviewView() {
                     setTimeframe(opt.id);
                     setHoveredKey(null);
                   }}
-                  className={`pr-pill min-h-[34px] px-3 py-1 text-center text-xs transition-all duration-150 whitespace-nowrap cursor-pointer sm:min-h-[30px] sm:px-3.5 ${
+                  className={`pr-pill min-h-[44px] px-3 py-1 text-center text-xs transition-all duration-150 whitespace-nowrap cursor-pointer sm:px-3.5 ${
                     active
                       ? 'bg-surface font-semibold text-ink shadow-xs'
                       : 'font-medium text-ink-muted hover:text-ink'
@@ -1082,7 +1093,7 @@ export function OverviewView() {
               disabled={catchUpBusy}
               onClick={() => void handleRunCatchUp()}
               title={`Check your pace using ${activeAi.label}`}
-              className="pr-pill inline-flex min-h-[36px] flex-1 sm:flex-none items-center justify-center gap-1.5 bg-primary px-4.5 py-1.5 text-xs font-semibold text-primary-ink shadow-xs transition-all hover:bg-primary-hover active:scale-[0.985] disabled:opacity-60 whitespace-nowrap cursor-pointer"
+              className="pr-pill inline-flex min-h-[44px] flex-1 sm:flex-none items-center justify-center gap-1.5 bg-primary px-4.5 py-1.5 text-xs font-semibold text-primary-ink shadow-xs transition-all hover:bg-primary-hover active:scale-[0.985] disabled:opacity-60 whitespace-nowrap cursor-pointer"
             >
               {catchUpBusy ? (
                 <>
@@ -1120,7 +1131,7 @@ export function OverviewView() {
             <button
               type="button"
               onClick={handleUndoQuickStart}
-              className="pr-btn-radius inline-flex min-h-[30px] items-center gap-1 border border-line bg-canvas px-3 py-1 text-xs font-semibold text-ink transition-colors hover:border-line-strong hover:bg-surface-muted cursor-pointer"
+              className="pr-btn-radius inline-flex min-h-[44px] items-center gap-1 border border-line bg-canvas px-3 py-1 text-xs font-semibold text-ink transition-colors hover:border-line-strong hover:bg-surface-muted cursor-pointer"
             >
               <RefreshCw className="h-3 w-3" aria-hidden="true" />
               <span>Undo</span>
@@ -1129,7 +1140,7 @@ export function OverviewView() {
               type="button"
               onClick={() => setQuickStartUndoVisible(false)}
               aria-label="Close undo bar"
-              className="inline-flex h-7 w-7 items-center justify-center rounded-full text-ink-muted hover:bg-surface-muted hover:text-ink cursor-pointer"
+              className="inline-flex h-11 w-11 items-center justify-center rounded-full text-ink-muted hover:bg-surface-muted hover:text-ink cursor-pointer"
             >
               <X className="h-3.5 w-3.5" aria-hidden="true" />
             </button>
@@ -1160,7 +1171,7 @@ export function OverviewView() {
                     type="button"
                     onClick={() => handleQuickApplyProfile(bp.id)}
                     title={bp.name}
-                    className="pr-pill min-h-[30px] bg-surface-muted/75 px-3 py-1 text-xs font-medium text-ink transition-colors hover:bg-surface-muted cursor-pointer whitespace-nowrap"
+                    className="pr-pill min-h-[44px] bg-surface-muted/75 px-3 py-1 text-xs font-medium text-ink transition-colors hover:bg-surface-muted cursor-pointer whitespace-nowrap"
                   >
                     {quickShortNames[bp.id] || bp.name}
                   </button>
@@ -1172,7 +1183,7 @@ export function OverviewView() {
                     aria-haspopup="menu"
                     aria-expanded={trackMenuOpen}
                     onClick={() => setTrackMenuOpen((v) => !v)}
-                    className="pr-pill inline-flex min-h-[30px] items-center gap-1 px-2.5 py-1 text-xs font-medium text-ink-secondary transition-colors hover:bg-surface-muted/70 hover:text-ink cursor-pointer"
+                    className="pr-pill inline-flex min-h-[44px] items-center gap-1 px-2.5 py-1 text-xs font-medium text-ink-secondary transition-colors hover:bg-surface-muted/70 hover:text-ink cursor-pointer"
                   >
                     <span>More</span>
                     <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
@@ -1195,7 +1206,7 @@ export function OverviewView() {
                               type="button"
                               role="menuitem"
                               onClick={() => handleQuickApplyProfile(bp.id)}
-                              className="flex w-full flex-col rounded-xl px-2.5 py-2 text-left transition-colors hover:bg-surface-muted cursor-pointer"
+                              className="flex min-h-[44px] w-full flex-col justify-center rounded-xl px-2.5 py-2 text-left transition-colors hover:bg-surface-muted cursor-pointer"
                             >
                               <span className="text-xs font-semibold text-ink">{bp.name}</span>
                               <span className="text-[11px] text-ink-muted">{bp.tagline}</span>
@@ -1211,7 +1222,7 @@ export function OverviewView() {
                             setTrackMenuOpen(false);
                             setActiveTab('customize');
                           }}
-                          className="flex w-full items-center justify-between rounded-xl px-2.5 py-2 text-xs font-medium text-ink-secondary hover:bg-surface-muted hover:text-ink cursor-pointer"
+                          className="flex min-h-[44px] w-full items-center justify-between rounded-xl px-2.5 py-2 text-xs font-medium text-ink-secondary hover:bg-surface-muted hover:text-ink cursor-pointer"
                         >
                           <span>Manage in Customize</span>
                           <ArrowUpRight className="h-3.5 w-3.5" aria-hidden="true" />
@@ -1227,25 +1238,17 @@ export function OverviewView() {
               <button
                 type="button"
                 onClick={() => setPlanImportOpen(true)}
-                className="inline-flex items-center gap-1.5 text-xs font-medium text-ink-secondary transition-colors hover:text-ink cursor-pointer whitespace-nowrap"
+                className="inline-flex min-h-[44px] items-center gap-1.5 text-xs font-medium text-ink-secondary transition-colors hover:text-ink cursor-pointer whitespace-nowrap"
               >
                 <Upload className="h-3.5 w-3.5" aria-hidden="true" />
                 <span>Import plan</span>
               </button>
               <button
                 type="button"
-                onClick={() => setActiveTab('ai')}
-                className="inline-flex items-center gap-1.5 text-xs font-medium text-ink-secondary transition-colors hover:text-ink cursor-pointer whitespace-nowrap"
-              >
-                <Sparkles className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
-                <span>{activeAi.shortLabel}</span>
-              </button>
-              <button
-                type="button"
                 onClick={handleDismissQuickStart}
                 aria-label="Hide setup bar"
                 title="Hide setup bar (you can show it again anytime)"
-                className="inline-flex h-7 w-7 items-center justify-center rounded-full text-ink-muted transition-colors hover:bg-surface-muted hover:text-ink cursor-pointer"
+                className="inline-flex h-11 w-11 items-center justify-center rounded-full text-ink-muted transition-colors hover:bg-surface-muted hover:text-ink cursor-pointer"
               >
                 <X className="h-3.5 w-3.5" aria-hidden="true" />
               </button>
@@ -1264,7 +1267,7 @@ export function OverviewView() {
                   <button
                     type="button"
                     onClick={() => setActiveTab('today')}
-                    className="font-medium text-ink underline-offset-4 hover:underline cursor-pointer"
+                    className="inline-flex min-h-[44px] items-center font-medium text-ink underline-offset-4 hover:underline cursor-pointer"
                   >
                     Open Today
                   </button>
@@ -1499,15 +1502,15 @@ export function OverviewView() {
                     setActiveTab('ai');
                     window.dispatchEvent(new Event('pr-ai-navigate'));
                   }}
-                  className="pr-pill inline-flex items-center gap-1 border border-boards/40 bg-boards-soft/70 px-3 py-1.5 text-[11px] font-semibold text-boards hover:bg-boards-soft cursor-pointer"
+                  className="pr-pill inline-flex min-h-[44px] items-center gap-1 border border-boards/40 bg-boards-soft/70 px-3.5 py-1.5 text-[11px] font-semibold text-boards hover:bg-boards-soft cursor-pointer"
                 >
-                  <span>Add a Gemini key (optional) →</span>
+                  <span>Assistant Setup · API key (optional) →</span>
                 </button>
               )}
               <button
                 type="button"
                 onClick={() => setActiveTab('ai')}
-                className="pr-pill inline-flex items-center gap-1 border border-line bg-surface px-3 py-1.5 text-[11px] font-medium text-ink-secondary hover:bg-surface-muted hover:text-ink cursor-pointer"
+                className="pr-pill inline-flex min-h-[44px] items-center gap-1 border border-line bg-surface px-3.5 py-1.5 text-[11px] font-medium text-ink-secondary hover:bg-surface-muted hover:text-ink cursor-pointer"
               >
                 <span>Open Assistant</span>
                 <ArrowUpRight className="h-3 w-3" aria-hidden="true" />
@@ -1516,7 +1519,7 @@ export function OverviewView() {
                 type="button"
                 disabled={catchUpBusy}
                 onClick={() => void handleRunCatchUp()}
-                className="pr-pill inline-flex items-center gap-1 border border-line bg-surface px-3 py-1.5 text-[11px] font-medium text-ink hover:bg-surface-muted disabled:opacity-50 cursor-pointer"
+                className="pr-pill inline-flex min-h-[44px] items-center gap-1 border border-line bg-surface px-3.5 py-1.5 text-[11px] font-medium text-ink hover:bg-surface-muted disabled:opacity-50 cursor-pointer"
               >
                 <RefreshCw className={`h-3 w-3 ${catchUpBusy ? 'animate-spin' : ''}`} aria-hidden="true" />
                 <span>Refresh</span>
@@ -1525,7 +1528,7 @@ export function OverviewView() {
                 type="button"
                 onClick={() => setLastCatchUp(undefined)}
                 aria-label="Hide catch-up summary"
-                className="inline-flex h-7 w-7 items-center justify-center rounded-full bg-surface-muted text-ink-muted hover:text-ink cursor-pointer"
+                className="inline-flex h-11 w-11 items-center justify-center rounded-full bg-surface-muted text-ink-muted hover:text-ink cursor-pointer"
               >
                 <X className="h-3.5 w-3.5" aria-hidden="true" />
               </button>

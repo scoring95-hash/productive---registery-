@@ -558,7 +558,7 @@ export function TopBar(_props: { onOpenQuickAi?: () => void }) {
               aria-pressed={discreet}
               aria-label={discreet ? 'Turn off discreet mode' : 'Turn on discreet mode'}
               title={discreet ? 'Discreet mode on — click to show (Alt+P)' : 'Discreet mode — blur screen (Alt+P)'}
-              className={`pr-pill inline-flex h-9 w-9 items-center justify-center transition-colors cursor-pointer ${
+              className={`pr-pill inline-flex h-11 w-11 items-center justify-center transition-colors cursor-pointer ${
                 discreet
                   ? 'bg-primary-soft text-primary'
                   : 'text-ink-secondary hover:bg-surface-muted/80 hover:text-ink'
@@ -577,7 +577,7 @@ export function TopBar(_props: { onOpenQuickAi?: () => void }) {
                 onClick={() => window.dispatchEvent(new Event('pr-lock-now'))}
                 aria-label="Lock workspace"
                 title="Lock workspace"
-                className="pr-pill inline-flex h-9 w-9 items-center justify-center text-ink-secondary transition-colors hover:bg-surface-muted/80 hover:text-ink cursor-pointer"
+                className="pr-pill inline-flex h-11 w-11 items-center justify-center text-ink-secondary transition-colors hover:bg-surface-muted/80 hover:text-ink cursor-pointer"
               >
                 <Lock className="h-3.5 w-3.5" aria-hidden="true" />
               </button>
@@ -653,7 +653,7 @@ export function TopBar(_props: { onOpenQuickAi?: () => void }) {
               type="button"
               onClick={() => window.dispatchEvent(new Event('pr-open-command-palette'))}
               aria-label="Search commands"
-              className="pr-pill inline-flex h-9 w-9 items-center justify-center border border-line bg-surface text-ink-secondary active:scale-95 hover:text-ink cursor-pointer"
+              className="pr-pill inline-flex h-11 w-11 items-center justify-center border border-line bg-surface text-ink-secondary active:scale-95 hover:text-ink cursor-pointer"
             >
               <Search className="h-4 w-4" aria-hidden="true" />
             </button>

@@ -533,7 +533,10 @@ function buildCompactContext(state: StudyOSState, selectedDate: string, brief: H
       .slice(0, 12)
       .map((c) => ({ id: c.id, title: c.title, subject: c.subject, status: c.status })),
     openGoals: (state.goals ?? []).filter((g) => !g.done).slice(0, 10).map((g) => ({ id: g.id, horizon: g.horizon, title: g.title })),
-    upcomingTests: state.tests.filter((t) => t.status === 'Upcoming').slice(0, 5),
+    upcomingTests: state.tests
+      .filter((t) => t.status === 'Upcoming')
+      .slice(0, 5)
+      .map((t) => ({ title: t.title, scheduledDate: t.scheduledDate })),
     openErrorCount: brief.openErrors,
     notesCount: loadLocalCustomNotes().length,
   };
