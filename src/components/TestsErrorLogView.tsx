@@ -274,7 +274,7 @@ export function TestsErrorLogView() {
   ).length;
 
   return (
-    <div className="space-y-7 animate-soft-in">
+    <div className="space-y-5 animate-soft-in sm:space-y-7">
       <section className="flex flex-col gap-3.5 sm:flex-row sm:items-end sm:justify-between">
         <div>
           <h1 className="pr-heading text-[28px] font-semibold tracking-[-0.025em] text-ink sm:text-[34px]">
@@ -608,6 +608,7 @@ export function TestsErrorLogView() {
             />
             <input
               type="number"
+              inputMode="decimal"
               min={1}
               placeholder="Max score"
               value={testMaxScore}
@@ -661,6 +662,7 @@ export function TestsErrorLogView() {
                       />
                       <input
                         type="number"
+                        inputMode="decimal"
                         min={1}
                         value={draftTest.maxScore ?? ''}
                         onChange={(e) =>
@@ -773,6 +775,7 @@ export function TestsErrorLogView() {
                       <div className="flex items-center gap-1">
                         <input
                           type="number"
+                          inputMode="decimal"
                           min={0}
                           placeholder="Score"
                           value={t.score ?? ''}
@@ -787,6 +790,7 @@ export function TestsErrorLogView() {
                         <span className="font-mono text-xs text-ink-muted">/</span>
                         <input
                           type="number"
+                          inputMode="decimal"
                           min={1}
                           placeholder="Max"
                           value={t.maxScore ?? ''}
@@ -1017,7 +1021,7 @@ export function TestsErrorLogView() {
               return (
                 <article
                   key={entry.id}
-                  className="flex flex-col gap-3 py-3.5 first:pt-1 last:pb-1 sm:flex-row sm:items-start sm:justify-between"
+                  className="flex flex-col gap-3 py-3.5 first:pt-1 last:pb-1 lg:flex-row sm:items-start sm:justify-between"
                 >
                   {isEditing ? (
                     <form

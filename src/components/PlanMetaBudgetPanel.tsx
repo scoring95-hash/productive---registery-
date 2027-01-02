@@ -241,6 +241,7 @@ export function PlanMetaBudgetPanel({ compact = false, onDone }: PlanMetaBudgetP
           <span className="font-medium text-ink-secondary">Green zone minimum</span>
           <input
             type="number"
+            inputMode="decimal"
             min="1"
             value={greenZoneMin}
             onChange={(e) => setGreenZoneMin(e.target.value)}
@@ -252,6 +253,7 @@ export function PlanMetaBudgetPanel({ compact = false, onDone }: PlanMetaBudgetP
           <span className="font-medium text-ink-secondary">Active habit boxes</span>
           <input
             type="number"
+            inputMode="decimal"
             min="1"
             value={activeHabitBoxes}
             onChange={(e) => setActiveHabitBoxes(e.target.value)}
@@ -283,6 +285,7 @@ export function PlanMetaBudgetPanel({ compact = false, onDone }: PlanMetaBudgetP
             <span className="text-ink-secondary">Regular days</span>
             <input
               type="number"
+              inputMode="decimal"
               min="0"
               value={regularDays}
               onChange={(e) => setRegularDays(e.target.value)}
@@ -294,6 +297,7 @@ export function PlanMetaBudgetPanel({ compact = false, onDone }: PlanMetaBudgetP
             <span className="text-ink-secondary">Hrs / regular day</span>
             <input
               type="number"
+              inputMode="decimal"
               step="0.25"
               min="0"
               value={regularHours}
@@ -306,6 +310,7 @@ export function PlanMetaBudgetPanel({ compact = false, onDone }: PlanMetaBudgetP
             <span className="text-ink-secondary">Recharge days</span>
             <input
               type="number"
+              inputMode="decimal"
               min="0"
               value={rechargeDays}
               onChange={(e) => setRechargeDays(e.target.value)}
@@ -317,6 +322,7 @@ export function PlanMetaBudgetPanel({ compact = false, onDone }: PlanMetaBudgetP
             <span className="text-ink-secondary">Hrs / recharge day</span>
             <input
               type="number"
+              inputMode="decimal"
               step="0.25"
               min="0"
               value={rechargeHours}
@@ -329,6 +335,7 @@ export function PlanMetaBudgetPanel({ compact = false, onDone }: PlanMetaBudgetP
             <span className="text-ink-secondary">Planned total (h)</span>
             <input
               type="number"
+              inputMode="decimal"
               step="0.5"
               min="0"
               value={plannedHours}
@@ -341,6 +348,7 @@ export function PlanMetaBudgetPanel({ compact = false, onDone }: PlanMetaBudgetP
             <span className="text-ink-secondary">Buffer (h)</span>
             <input
               type="number"
+              inputMode="decimal"
               step="0.5"
               min="0"
               value={bufferHours}
@@ -353,6 +361,7 @@ export function PlanMetaBudgetPanel({ compact = false, onDone }: PlanMetaBudgetP
             <span className="text-ink-secondary">Core (h, optional)</span>
             <input
               type="number"
+              inputMode="decimal"
               step="0.5"
               min="0"
               value={coreHours}
@@ -365,6 +374,7 @@ export function PlanMetaBudgetPanel({ compact = false, onDone }: PlanMetaBudgetP
             <span className="text-ink-secondary">Bonus (h, optional)</span>
             <input
               type="number"
+              inputMode="decimal"
               step="0.5"
               min="0"
               value={bonusHours}

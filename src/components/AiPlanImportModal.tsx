@@ -117,6 +117,16 @@ function formatDayShort(dateKey: string): string {
   return dt.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' });
 }
 
+
+function useBodyScrollLock(enabled: boolean) {
+  useEffect(() => {
+    if (!enabled) return;
+    const prev = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => { document.body.style.overflow = prev; };
+  }, [enabled]);
+}
+
 export function AiPlanImportModal() {
   const {
     state,
@@ -134,6 +144,7 @@ export function AiPlanImportModal() {
     addScheduledTasksBatch,
     showToast,
   } = useStudy();
+  useBodyScrollLock(planImportOpen); // pr-body-lock
 
   const [rawText, setRawText] = useState('');
   const [busy, setBusy] = useState(false);
@@ -418,7 +429,7 @@ export function AiPlanImportModal() {
         if (e.target === e.currentTarget && !busy) closeModal();
       }}
     >
-      <div className="pr-panel pr-safe-bottom flex max-h-[92dvh] w-full max-w-2xl flex-col overflow-hidden rounded-b-none rounded-t-3xl bg-surface shadow-xl sm:max-h-[90vh] sm:rounded-[22px]">
+      <div className="pr-panel pr-safe-bottom flex max-h-[100dvh] w-full max-w-2xl flex-col overflow-hidden rounded-b-none rounded-t-3xl bg-surface shadow-xl sm:max-h-[90dvh] sm:rounded-[22px]">
         {/* Mobile drag handle */}
         <div className="mx-auto mt-2.5 h-1.5 w-10 shrink-0 rounded-full bg-line-strong sm:hidden" aria-hidden="true" />
 
@@ -444,7 +455,7 @@ export function AiPlanImportModal() {
         </div>
 
         {/* Body */}
-        <div className="flex-1 overflow-y-auto px-4 py-4 sm:px-6 space-y-5">
+        <div className="min-h-0 flex-1 overflow-y-auto px-4 py-4 sm:px-6 space-y-5">
           {error && (
             <div
               role="alert"
@@ -489,9 +500,9 @@ export function AiPlanImportModal() {
               <textarea
                 value={rawText}
                 onChange={(e) => setRawText(e.target.value)}
-                rows={11}
+                rows={6}
                 placeholder="Paste your plan, topic list, time budget, habits, rest dates, weekly milestones, or daily tasks here (or drop a .txt / .md file)…"
-                className={`pr-control w-full resize-y rounded-2xl p-3.5 text-xs leading-relaxed text-ink placeholder:text-ink-muted transition-colors ${
+                className={`pr-control w-full max-h-[42dvh] resize-none sm:max-h-none sm:resize-y rounded-2xl p-3.5 text-xs leading-relaxed text-ink placeholder:text-ink-muted transition-colors ${
                   dragging ? 'border-primary ring-2 ring-primary/25 bg-surface-muted/40' : ''
                 }`}
               />
@@ -825,7 +836,7 @@ export function AiPlanImportModal() {
         </div>
 
         {/* Footer */}
-        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line bg-surface px-5 py-3.5 sm:px-6">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line bg-surface px-4 py-3.5 pb-[calc(0.875rem+env(safe-area-inset-bottom,0px))] sm:px-6 sm:pb-3.5">
           {preview ? (
             <>
               <button

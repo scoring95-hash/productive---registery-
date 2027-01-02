@@ -36,7 +36,7 @@ export function ConfirmDialog({
   return (
     <dialog
       ref={dialogRef}
-      className="pr-dialog"
+      className="pr-dialog pr-dialog-centered"
       aria-label={title}
       onCancel={(e) => {
         e.preventDefault();
@@ -51,7 +51,7 @@ export function ConfirmDialog({
       <div className="pr-panel animate-soft-in p-5 shadow-xl">
         <h3 className="pr-heading text-lg font-bold text-ink">{title}</h3>
         <p className="mt-2 text-sm leading-relaxed text-ink-secondary">{description}</p>
-        <div className="mt-5 flex items-center justify-end gap-2">
+        <div className="mt-5 flex flex-col-reverse gap-2 sm:flex-row sm:items-center sm:justify-end">
           <button
             type="button"
             onClick={onCancel}

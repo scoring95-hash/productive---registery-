@@ -516,7 +516,7 @@ export function FreefallQuickModal({
         if (e.target === dialogRef.current) onClose();
       }}
     >
-      <div className="pr-panel flex max-h-[82vh] flex-col p-4 sm:p-5 gap-3.5">
+      <div className="pr-panel flex max-h-[100dvh] flex-col p-4 sm:max-h-[82dvh] sm:p-5 gap-3.5">
         <div className="mx-auto -mt-1 h-1.5 w-10 rounded-full bg-line-strong sm:hidden" aria-hidden="true" />
         <div className="flex items-start justify-between gap-2">
           <div className="flex items-center gap-2.5 min-w-0">
@@ -787,7 +787,7 @@ export function FreefallQuickModal({
                 : 'Ask anything, log time, add a task, or run a command…'
             }
             aria-label="Ask your Personal Assistant"
-            className="pr-control h-10 flex-1 px-3 text-sm"
+            className="pr-control h-10 min-w-0 flex-1 px-3 text-sm"
           />
           <button
             type="submit"
@@ -804,7 +804,7 @@ export function FreefallQuickModal({
         </form>
 
         <div className="flex items-center justify-between border-t border-line pt-2 text-[11px] text-ink-muted">
-          <span>Changes wait for your confirmation · ⌘J anytime</span>
+          <span>Changes wait for your confirmation<span className="pr-keyboard-hint"> · ⌘J anytime</span></span>
           <button
             type="button"
             onClick={() => {

@@ -86,11 +86,22 @@ function openCustomizeSection(
   window.dispatchEvent(new Event('pr-customize-navigate'));
 }
 
+
+function useBodyScrollLock(enabled: boolean) {
+  useEffect(() => {
+    if (!enabled) return;
+    const prev = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => { document.body.style.overflow = prev; };
+  }, [enabled]);
+}
+
 export function CommandPalette({
   open,
   onClose,
   onOpenQuickAi,
 }: CommandPaletteProps) {
+  useBodyScrollLock(open); // pr-body-lock
   const {
     state,
     activeTab,
@@ -505,7 +516,7 @@ export function CommandPalette({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-start justify-center bg-black/40 backdrop-blur-xs px-4 pt-[12vh]"
+      className="pr-command-palette fixed inset-0 z-50 flex items-start justify-center bg-black/40 backdrop-blur-xs px-4 pt-[12vh]"
       role="dialog"
       aria-modal="true"
       aria-label="Command palette"
@@ -513,7 +524,7 @@ export function CommandPalette({
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="pr-panel w-full max-w-xl overflow-hidden shadow-2xl animate-soft-in">
+      <div className="pr-command-palette-panel pr-panel w-full max-w-xl overflow-hidden shadow-2xl animate-soft-in">
         {/* Search Input */}
         <div className="flex items-center gap-3 border-b border-line/70 px-4 py-3.5">
           <Search className="h-4 w-4 shrink-0 text-ink-muted" aria-hidden="true" />
@@ -523,13 +534,14 @@ export function CommandPalette({
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder={`Search anything, jump to a view, or ask ${aiLabel}…`}
-            className="w-full bg-transparent text-sm text-ink placeholder:text-ink-muted focus:outline-none"
+            className="min-w-0 flex-1 bg-transparent text-sm text-ink placeholder:text-ink-muted focus:outline-none"
           />
           {query && (
             <button
               type="button"
               onClick={() => setQuery('')}
               aria-label="Clear search"
+                data-compact-target
               className="rounded-full p-1 text-ink-muted hover:bg-surface-muted hover:text-ink cursor-pointer"
             >
               <X className="h-3.5 w-3.5" aria-hidden="true" />
@@ -538,14 +550,16 @@ export function CommandPalette({
           <button
             type="button"
             onClick={onClose}
-            className="hidden sm:inline-flex rounded-md bg-surface-muted px-1.5 py-0.5 font-mono text-[10px] font-medium text-ink-muted hover:text-ink cursor-pointer"
+            aria-label="Close command palette"
+            className="inline-flex shrink-0 items-center justify-center rounded-full bg-surface-muted px-2 font-mono text-[10px] font-medium text-ink-muted hover:text-ink cursor-pointer"
           >
-            Esc
+            <X className="h-4 w-4 sm:hidden" aria-hidden="true" />
+            <span className="hidden sm:inline">Esc</span>
           </button>
         </div>
 
         {/* Results */}
-        <div ref={listRef} className="max-h-[54vh] overflow-y-auto p-2 space-y-2 pr-scroll-subtle">
+        <div ref={listRef} className="pr-command-palette-list max-h-[54dvh] overflow-y-auto p-2 space-y-2 pr-scroll-subtle">
           {filtered.length === 0 ? (
             <p className="px-4 py-8 text-center text-xs text-ink-muted">
               No matching commands or items for “{query}”.
@@ -594,7 +608,7 @@ export function CommandPalette({
                         </span>
                       </span>
                       {item.shortcut && (
-                        <span className="shrink-0 font-mono text-[10px] text-ink-muted">
+                        <span className="pr-keyboard-hint shrink-0 font-mono text-[10px] text-ink-muted">
                           {item.shortcut}
                         </span>
                       )}
@@ -607,7 +621,7 @@ export function CommandPalette({
         </div>
 
         {/* Footer hint */}
-        <div className="flex items-center justify-between border-t border-line/60 bg-surface-muted/30 px-4 py-2 text-[11px] text-ink-muted">
+        <div className="pr-keyboard-hint flex items-center justify-between border-t border-line/60 bg-surface-muted/30 px-4 py-2 text-[11px] text-ink-muted">
           <span>↑↓ navigate · Enter run or ask {aiLabel}</span>
           <span>Engine: {activeAi.shortLabel}</span>
         </div>

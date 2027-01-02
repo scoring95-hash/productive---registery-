@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Brain,
   CalendarCheck,
@@ -9,7 +9,7 @@ import {
   Lock,
   Map,
   Moon,
-  MoreHorizontal,
+  Menu,
   Pause,
   Play,
   Plus,
@@ -39,8 +39,7 @@ import {
 import { HeliumOrb3D } from './HeliumOrb3D';
 
 const PRIMARY_TABS: NavTab[] = ['overview', 'today', 'syllabus', 'tests', 'grill'];
-const MOBILE_PRIMARY_TABS: NavTab[] = ['overview', 'today', 'ai', 'tests'];
-const MOBILE_MORE_TABS: NavTab[] = ['syllabus', 'grill', 'customize'];
+const MOBILE_DRAWER_TABS: NavTab[] = ['overview', 'today', 'syllabus', 'tests', 'grill', 'customize'];
 
 const TAB_ICONS: Record<NavTab, React.ComponentType<{ className?: string }>> = {
   overview: LayoutGrid,
@@ -51,15 +50,6 @@ const TAB_ICONS: Record<NavTab, React.ComponentType<{ className?: string }>> = {
   ai: Sparkles,
   customize: SlidersHorizontal,
 };
-
-function makeShortLabel(label: string): string {
-  const trimmed = label.trim();
-  // Keep short canonical labels identical on mobile and desktop.
-  if (trimmed.length <= 12) return trimmed;
-  const beforeAmp = trimmed.split('&')[0]?.trim() || trimmed;
-  const beforeParen = beforeAmp.split('(')[0]?.trim() || beforeAmp;
-  return beforeParen.length > 10 ? `${beforeParen.slice(0, 9)}…` : beforeParen;
-}
 
 export function SidebarNav() {
   const {
@@ -131,7 +121,7 @@ export function SidebarNav() {
   return (
     <aside
       aria-label="Workspace navigation"
-      className="hidden lg:flex lg:w-[248px] lg:shrink-0 lg:flex-col lg:justify-between sticky top-0 h-screen border-r border-line/75 bg-surface/95 px-5 py-7 backdrop-blur-xl"
+      className="hidden lg:flex lg:w-[248px] lg:shrink-0 lg:flex-col lg:justify-between sticky top-0 h-dvh border-r border-line/75 bg-surface/95 px-5 py-7 backdrop-blur-xl"
     >
       <div className="space-y-8">
         {/* Bespoke Monogram & Minimal Wordmark */}
@@ -365,7 +355,7 @@ export function SidebarNav() {
 
 export function TopBar(_props: { onOpenQuickAi?: () => void }) {
   // Quick-ask stays on ⌘J / command palette; the top bar no longer
-  // repeats an assistant prompt next to the sidebar/bottom-nav entry.
+  // repeats an assistant prompt next to the sidebar entry.
   const {
     state,
     activeTab,
@@ -380,7 +370,12 @@ export function TopBar(_props: { onOpenQuickAi?: () => void }) {
     pauseTimer,
   } = useStudy();
 
-  const [moreOpen, setMoreOpen] = useState(false);
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [activeAi, setActiveAi] = useState(() => getActiveAiInfo());
+  const menuButtonRef = useRef<HTMLButtonElement>(null);
+  const drawerRef = useRef<HTMLDivElement>(null);
+  const closeButtonRef = useRef<HTMLButtonElement>(null);
+  const restoreFocusRef = useRef(true);
   const [lockEnabled, setLockEnabled] = useState(() => hasAppPasscode());
   const [discreet, setDiscreet] = useState(() => getPrivacyPrefs().discreetMode);
 
@@ -402,13 +397,86 @@ export function TopBar(_props: { onOpenQuickAi?: () => void }) {
   }, []);
 
   useEffect(() => {
-    if (!moreOpen) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setMoreOpen(false);
+    const sync = () => setActiveAi(getActiveAiInfo());
+    const unsub = subscribeWebEdge(sync);
+    window.addEventListener('pr-openjarvis-config-updated', sync);
+    window.addEventListener('pr-gemini-status-updated', sync);
+    window.addEventListener('pr-gemini-config-updated', sync);
+    window.addEventListener('pr-privacy-prefs-updated', sync);
+    window.addEventListener('storage', sync);
+    return () => {
+      unsub();
+      window.removeEventListener('pr-openjarvis-config-updated', sync);
+      window.removeEventListener('pr-gemini-status-updated', sync);
+      window.removeEventListener('pr-gemini-config-updated', sync);
+      window.removeEventListener('pr-privacy-prefs-updated', sync);
+      window.removeEventListener('storage', sync);
     };
+  }, []);
+
+  const closeDrawer = (restoreFocus = true) => {
+    restoreFocusRef.current = restoreFocus;
+    setDrawerOpen(false);
+  };
+
+  const selectTab = (id: NavTab) => {
+    closeDrawer(false);
+    setActiveTab(id);
+    window.requestAnimationFrame(() => {
+      document.getElementById('main-content')?.focus({ preventScroll: true });
+    });
+  };
+
+  useEffect(() => {
+    if (!drawerOpen) return;
+
+    const previousBodyOverflow = document.body.style.overflow;
+    const previousRootOverflow = document.documentElement.style.overflow;
+    document.body.style.overflow = 'hidden';
+    document.documentElement.style.overflow = 'hidden';
+    closeButtonRef.current?.focus({ preventScroll: true });
+
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        closeDrawer();
+        return;
+      }
+      if (e.key !== 'Tab' || !drawerRef.current) return;
+      const focusable = Array.from(
+        drawerRef.current.querySelectorAll<HTMLElement>(
+          'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+        )
+      ).filter((el) => !el.hasAttribute('disabled') && el.offsetParent !== null);
+      if (focusable.length === 0) return;
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      if (e.shiftKey && document.activeElement === first) {
+        e.preventDefault();
+        last.focus();
+      } else if (!e.shiftKey && document.activeElement === last) {
+        e.preventDefault();
+        first.focus();
+      }
+    };
+
+    const onResize = () => {
+      if (window.innerWidth >= 1024) closeDrawer(false);
+    };
+
     window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [moreOpen]);
+    window.addEventListener('resize', onResize);
+    return () => {
+      document.body.style.overflow = previousBodyOverflow;
+      document.documentElement.style.overflow = previousRootOverflow;
+      window.removeEventListener('keydown', onKey);
+      window.removeEventListener('resize', onResize);
+      if (restoreFocusRef.current) {
+        menuButtonRef.current?.focus({ preventScroll: true });
+      }
+      restoreFocusRef.current = true;
+    };
+  }, [drawerOpen]);
 
   const ws = state.settings.workspace;
   const dark = isDarkTheme(normalizeThemeId(state.settings.theme));
@@ -420,7 +488,6 @@ export function TopBar(_props: { onOpenQuickAi?: () => void }) {
   };
 
   const activeLabel = getLabel(activeTab);
-  const moreActive = MOBILE_MORE_TABS.includes(activeTab);
 
   const timerSlotTitle = timer
     ? (
@@ -531,10 +598,24 @@ export function TopBar(_props: { onOpenQuickAi?: () => void }) {
         </div>
 
         {/* Mobile & Tablet: ultra-compact single-row sticky top bar (56px) */}
-        <div className="flex h-14 items-center justify-between gap-2 bg-surface/85 px-4 backdrop-blur-xl lg:hidden">
+        <div className="pr-mobile-topbar flex items-center justify-between gap-2 bg-surface/85 px-4 backdrop-blur-xl lg:hidden">
+          <div className="flex min-w-0 items-center gap-1.5">
+            <button
+              ref={menuButtonRef}
+              type="button"
+              onClick={() => setDrawerOpen(true)}
+              aria-label="Open navigation menu"
+              aria-haspopup="dialog"
+              aria-expanded={drawerOpen}
+              aria-controls="pr-mobile-navigation-drawer"
+              className="pr-pill inline-flex h-11 w-11 shrink-0 items-center justify-center border border-line bg-surface text-ink shadow-xs transition-colors hover:bg-surface-muted active:scale-95 cursor-pointer"
+            >
+              <Menu className="h-5 w-5" aria-hidden="true" />
+            </button>
           <button
             type="button"
             onClick={() => setActiveTab('overview')}
+            aria-label={`${ws.appName || 'Productive Registry'} home`}
             className="flex min-w-0 items-center gap-2.5 cursor-pointer"
           >
             <span
@@ -548,10 +629,11 @@ export function TopBar(_props: { onOpenQuickAi?: () => void }) {
                 .map((w) => w[0]?.toUpperCase() || '')
                 .join('') || 'PR'}
             </span>
-            <span className="pr-brand min-w-0 truncate text-[15.5px] font-bold tracking-[-0.025em] text-ink">
+            <span className="pr-brand pr-mobile-brand-name min-w-0 truncate text-[15.5px] font-bold tracking-[-0.025em] text-ink">
               {ws.appName || 'Productive Registry'}
             </span>
           </button>
+          </div>
 
           <div className="flex items-center gap-1.5 shrink-0">
             {timer && (
@@ -595,233 +677,233 @@ export function TopBar(_props: { onOpenQuickAi?: () => void }) {
         </div>
       </header>
 
-      {/* Mobile & Tablet: Fixed Thumb-Zone Bottom Tab Bar */}
-      <nav
-        aria-label="Mobile navigation"
-        className="pr-safe-bottom fixed bottom-0 left-0 right-0 z-40 border-t border-line/70 bg-surface/85 backdrop-blur-xl lg:hidden"
-      >
-        <div className="mx-auto grid max-w-xl grid-cols-5 items-stretch px-1">
-          {MOBILE_PRIMARY_TABS.map((id) => {
-            const Icon = TAB_ICONS[id];
-            const active = activeTab === id;
-            const shortLabel = makeShortLabel(getLabel(id));
-            return (
-              <button
-                key={id}
-                type="button"
-                aria-current={active ? 'page' : undefined}
-                onClick={() => {
-                  setMoreOpen(false);
-                  setActiveTab(id);
-                }}
-                className={`flex min-h-[56px] flex-col items-center justify-center gap-0.5 px-1 py-1.5 text-[10.5px] leading-none transition-colors active:scale-95 cursor-pointer ${
-                  active ? 'font-semibold text-ink' : 'font-medium text-ink-muted'
-                }`}
-              >
-                <span
-                  className={`inline-flex h-7 w-11 items-center justify-center rounded-full transition-colors ${
-                    active ? 'bg-primary text-primary-ink' : 'bg-transparent'
-                  }`}
-                >
-                  <Icon className="h-[18px] w-[18px] shrink-0" aria-hidden="true" />
-                </span>
-                <span className="max-w-full truncate whitespace-nowrap">{shortLabel}</span>
-              </button>
-            );
-          })}
-
-          <button
-            type="button"
-            aria-expanded={moreOpen}
-            aria-label="More workspace options"
-            onClick={() => setMoreOpen((v) => !v)}
-            className={`flex min-h-[56px] flex-col items-center justify-center gap-0.5 px-1 py-1.5 text-[10.5px] leading-none transition-colors active:scale-95 cursor-pointer ${
-              moreActive || moreOpen ? 'font-semibold text-ink' : 'font-medium text-ink-muted'
-            }`}
-          >
-            <span
-              className={`inline-flex h-7 w-11 items-center justify-center rounded-full transition-colors ${
-                moreActive || moreOpen ? 'bg-primary text-primary-ink' : 'bg-transparent'
-              }`}
-            >
-              <MoreHorizontal className="h-[18px] w-[18px] shrink-0" aria-hidden="true" />
-            </span>
-            <span className="whitespace-nowrap">More</span>
-          </button>
-        </div>
-      </nav>
-
-      {/* Mobile "More" Bottom Sheet Drawer */}
-      {moreOpen && (
+      {/* Mobile & Tablet: desktop-like left sidebar drawer */}
+      {drawerOpen && (
         <div
-          className="fixed inset-0 z-50 flex items-end bg-black/45 backdrop-blur-[1px] lg:hidden"
-          role="dialog"
-          aria-modal="true"
-          aria-label="More navigation and actions"
+          className="pr-mobile-drawer-backdrop fixed inset-0 z-[60] bg-black/45 backdrop-blur-[1px] lg:hidden"
           onClick={(e) => {
-            if (e.target === e.currentTarget) setMoreOpen(false);
+            if (e.target === e.currentTarget) closeDrawer();
           }}
         >
-          <div className="pr-safe-bottom w-full rounded-t-3xl border-t border-line bg-surface px-4 pt-2.5 pb-4 shadow-2xl animate-soft-in">
-            <div className="mx-auto mb-3 h-1.5 w-10 rounded-full bg-line-strong" aria-hidden="true" />
-
-            <div className="mb-3 flex items-center justify-between px-1">
-              <h2 className="pr-heading-sm text-sm font-bold text-ink">More</h2>
+          <div
+            ref={drawerRef}
+            id="pr-mobile-navigation-drawer"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Workspace navigation"
+            className="pr-mobile-drawer flex h-full flex-col border-r border-line bg-surface shadow-2xl"
+          >
+            <div className="flex items-center justify-between gap-3 border-b border-line/70 px-4 py-3">
               <button
                 type="button"
-                onClick={() => setMoreOpen(false)}
-                aria-label="Close menu"
-                className="inline-flex h-9 w-9 items-center justify-center rounded-full bg-surface-muted text-ink-secondary hover:text-ink cursor-pointer"
+                onClick={() => selectTab('overview')}
+                className="flex min-w-0 items-center gap-2.5 text-left cursor-pointer"
               >
-                <X className="h-4 w-4" aria-hidden="true" />
+                <span
+                  aria-hidden="true"
+                  className="pr-monogram inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl text-[11px] font-bold tracking-[0.04em]"
+                >
+                  {(ws.appName || 'Productive Registry')
+                    .split(/\s+/)
+                    .filter(Boolean)
+                    .slice(0, 2)
+                    .map((w) => w[0]?.toUpperCase() || '')
+                    .join('') || 'PR'}
+                </span>
+                <span className="pr-brand min-w-0 truncate text-[15px] font-bold tracking-[-0.025em] text-ink">
+                  {ws.appName || 'Productive Registry'}
+                </span>
+              </button>
+              <button
+                ref={closeButtonRef}
+                type="button"
+                onClick={() => closeDrawer()}
+                aria-label="Close navigation menu"
+                className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-surface-muted text-ink-secondary hover:text-ink cursor-pointer"
+              >
+                <X className="h-5 w-5" aria-hidden="true" />
               </button>
             </div>
 
-            {timer && (
-              <div className="pr-hero-card mb-3 flex items-center justify-between gap-3 px-4 py-3">
-                <div className="min-w-0">
-                  <p className="pr-hero-card-muted truncate text-[11px] font-medium">
-                    {timerSlotTitle || 'Active Timer'}
-                  </p>
-                  <p className="font-mono text-lg font-bold tabular-nums leading-tight">
-                    {formatSecondsTimer(timerElapsedSec)}
-                  </p>
-                </div>
-                <div className="flex items-center gap-1.5 shrink-0">
-                  <button
-                    type="button"
-                    onClick={() => (timer.running ? pauseTimer() : startTimer(timer.slot))}
-                    className="pr-hero-card-btn inline-flex h-9 items-center gap-1.5 px-3.5 text-xs font-semibold cursor-pointer"
-                  >
-                    {timer.running ? (
-                      <>
-                        <Pause className="h-3.5 w-3.5" aria-hidden="true" /> Pause
-                      </>
-                    ) : (
-                      <>
-                        <Play className="h-3.5 w-3.5" aria-hidden="true" /> Resume
-                      </>
-                    )}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setSelectedDate(timer.dateKey);
-                      setActiveTab('today');
-                      setMoreOpen(false);
-                    }}
-                    className="pr-hero-card-btn-subtle inline-flex h-9 items-center px-3 text-xs font-medium cursor-pointer"
-                  >
-                    Open
-                  </button>
-                </div>
-              </div>
-            )}
+            <div className="pr-mobile-drawer-scroll min-h-0 flex-1 overflow-y-auto px-4 py-4">
+              <button
+                type="button"
+                onClick={() => selectTab('ai')}
+                aria-current={activeTab === 'ai' ? 'page' : undefined}
+                title={activeAi.statusHint || activeAi.label}
+                className={`pr-hero-card flex w-full items-center gap-2.5 px-3.5 py-3 text-left hover:brightness-110 cursor-pointer ${
+                  activeTab === 'ai' ? 'ring-2 ring-primary/50' : ''
+                }`}
+              >
+                <HeliumOrb3D size="sm" tone={activeAi.statusTone} />
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate text-[13px] font-bold tracking-tight">
+                    Personal Assistant
+                  </span>
+                  <span className="pr-hero-card-muted block truncate text-[11px]">
+                    {activeAi.provider === 'gemini' && activeAi.ready
+                      ? 'Live · runs entire app'
+                      : 'Autopilot head · ⌘K'}
+                  </span>
+                </span>
+                {activeTab === 'ai' && (
+                  <span className="shrink-0 text-[11px] font-semibold">Active</span>
+                )}
+              </button>
 
-            <div className="divide-y divide-line/70 overflow-hidden rounded-2xl border border-line bg-canvas/40">
-              {MOBILE_MORE_TABS.map((id) => {
-                const Icon = TAB_ICONS[id];
-                const active = activeTab === id;
-                const subtitle =
-                  id === 'ai'
-                    ? 'Personal Assistant, YouTube, Notes & Engines'
-                    : id === 'customize'
-                      ? 'Themes, templates, privacy & setup'
-                      : id === 'syllabus'
-                        ? 'Roadmap, chapters & weekly plan'
-                        : 'Active recall practice';
-                return (
-                  <button
-                    key={id}
-                    type="button"
-                    aria-current={active ? 'page' : undefined}
-                    onClick={() => {
-                      setActiveTab(id);
-                      setMoreOpen(false);
-                    }}
-                    className={`flex min-h-[56px] w-full items-center justify-between px-4 py-2 text-left transition-colors cursor-pointer ${
-                      active
-                        ? 'bg-surface-muted font-semibold text-ink'
-                        : 'bg-surface font-medium text-ink-secondary hover:bg-surface-muted/60 hover:text-ink'
-                    }`}
-                  >
-                    <span className="inline-flex items-center gap-3 min-w-0">
-                      <Icon className="h-[18px] w-[18px] shrink-0" aria-hidden="true" />
-                      <span className="min-w-0">
-                        <span className="block text-sm leading-tight">{getLabel(id)}</span>
-                        <span className="block text-[11px] font-normal text-ink-muted truncate">
+              {timer && (
+                <div className="pr-hero-card mt-3 flex items-center justify-between gap-3 px-4 py-3">
+                  <div className="min-w-0">
+                    <p className="pr-hero-card-muted truncate text-[11px] font-medium">
+                      {timerSlotTitle || 'Active Timer'}
+                    </p>
+                    <p className="font-mono text-lg font-bold tabular-nums leading-tight">
+                      {formatSecondsTimer(timerElapsedSec)}
+                    </p>
+                  </div>
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => (timer.running ? pauseTimer() : startTimer(timer.slot))}
+                      className="pr-hero-card-btn inline-flex min-h-[44px] items-center gap-1.5 px-3.5 text-xs font-semibold cursor-pointer"
+                    >
+                      {timer.running ? (
+                        <>
+                          <Pause className="h-3.5 w-3.5" aria-hidden="true" /> Pause
+                        </>
+                      ) : (
+                        <>
+                          <Play className="h-3.5 w-3.5" aria-hidden="true" /> Resume
+                        </>
+                      )}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSelectedDate(timer.dateKey);
+                        selectTab('today');
+                      }}
+                      className="pr-hero-card-btn-subtle inline-flex min-h-[44px] items-center px-3 text-xs font-medium cursor-pointer"
+                    >
+                      Open
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              <nav aria-label="Primary" className="mt-4 space-y-1">
+                {MOBILE_DRAWER_TABS.map((id) => {
+                  const Icon = TAB_ICONS[id];
+                  const active = activeTab === id;
+                  const subtitle =
+                    id === 'overview'
+                      ? 'Command center & weekly review'
+                      : id === 'today'
+                        ? 'Blocks, budget, habits & targets'
+                        : id === 'syllabus'
+                          ? 'Roadmap, chapters & weekly plan'
+                          : id === 'tests'
+                            ? 'Tests, mistakes & spaced review'
+                            : id === 'grill'
+                              ? 'Active recall practice'
+                              : 'Themes, templates, privacy & setup';
+                  return (
+                    <button
+                      key={id}
+                      type="button"
+                      aria-current={active ? 'page' : undefined}
+                      onClick={() => selectTab(id)}
+                      className={`flex min-h-[52px] w-full items-center gap-3 rounded-2xl px-3.5 py-2 text-left transition-colors cursor-pointer ${
+                        active
+                          ? 'bg-surface-muted font-semibold text-ink'
+                          : 'font-medium text-ink-secondary hover:bg-surface-muted/60 hover:text-ink'
+                      }`}
+                    >
+                      <Icon
+                        className={`h-[18px] w-[18px] shrink-0 ${active ? 'text-primary' : ''}`}
+                        aria-hidden="true"
+                      />
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate text-sm leading-tight">{getLabel(id)}</span>
+                        <span className="block truncate text-[11px] font-normal text-ink-muted">
                           {subtitle}
                         </span>
                       </span>
-                    </span>
-                    {active && (
-                      <span className="shrink-0 text-[11px] font-medium text-ink-muted">Active</span>
-                    )}
-                  </button>
-                );
-              })}
+                      {active && (
+                        <span className="shrink-0 text-[11px] font-medium text-ink-muted">Active</span>
+                      )}
+                    </button>
+                  );
+                })}
+              </nav>
 
-              <button
-                type="button"
-                onClick={() => {
-                  setMoreOpen(false);
-                  setPlanImportOpen(true);
-                }}
-                className="flex min-h-[50px] w-full items-center gap-3 bg-surface px-4 text-left text-sm font-medium text-ink-secondary hover:bg-surface-muted/60 hover:text-ink cursor-pointer"
-              >
-                <Upload className="h-[18px] w-[18px] shrink-0" aria-hidden="true" />
-                <span>Import Plan</span>
-              </button>
+              <div className="mt-5 space-y-1 border-t border-line/70 pt-4">
+                <button
+                  type="button"
+                  onClick={() => {
+                    closeDrawer(false);
+                    setPlanImportOpen(true);
+                  }}
+                  className="flex min-h-[50px] w-full items-center gap-3 rounded-2xl px-3.5 text-left text-sm font-medium text-ink-secondary hover:bg-surface-muted/60 hover:text-ink cursor-pointer"
+                >
+                  <Upload className="h-[18px] w-[18px] shrink-0" aria-hidden="true" />
+                  <span>Import Plan</span>
+                </button>
 
-              <button
-                type="button"
-                onClick={() => {
-                  updatePrivacyPrefs({ discreetMode: !discreet });
-                  setMoreOpen(false);
-                }}
-                className="flex min-h-[50px] w-full items-center gap-3 bg-surface px-4 text-left text-sm font-medium text-ink-secondary hover:bg-surface-muted/60 hover:text-ink cursor-pointer"
-              >
-                {discreet ? (
-                  <EyeOff className="h-[18px] w-[18px] shrink-0 text-primary" aria-hidden="true" />
-                ) : (
-                  <Eye className="h-[18px] w-[18px] shrink-0" aria-hidden="true" />
-                )}
-                <span>{discreet ? 'Turn Off Discreet Mode' : 'Discreet Mode (Blur Screen)'}</span>
-              </button>
+                <button
+                  type="button"
+                  aria-pressed={discreet}
+                  onClick={() => {
+                    updatePrivacyPrefs({ discreetMode: !discreet });
+                    closeDrawer();
+                  }}
+                  className="flex min-h-[50px] w-full items-center gap-3 rounded-2xl px-3.5 text-left text-sm font-medium text-ink-secondary hover:bg-surface-muted/60 hover:text-ink cursor-pointer"
+                >
+                  {discreet ? (
+                    <EyeOff className="h-[18px] w-[18px] shrink-0 text-primary" aria-hidden="true" />
+                  ) : (
+                    <Eye className="h-[18px] w-[18px] shrink-0" aria-hidden="true" />
+                  )}
+                  <span>{discreet ? 'Turn Off Discreet Mode' : 'Discreet Mode (Blur Screen)'}</span>
+                </button>
 
-              <button
-                type="button"
-                onClick={() => {
-                  setMoreOpen(false);
-                  try {
-                    window.sessionStorage.setItem('pr-customize-section', 'privacy');
-                  } catch {
-                    // Ignore restricted storage
-                  }
-                  setActiveTab('customize');
-                  window.dispatchEvent(new Event('pr-customize-navigate'));
-                }}
-                className="flex min-h-[50px] w-full items-center gap-3 bg-surface px-4 text-left text-sm font-medium text-ink-secondary hover:bg-surface-muted/60 hover:text-ink cursor-pointer"
-              >
-                <ShieldCheck className="h-[18px] w-[18px] shrink-0" aria-hidden="true" />
-                <span>Privacy &amp; Security</span>
-              </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    closeDrawer(false);
+                    try {
+                      window.sessionStorage.setItem('pr-customize-section', 'privacy');
+                    } catch {
+                      // Ignore restricted storage
+                    }
+                    setActiveTab('customize');
+                    window.dispatchEvent(new Event('pr-customize-navigate'));
+                    window.requestAnimationFrame(() => {
+                      document.getElementById('main-content')?.focus({ preventScroll: true });
+                    });
+                  }}
+                  className="flex min-h-[50px] w-full items-center gap-3 rounded-2xl px-3.5 text-left text-sm font-medium text-ink-secondary hover:bg-surface-muted/60 hover:text-ink cursor-pointer"
+                >
+                  <ShieldCheck className="h-[18px] w-[18px] shrink-0" aria-hidden="true" />
+                  <span>Privacy &amp; Security</span>
+                </button>
 
-              <button
-                type="button"
-                onClick={() => {
-                  toggleTheme();
-                  setMoreOpen(false);
-                }}
-                className="flex min-h-[50px] w-full items-center gap-3 bg-surface px-4 text-left text-sm font-medium text-ink-secondary hover:bg-surface-muted/60 hover:text-ink cursor-pointer"
-              >
-                {dark ? (
-                  <Sun className="h-[18px] w-[18px] shrink-0" aria-hidden="true" />
-                ) : (
-                  <Moon className="h-[18px] w-[18px] shrink-0" aria-hidden="true" />
-                )}
-                <span>{dark ? 'Switch to Light Mode' : 'Switch to Dark Mode'}</span>
-              </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    toggleTheme();
+                    closeDrawer();
+                  }}
+                  className="flex min-h-[50px] w-full items-center gap-3 rounded-2xl px-3.5 text-left text-sm font-medium text-ink-secondary hover:bg-surface-muted/60 hover:text-ink cursor-pointer"
+                >
+                  {dark ? (
+                    <Sun className="h-[18px] w-[18px] shrink-0" aria-hidden="true" />
+                  ) : (
+                    <Moon className="h-[18px] w-[18px] shrink-0" aria-hidden="true" />
+                  )}
+                  <span>{dark ? 'Switch to Light Mode' : 'Switch to Dark Mode'}</span>
+                </button>
+              </div>
             </div>
           </div>
         </div>

@@ -38,7 +38,7 @@ interface MonthlyHabitMatrixProps {
   customActiveBoxes?: number;
 }
 
-const ROW_HEIGHT_PX = 30;
+const ROW_HEIGHT_PX = 38;
 const GRAPH_WIDTH_PX = 160;
 const GRAPH_PAD_X = 12;
 
@@ -352,7 +352,7 @@ export function MonthlyHabitMatrix({
         </div>
 
         {/* Score of the Month card (inspired by PDF top-right scoreboard) */}
-        <div className="min-w-[196px] rounded-2xl bg-surface-muted/55 px-4 py-2.5">
+        <div className="w-full min-w-0 rounded-2xl sm:min-w-[196px] lg:w-auto bg-surface-muted/55 px-4 py-2.5">
           <div className="flex items-baseline justify-between gap-4">
             <span className="text-[10px] font-semibold uppercase tracking-[0.08em] text-ink-muted">
               Score of the month
@@ -449,20 +449,36 @@ export function MonthlyHabitMatrix({
         </div>
       ) : (
         <>
+          <div className="space-y-2 sm:hidden">
+            <p className="text-[11px] font-medium text-ink-muted">
+              Swipe sideways for every habit and the momentum graph.
+            </p>
+            <div className="flex flex-wrap gap-x-3 gap-y-1.5 text-xs text-ink-secondary">
+              {habits.map((h, idx) => (
+                <span key={h.id} className="inline-flex items-baseline gap-1">
+                  <span className="font-mono text-[11px] font-bold text-ink tabular-nums">
+                    {idx + 1}
+                  </span>
+                  <span>{h.label}</span>
+                </span>
+              ))}
+            </div>
+          </div>
+
           {/* Full Monthly Matrix + Live Vertical Momentum Graph */}
-          <div className="overflow-x-auto rounded-2xl border border-line/70 bg-surface">
+          <div className="pr-dense-controls max-h-[72dvh] overflow-auto rounded-2xl border border-line/70 bg-surface">
             <div className="min-w-max flex items-stretch">
               <table className="border-collapse text-left text-xs">
                 <thead>
                   <tr className="border-b border-line/80 bg-surface-muted/45 text-[10px] text-ink-muted">
-                    <th className="sticky left-0 z-10 bg-surface-muted px-2.5 py-2 font-semibold text-ink w-[64px] border-r border-line/60">
+                    <th className="sticky left-0 top-0 z-30 bg-surface-muted px-2.5 py-2 font-semibold text-ink w-[64px] border-r border-line/60">
                       Day
                     </th>
                     {habits.map((h, idx) => (
                       <th
                         key={h.id}
                         title={`${idx + 1}. ${h.label}${h.detail ? ` — ${h.detail}` : ''}`}
-                        className="w-[38px] px-0.5 py-1.5 text-center font-medium border-r border-line/40 last:border-r-0"
+                        className="sticky top-0 z-20 w-[42px] bg-surface-muted px-0.5 py-1.5 text-center font-medium border-r border-line/40 last:border-r-0"
                       >
                         <div className="font-mono text-[10px] font-bold text-ink tabular-nums leading-tight">
                           {idx + 1}
@@ -546,7 +562,7 @@ export function MonthlyHabitMatrix({
                                 onClick={() => onCycleMark(row.dateKey, h.id)}
                                 aria-label={`${h.label} on ${row.dateKey}: ${ui.label}`}
                                 title={`${row.dateKey} · ${h.label}: ${ui.label}`}
-                                className={`mx-auto inline-flex h-[22px] w-[28px] items-center justify-center rounded-md border text-[11px] leading-none transition-transform duration-100 active:scale-90 cursor-pointer ${ui.cls}`}
+                                className={`mx-auto inline-flex h-[34px] w-[36px] items-center justify-center rounded-md border text-[11px] leading-none transition-transform duration-100 active:scale-90 cursor-pointer ${ui.cls}`}
                               >
                                 {ui.symbol}
                               </button>
@@ -771,7 +787,7 @@ export function MonthlyHabitMatrix({
                 value={editLabel}
                 onChange={(e) => setEditLabel(e.target.value)}
                 placeholder="Habit name"
-                className="pr-control flex-1 px-3 py-1.5 text-xs text-ink"
+                className="pr-control min-w-0 flex-1 px-3 py-1.5 text-xs text-ink"
               />
               <input
                 type="text"
@@ -810,7 +826,7 @@ export function MonthlyHabitMatrix({
                   {h.detail && (
                     <span className="text-[11px] text-ink-muted">({h.detail})</span>
                   )}
-                  <span className="inline-flex items-center gap-0.5 opacity-35 transition-opacity group-hover:opacity-100">
+                  <span className="pr-touch-visible inline-flex items-center gap-0.5 opacity-35 transition-opacity group-hover:opacity-100">
                     {onMoveHabit && idx > 0 && (
                       <button
                         type="button"

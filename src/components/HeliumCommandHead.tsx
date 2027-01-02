@@ -260,7 +260,7 @@ export function HeliumCommandHead({
   return (
     <section
       aria-label="Personal Assistant"
-      className="pr-hero-card p-5 sm:p-6 space-y-4"
+      className="pr-hero-card p-4 space-y-4 sm:p-6"
     >
         {/* Top Row: 3D Helium Core + Identity + Controls + Pace Ring */}
         <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
@@ -289,7 +289,7 @@ export function HeliumCommandHead({
             </div>
           </div>
 
-          <div className="flex items-center gap-3 shrink-0">
+          <div className="flex w-full flex-wrap items-center justify-between gap-3 sm:w-auto sm:shrink-0 sm:justify-start">
             <button
               type="button"
               role="switch"
@@ -364,7 +364,7 @@ export function HeliumCommandHead({
                 void runPrompt('What should I do right now?', 'autopilot');
               }
             }}
-            className="font-semibold text-white underline-offset-4 hover:underline cursor-pointer"
+            className="inline-flex min-h-[44px] items-center text-left font-semibold text-white underline-offset-4 hover:underline cursor-pointer sm:min-h-0"
           >
             Next: {brief.nextMoves[0]?.label || 'Start a focus block'}
           </button>
@@ -378,9 +378,9 @@ export function HeliumCommandHead({
               type="text"
               value={input}
               onChange={(e) => setInput(e.target.value)}
-              placeholder='Ask anything — “plan my day”, “I missed today”, “am I on pace?”'
+              placeholder="Ask anything…"
               aria-label="Command Personal Assistant"
-              className="w-full min-h-[46px] rounded-2xl border border-white/18 bg-black/22 px-4 pr-20 text-sm text-white placeholder:text-white/55 focus:border-white/45 focus:outline-none shadow-inner"
+              className="w-full min-h-[52px] rounded-2xl border border-white/18 bg-black/22 px-4 pr-28 text-sm sm:min-h-[46px] sm:pr-20 text-white placeholder:text-white/55 focus:border-white/45 focus:outline-none shadow-inner"
             />
             <div className="absolute right-2 flex items-center gap-1">
               {ttsSupported && (
@@ -433,12 +433,12 @@ export function HeliumCommandHead({
         </form>
 
         {/* One-Click Autonomous Action Chips */}
-        <div className="pr-scroll-x flex items-center gap-2 pb-0.5">
+        <div className="grid grid-cols-1 gap-2 pb-0.5 min-[360px]:grid-cols-2 min-[520px]:flex min-[520px]:items-center min-[520px]:overflow-x-auto min-[520px]:pr-scroll-x">
           <button
             type="button"
             disabled={busy}
             onClick={() => void runPrompt('Plan my day and preview any changes before applying them.', 'autopilot')}
-            className="pr-hero-card-btn shrink-0 inline-flex min-h-[34px] items-center gap-1.5 px-3.5 text-xs font-semibold cursor-pointer whitespace-nowrap"
+            className="pr-hero-card-btn inline-flex min-h-[44px] w-full min-[360px]:col-span-2 min-[520px]:col-span-1 items-center gap-1.5 px-3.5 text-left text-xs font-semibold cursor-pointer min-[520px]:w-auto min-[520px]:shrink-0 min-[520px]:whitespace-nowrap"
           >
             <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
             <span>Plan my day — preview changes</span>
@@ -447,7 +447,7 @@ export function HeliumCommandHead({
             type="button"
             disabled={busy}
             onClick={() => void runPrompt('Where am I right now and am I going on pace?', 'status')}
-            className="pr-hero-card-btn-subtle shrink-0 inline-flex min-h-[34px] items-center gap-1.5 px-3.5 text-xs font-medium cursor-pointer whitespace-nowrap"
+            className="pr-hero-card-btn-subtle inline-flex min-h-[44px] w-full items-center gap-1.5 px-3.5 text-left text-xs font-medium cursor-pointer min-[520px]:w-auto min-[520px]:shrink-0 min-[520px]:whitespace-nowrap"
           >
             <Compass className="h-3.5 w-3.5" aria-hidden="true" />
             <span>Check my pace</span>
@@ -456,7 +456,7 @@ export function HeliumCommandHead({
             type="button"
             disabled={busy}
             onClick={() => void runPrompt('Move my missed work to off days and preview the moves before applying them.', 'rebalance')}
-            className="pr-hero-card-btn-subtle shrink-0 inline-flex min-h-[34px] items-center gap-1.5 px-3.5 text-xs font-medium cursor-pointer whitespace-nowrap"
+            className="pr-hero-card-btn-subtle inline-flex min-h-[44px] w-full items-center gap-1.5 px-3.5 text-left text-xs font-medium cursor-pointer min-[520px]:w-auto min-[520px]:shrink-0 min-[520px]:whitespace-nowrap"
           >
             <CalendarClock className="h-3.5 w-3.5" aria-hidden="true" />
             <span>Move missed work to off days — preview first</span>

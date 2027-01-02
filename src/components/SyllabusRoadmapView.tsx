@@ -347,7 +347,7 @@ export function SyllabusRoadmapView() {
   const targetSecondaryPct = 100 - targetMainPct;
 
   return (
-    <div className="space-y-7 animate-soft-in">
+    <div className="space-y-5 animate-soft-in sm:space-y-7">
       <section className="flex flex-col gap-3.5 lg:flex-row lg:items-end lg:justify-between">
         <div>
           <h1 className="pr-heading text-[28px] font-semibold tracking-[-0.025em] text-ink sm:text-[34px]">
@@ -793,6 +793,7 @@ export function SyllabusRoadmapView() {
               />
               <input
                 type="number"
+                inputMode="decimal"
                 step="0.5"
                 min="0"
                 value={newWeekHours}
@@ -802,6 +803,7 @@ export function SyllabusRoadmapView() {
               />
               <input
                 type="number"
+                inputMode="decimal"
                 min="0"
                 value={newWeekHabitTarget}
                 onChange={(e) => setNewWeekHabitTarget(e.target.value)}
@@ -873,7 +875,7 @@ export function SyllabusRoadmapView() {
                     type="button"
                     onClick={() => deleteWeeklyPlan(wk.id)}
                     aria-label={`Remove ${wk.label}`}
-                    className="opacity-40 hover:opacity-100 hover:text-alert p-1 cursor-pointer transition-opacity shrink-0"
+                    className="pr-touch-visible opacity-40 hover:opacity-100 hover:text-alert p-1 cursor-pointer transition-opacity shrink-0"
                   >
                     <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
                   </button>
@@ -987,6 +989,7 @@ export function SyllabusRoadmapView() {
             </select>
             <input
               type="number"
+              inputMode="decimal"
               min="1"
               placeholder="Total units"
               value={newTotalUnits}
@@ -995,6 +998,7 @@ export function SyllabusRoadmapView() {
             />
             <input
               type="number"
+              inputMode="decimal"
               step="0.5"
               min="0"
               placeholder="Planned hrs"

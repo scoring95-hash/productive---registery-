@@ -8,6 +8,7 @@ import { AlertTriangle } from 'lucide-react';
 import { NavTab } from './types/study';
 import { StudyProvider, useStudy } from './context/StudyContext';
 import { SidebarNav, TopBar } from './components/TopBar';
+import { ScrollFreshness } from './components/ScrollFreshness';
 import { OverviewView } from './components/OverviewView';
 import { Toast } from './components/Toast';
 import { AppLockGate } from './components/AppLockGate';
@@ -276,7 +277,8 @@ function StudyShell() {
   }
 
   return (
-    <div className="flex min-h-screen text-ink transition-colors duration-150">
+    <div className="flex min-h-dvh text-ink transition-colors duration-150">
+      <ScrollFreshness />
       <a href="#main-content" className="pr-skip-link">
         Skip to main content
       </a>
@@ -343,7 +345,7 @@ function StudyShell() {
         <main
           id="main-content"
           tabIndex={-1}
-          className="mx-auto w-full max-w-[1360px] flex-1 px-4 pb-28 pt-5 sm:px-8 sm:pt-8 lg:px-11 lg:pb-20"
+          className="mx-auto w-full max-w-[1360px] flex-1 px-4 pb-8 pt-5 sm:px-8 sm:pt-8 lg:px-11 lg:pb-20"
         >
           <Suspense fallback={<ViewLoading />}>
             {activeTab === 'overview' && <OverviewView />}

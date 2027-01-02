@@ -306,11 +306,11 @@ export function TodayView() {
   const doneDateTasksCount = dateTasks.filter((t) => t.done || t.isRest).length;
 
   return (
-    <div className="space-y-7 animate-soft-in">
+    <div className="space-y-5 animate-soft-in sm:space-y-7">
       {/* Status Header */}
       <section className="flex flex-col gap-3.5 md:flex-row md:items-end md:justify-between">
         <div>
-          <div className="mt-0.5 flex flex-wrap items-center gap-3">
+          <div className="mt-0.5 flex flex-col items-start gap-2 min-[430px]:flex-row min-[430px]:flex-wrap min-[430px]:items-center min-[430px]:gap-3">
             <h1 className="pr-heading text-[28px] font-semibold tracking-[-0.025em] text-ink sm:text-[34px]">
               {selectedDate === todayKey ? 'Today’s Desk' : formatReadableDate(selectedDate)}
             </h1>
@@ -420,7 +420,7 @@ export function TodayView() {
             </button>
 
             {optionsOpen && (
-              <div className="absolute left-0 top-full z-20 mt-2 w-60 rounded-2xl border border-line bg-surface p-2 shadow-lg animate-soft-in md:left-auto md:right-0">
+              <div className="absolute right-0 top-full z-20 mt-2 max-h-[min(18rem,60dvh)] w-[min(15rem,calc(100vw-2rem))] overflow-y-auto rounded-2xl border border-line bg-surface p-2 shadow-lg animate-soft-in">
                 {features.showBudgetBar && (
                   <button
                     type="button"
@@ -585,7 +585,7 @@ export function TodayView() {
         }`}
       >
         {/* Left Panel: Weekly Reset + Daily Execution Blocks + 14-Day Heatmap */}
-        <section className="pr-panel p-5 space-y-4 sm:p-6">
+        <section className="pr-panel p-4 space-y-4 sm:p-6">
           {showSundayMode && (
             <div className="rounded-2xl bg-boards-soft/75 p-4 space-y-3">
               <div className="flex flex-wrap items-baseline justify-between gap-2">
@@ -1075,7 +1075,7 @@ export function TodayView() {
                   )}
 
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex items-center gap-2.5">
+                    <div className="flex min-w-0 flex-1 items-center gap-1.5 sm:gap-2.5">
                       <button
                         type="button"
                         onClick={() =>
@@ -1088,17 +1088,21 @@ export function TodayView() {
                           })
                         }
                         aria-label={`Mark ${meta.title} ${block.completed ? 'incomplete' : 'complete'}`}
-                        className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full border transition-colors cursor-pointer ${
-                          meta.isRecovery
-                            ? block.completed
-                              ? 'border-recovery bg-recovery text-recovery-ink'
-                              : 'border-recovery/70 bg-surface hover:bg-recovery-soft'
-                            : block.completed
-                              ? 'border-primary bg-primary text-primary-ink'
-                              : 'border-line-strong bg-surface hover:border-primary'
-                        }`}
+                        className="flex h-[44px] w-[44px] shrink-0 items-center justify-center rounded-full cursor-pointer sm:h-8 sm:w-8"
                       >
-                        {block.completed && <Check className="h-3 w-3" strokeWidth={3} />}
+                        <span
+                          className={`flex h-6 w-6 items-center justify-center rounded-full border transition-colors sm:h-5 sm:w-5 ${
+                            meta.isRecovery
+                              ? block.completed
+                                ? 'border-recovery bg-recovery text-recovery-ink'
+                                : 'border-recovery/70 bg-surface hover:bg-recovery-soft'
+                              : block.completed
+                                ? 'border-primary bg-primary text-primary-ink'
+                                : 'border-line-strong bg-surface hover:border-primary'
+                          }`}
+                        >
+                          {block.completed && <Check className="h-3 w-3" strokeWidth={3} />}
+                        </span>
                       </button>
 
                       <div className="min-w-0">
@@ -1113,9 +1117,9 @@ export function TodayView() {
                               aria-hidden="true"
                             />
                           )}
-                          <span className="truncate">{meta.title}</span>
+                          <span className="min-w-0 break-words leading-snug sm:truncate">{meta.title}</span>
                         </h3>
-                        <p className="mt-0.5 text-xs text-ink-muted truncate">
+                        <p className="mt-0.5 text-xs leading-relaxed text-ink-muted sm:truncate">
                           {meta.peosLabel} ·{' '}
                           <span className="font-mono tabular-nums">
                             {formatMinutesAsClock(targetMin)}
@@ -1318,7 +1322,7 @@ export function TodayView() {
           <div className="flex flex-col gap-5">
             {/* Session & Practice Desk */}
             {features.showSessionDesk && (
-              <section className="pr-panel p-5 space-y-3.5 sm:p-6">
+              <section className="pr-panel p-4 space-y-3.5 sm:p-6">
                 <div className="flex flex-wrap items-center justify-between gap-2 pb-0.5">
                   <div className="flex flex-wrap items-baseline gap-2">
                     <h2 className="pr-heading-sm text-[15px] font-semibold tracking-[-0.015em] text-ink">
@@ -1551,7 +1555,7 @@ export function TodayView() {
 
             {/* Customizable Daily Limit Trackers */}
             {features.showTechBudget && (
-              <section className="pr-panel p-5 space-y-3.5 sm:p-6">
+              <section className="pr-panel p-4 space-y-3.5 sm:p-6">
                 <div className="flex flex-wrap items-center justify-between gap-2 pb-0.5">
                   <div className="flex flex-wrap items-baseline gap-2">
                     <h2 className="pr-heading-sm text-[15px] font-semibold tracking-[-0.015em] text-ink">

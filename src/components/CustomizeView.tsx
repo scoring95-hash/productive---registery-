@@ -200,7 +200,7 @@ function StringListEditor({
               type="button"
               onClick={() => onRemove(item)}
               aria-label={`Remove ${item}`}
-              className="inline-flex h-5 w-5 items-center justify-center rounded-full text-ink-muted transition-colors hover:bg-surface-muted hover:text-alert cursor-pointer"
+              className="inline-flex h-[44px] w-[44px] -my-2 -mr-2 shrink-0 items-center justify-center rounded-full text-ink-muted transition-colors hover:bg-surface-muted hover:text-alert cursor-pointer"
             >
               ×
             </button>
@@ -488,7 +488,7 @@ export function CustomizeView() {
   };
 
   return (
-    <div className="space-y-7 animate-soft-in">
+    <div className="space-y-5 animate-soft-in sm:space-y-7">
       {/* Header + Quick Section Filter */}
       <section className="space-y-4">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
@@ -1996,7 +1996,7 @@ export function CustomizeView() {
                 </div>
 
                 {/* Desktop Table Layout */}
-                <div className="pr-card hidden max-h-[420px] overflow-y-auto overflow-x-auto md:block">
+                <div className="pr-dense-controls pr-card hidden max-h-[60dvh] overflow-y-auto overflow-x-auto md:block lg:max-h-[420px]">
                   <table className="w-full min-w-[680px] border-collapse text-left text-xs">
                     <thead className="sticky top-0 bg-surface-muted text-xs font-medium text-ink-muted">
                       <tr>

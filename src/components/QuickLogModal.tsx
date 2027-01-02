@@ -131,7 +131,7 @@ export function QuickLogModal() {
     >
       <div className="pr-panel animate-soft-in shadow-xl overflow-hidden">
         <div className="mx-auto mt-2.5 h-1.5 w-10 rounded-full bg-line-strong sm:hidden" aria-hidden="true" />
-        <div className="flex items-center justify-between border-b border-line px-4 py-3 sm:px-5 sm:py-3.5">
+        <div className="pr-modal-header flex items-center justify-between gap-2 border-b border-line px-4 py-3 sm:px-5 sm:py-3.5">
           <div className="pr-card flex items-center gap-1 bg-surface-muted p-1">
             <button
               type="button"
@@ -318,7 +318,7 @@ export function QuickLogModal() {
               </div>
             </div>
 
-            <div className="flex items-center justify-end gap-2 pt-2">
+            <div className="pr-modal-actions flex items-center justify-end gap-2 pt-2">
               <button
                 type="button"
                 onClick={() => setQuickLogOpen(false)}
@@ -414,7 +414,7 @@ export function QuickLogModal() {
               />
             </label>
 
-            <div className="flex items-center justify-end gap-2 pt-2">
+            <div className="pr-modal-actions flex items-center justify-end gap-2 pt-2">
               <button
                 type="button"
                 onClick={() => setQuickLogOpen(false)}

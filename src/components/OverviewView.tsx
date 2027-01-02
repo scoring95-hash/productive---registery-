@@ -967,7 +967,7 @@ export function OverviewView() {
   };
 
   return (
-    <div className="space-y-6 animate-soft-in">
+    <div className="space-y-5 animate-soft-in sm:space-y-6">
       {/* Helium — Complete 3D Autonomous Command Head */}
       <HeliumCommandHead
         onOpenAiEngines={() => {
@@ -1173,7 +1173,7 @@ export function OverviewView() {
                     <div
                       role="menu"
                       aria-label="Choose a starter track"
-                      className="pr-panel absolute left-0 top-full z-30 mt-2 max-h-72 w-64 overflow-y-auto p-2 shadow-xl animate-soft-in"
+                      className="pr-panel absolute right-0 top-full z-30 mt-2 max-h-[min(18rem,60dvh)] w-[min(16rem,calc(100vw-2rem))] overflow-y-auto p-2 shadow-xl animate-soft-in sm:left-0 sm:right-auto"
                     >
                       {groupedBlueprints.map(([category, items]) => (
                         <div key={category} className="py-1 first:pt-0 last:pb-0">
@@ -1285,16 +1285,16 @@ export function OverviewView() {
           <span className="pr-kpi-value mt-2.5 block text-[34px] font-semibold leading-none tracking-[-0.03em] tabular-nums sm:text-[38px]">
             {activeSummary.doneLabel}
           </span>
-          <p className="pr-kpi-detail mt-3 truncate text-xs font-medium">
+          <p className="pr-kpi-detail mt-3 text-xs font-medium leading-relaxed">
             ↗ {activeSummary.doneSub}
           </p>
         </button>
 
-        <div className="pr-panel grid grid-cols-1 divide-y divide-line/65 sm:grid-cols-3 sm:divide-x sm:divide-y-0 lg:col-span-3">
+        <div className="pr-panel grid grid-cols-3 divide-x divide-line/65 lg:col-span-3">
           <button
             type="button"
             onClick={activeSummary.chartAction}
-            className="flex flex-col justify-between px-5 py-4 text-left transition-colors hover:bg-surface-muted/40 first:rounded-t-[var(--radius-panel)] sm:first:rounded-l-[var(--radius-panel)] sm:first:rounded-tr-none cursor-pointer sm:px-6 sm:py-5"
+            className="flex flex-col justify-between px-3 py-4 text-left transition-colors hover:bg-surface-muted/40 first:rounded-l-[var(--radius-panel)] cursor-pointer sm:px-6 sm:py-5"
           >
             <span className="block text-xs font-medium text-ink-muted">
               Remaining
@@ -1302,7 +1302,7 @@ export function OverviewView() {
             <span className="mt-2.5 block text-2xl font-semibold leading-none tracking-[-0.025em] tabular-nums text-ink sm:text-[32px]">
               {activeSummary.remLabel}
             </span>
-            <p className="mt-3 truncate text-[11px] font-medium text-ink-secondary sm:text-xs">
+            <p className="mt-3 text-[11px] font-medium leading-snug text-ink-secondary sm:text-xs">
               {activeSummary.remSub}
             </p>
           </button>
@@ -1313,7 +1313,7 @@ export function OverviewView() {
               setSelectedDate(todayKey);
               setActiveTab('today');
             }}
-            className="flex flex-col justify-between px-5 py-5 text-left transition-colors hover:bg-surface-muted/35 cursor-pointer sm:px-6 sm:py-6"
+            className="flex flex-col justify-between px-3 py-4 text-left transition-colors hover:bg-surface-muted/35 cursor-pointer sm:px-6 sm:py-6"
           >
             <span className="block text-xs font-medium text-ink-muted">
               Focus Streak
@@ -1321,7 +1321,7 @@ export function OverviewView() {
             <span className="mt-2.5 block text-2xl font-semibold leading-none tracking-[-0.025em] tabular-nums text-ink sm:text-[32px]">
               {streak} <span className="text-base font-medium text-ink-muted">{streak === 1 ? 'day' : 'days'}</span>
             </span>
-            <p className="mt-3 truncate text-[11px] font-medium text-ink-secondary sm:text-xs">
+            <p className="mt-3 text-[11px] font-medium leading-snug text-ink-secondary sm:text-xs">
               {last14Hit}/14 days hit recently
             </p>
           </button>
@@ -1329,7 +1329,7 @@ export function OverviewView() {
           <button
             type="button"
             onClick={() => setActiveTab('tests')}
-            className="flex flex-col justify-between px-5 py-5 text-left transition-colors hover:bg-surface-muted/35 last:rounded-b-[var(--radius-panel)] sm:last:rounded-r-[var(--radius-panel)] sm:last:rounded-bl-none cursor-pointer sm:px-6 sm:py-6"
+            className="flex flex-col justify-between px-3 py-4 text-left transition-colors hover:bg-surface-muted/35 last:rounded-r-[var(--radius-panel)] cursor-pointer sm:px-6 sm:py-6"
           >
             <span className="block text-xs font-medium text-ink-muted">
               Open Reviews
@@ -1337,7 +1337,7 @@ export function OverviewView() {
             <span className="mt-2.5 block text-2xl font-semibold leading-none tracking-[-0.025em] tabular-nums text-ink sm:text-[32px]">
               {openErrorsCount}
             </span>
-            <p className="mt-3 truncate text-[11px] font-medium text-ink-secondary sm:text-xs">
+            <p className="mt-3 text-[11px] font-medium leading-snug text-ink-secondary sm:text-xs">
               {nextTest
                 ? `Next ${ws.milestoneLabel}: ${nextTest.days === 0 ? 'Today' : `${nextTest.days}d`}`
                 : `${ws.errorLogTitle}`}
@@ -1446,7 +1446,7 @@ export function OverviewView() {
       {lastCatchUp && (
         <section
           aria-label="AI Catch-Up and Pace Check"
-          className="pr-panel p-5 sm:p-6 space-y-4"
+          className="pr-panel p-4 sm:p-6 space-y-4"
         >
           <div className="flex flex-wrap items-start justify-between gap-3 border-b border-line pb-3.5">
             <div className="space-y-1">
@@ -1641,7 +1641,7 @@ export function OverviewView() {
               </div>
 
               {/* Stacked Rounded Bars with hairline guide grid (horizontally scrollable on narrow screens) */}
-              <div className="relative flex-1 h-full">
+              <div className="relative min-w-0 flex-1 h-full">
                 {/* Quiet horizontal hairline reference grid */}
                 <div
                   aria-hidden="true"
@@ -1669,6 +1669,13 @@ export function OverviewView() {
                         onFocus={() => setHoveredKey(bar.key)}
                         onBlur={() => setHoveredKey(null)}
                         onClick={() => {
+                          if (
+                            hoveredKey !== bar.key &&
+                            window.matchMedia('(hover: none)').matches
+                          ) {
+                            setHoveredKey(bar.key);
+                            return;
+                          }
                           if (timeframe === 'week') {
                             setSelectedDate(bar.key);
                             setActiveTab('today');
@@ -1678,7 +1685,7 @@ export function OverviewView() {
                             setActiveTab('syllabus');
                           }
                         }}
-                        className="group flex flex-1 min-w-[36px] max-w-[54px] flex-col items-center justify-end gap-2 h-full cursor-pointer"
+                        className="group flex flex-1 min-w-[44px] max-w-[54px] flex-col items-center justify-end gap-2 h-full cursor-pointer"
                         aria-label={`${bar.hint || bar.label}: ${fmtVal(bar.done, bar.unit)} done, ${fmtVal(bar.remaining, bar.unit)} remaining`}
                       >
                         <div className="relative flex w-full flex-col justify-end h-[188px]">
@@ -1846,7 +1853,7 @@ export function OverviewView() {
           }`}
         >
           {budgetPlan && (
-            <article className="pr-panel p-5 sm:p-6 space-y-3.5">
+            <article className="pr-panel p-4 sm:p-6 space-y-3.5">
               <div className="flex items-start justify-between gap-3">
                 <div>
                   <h2 className="pr-heading-sm text-base font-bold text-ink">
@@ -1913,7 +1920,7 @@ export function OverviewView() {
           )}
 
           {habitStats && (
-            <article className="pr-panel p-5 sm:p-6 space-y-3.5">
+            <article className="pr-panel p-4 sm:p-6 space-y-3.5">
               <div className="flex items-start justify-between gap-3">
                 <div>
                   <h2 className="pr-heading-sm text-base font-bold text-ink">
@@ -2015,13 +2022,13 @@ export function OverviewView() {
       )}
 
       {editingPlanBudget && (
-        <section aria-label="Edit plan settings" className="pr-panel p-5 sm:p-6">
+        <section aria-label="Edit plan settings" className="pr-panel p-4 sm:p-6">
           <PlanMetaBudgetPanel compact onDone={() => setEditingPlanBudget(false)} />
         </section>
       )}
 
       {/* Row 2.5: Daily / Weekly / Monthly Goals Tracker */}
-      <section aria-label="Goals tracker" className="pr-panel p-5 sm:p-6 space-y-4">
+      <section aria-label="Goals tracker" className="pr-panel p-4 sm:p-6 space-y-4">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <div>
             <h2 className="pr-heading-sm text-base font-bold text-ink">
@@ -2107,7 +2114,7 @@ export function OverviewView() {
             value={newGoalTitle}
             onChange={(e) => setNewGoalTitle(e.target.value)}
             placeholder={`Add a ${goalHorizon} goal…`}
-            className="pr-control flex-1 px-3.5 py-2 text-xs text-ink placeholder:text-ink-muted"
+            className="pr-control min-w-0 flex-1 px-3.5 py-2 text-xs text-ink placeholder:text-ink-muted"
           />
           <button
             type="submit"
@@ -2175,7 +2182,7 @@ export function OverviewView() {
                       {goal.done && <Check className="h-3 w-3" strokeWidth={3} />}
                     </span>
                     <span
-                      className={`truncate font-medium ${
+                      className={`min-w-0 break-words font-medium leading-snug sm:truncate ${
                         goal.done ? 'line-through text-ink-muted' : 'text-ink'
                       }`}
                     >
@@ -2235,7 +2242,7 @@ export function OverviewView() {
       </section>
 
       {/* Row 3: Clean Remaining Items List */}
-      <section className="pr-panel p-5 sm:p-6">
+      <section className="pr-panel p-4 sm:p-6">
         <div className="flex items-center justify-between gap-2 pb-3 border-b border-line">
           <div className="flex flex-wrap items-baseline gap-2">
             <h2 className="pr-heading-sm text-base font-bold text-ink">
@@ -2289,8 +2296,8 @@ export function OverviewView() {
               {remainingRows.map((row) => (
                 <li key={row.id} className="flex items-center justify-between gap-3 py-3">
                   <div className="min-w-0 flex-1">
-                    <p className="truncate text-sm font-semibold text-ink">{row.title}</p>
-                    <p className="mt-0.5 truncate text-xs text-ink-muted tabular-nums">
+                    <p className="break-words text-sm font-semibold leading-snug text-ink">{row.title}</p>
+                    <p className="mt-0.5 flex flex-wrap gap-x-1 text-xs leading-relaxed text-ink-muted tabular-nums">
                       <span>{row.category}</span>
                       <span aria-hidden="true"> · </span>
                       <span className="font-mono">{row.progress}</span>
