@@ -563,8 +563,7 @@ export function getGeminiStatusMeta(status = getGeminiHeliumStatus()): {
         label: 'Personal Assistant · Local fallback',
         shortLabel: 'Local fallback',
         tone: 'warning',
-        detail:
-          'Server AI is the default when configured; until then the Assistant answers locally. Optionally add your own Gemini/API key in Assistant → Setup.',
+        detail: 'Server AI is the default when configured.',
       };
   }
 }

@@ -3589,7 +3589,7 @@ dialog.pr-dialog::backdrop,.pr-mobile-drawer-backdrop{background:rgba(8,12,20,.3
    keeps the bottom-right card. */
 .pr-toast-mobile-offset{
   top:auto!important;
-  bottom:calc(var(--pr-mobile-dock-clearance,6.75rem) + .75rem)!important;
+  bottom:calc(var(--pr-mobile-dock-clearance,6.75rem) + 9.5rem)!important;
 }
 @media (min-width:1024px){
   .pr-toast-mobile-offset{bottom:1.5rem!important}
