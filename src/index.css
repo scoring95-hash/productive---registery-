@@ -3051,3 +3051,18 @@ main :where(textarea) {
 .pr-habit-sticky-day-selected {
   background-image: linear-gradient(var(--accent-primary-soft), var(--accent-primary-soft));
 }
+
+/* Apple-widget style sidebar theme picker */
+.pr-theme-widget{margin:2px 2px 8px;padding:12px;border:1px solid color-mix(in srgb,var(--color-line) 72%,transparent);border-radius:22px;background:linear-gradient(145deg,color-mix(in srgb,var(--color-surface) 88%,transparent),color-mix(in srgb,var(--color-surface-muted) 72%,transparent));box-shadow:0 10px 28px rgba(20,24,32,.08),inset 0 1px 0 rgba(255,255,255,.55);backdrop-filter:blur(18px) saturate(1.25)}
+.pr-theme-widget__icon{display:grid;place-items:center;width:28px;height:28px;border-radius:10px;color:var(--color-primary-ink);background:var(--color-primary);box-shadow:0 5px 14px rgba(20,24,32,.18)}
+.pr-theme-widget__mode{padding:4px 8px;border-radius:999px;background:color-mix(in srgb,var(--color-surface-muted) 82%,transparent);font-size:10px;font-weight:650;color:var(--color-ink-muted)}
+.pr-theme-tile{position:relative;min-height:52px;padding:7px;border:1px solid;border-radius:16px;cursor:pointer;overflow:hidden;box-shadow:inset 0 1px 0 rgba(255,255,255,.65),0 4px 12px rgba(20,24,32,.07);transition:transform .18s ease,box-shadow .18s ease}
+.pr-theme-tile:hover{transform:translateY(-1px) scale(1.02)}
+.pr-theme-tile:active{transform:scale(.97)}
+.pr-theme-tile:focus-visible{outline:3px solid color-mix(in srgb,var(--color-primary) 45%,transparent);outline-offset:2px}
+.pr-theme-tile.is-active{box-shadow:0 0 0 2px var(--color-surface),0 0 0 4px var(--color-primary),0 8px 18px rgba(20,24,32,.14)}
+.pr-theme-tile__hero{display:block;height:20px;border-radius:9px}
+.pr-theme-tile__line{display:block;width:72%;height:4px;margin-top:6px;border-radius:999px;opacity:.9}
+.pr-theme-tile__line.is-short{width:42%;margin-top:4px}
+.pr-theme-tile__check{position:absolute;top:5px;right:5px;display:grid;place-items:center;width:18px;height:18px;border-radius:50%;color:var(--color-primary-ink);background:var(--color-primary);box-shadow:0 3px 9px rgba(0,0,0,.2)}
+@media (prefers-reduced-motion:reduce){.pr-theme-tile{transition:none}.pr-theme-tile:hover{transform:none}}
