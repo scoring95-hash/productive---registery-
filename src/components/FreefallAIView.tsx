@@ -114,7 +114,7 @@ export function FreefallAIView() {
   ];
 
   return (
-    <div className="pr-ai-hub space-y-5 animate-soft-in sm:space-y-6">
+    <div className="pr-ios-ai-hub pr-ai-hub space-y-5 animate-soft-in sm:space-y-6">
       <div className="space-y-4">
         <div className="pr-ai-hub-header flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
           <div className="flex items-start gap-3 min-w-0">
@@ -182,6 +182,7 @@ export function FreefallAIView() {
                   type="button"
                   role="tab"
                   aria-selected={active}
+                  data-active={active ? 'true' : undefined}
                   aria-controls={`assistant-panel-${id}`}
                   tabIndex={active ? 0 : -1}
                   onClick={() => setMode(id)}

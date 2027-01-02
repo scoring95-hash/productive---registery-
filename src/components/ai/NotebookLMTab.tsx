@@ -1112,7 +1112,7 @@ export function NotebookLMTab({
   }, [nbResult, state.chapters]);
 
   return (
-    <section className="space-y-4">
+    <section className="pr-ios-notebook space-y-4">
       {/* Mode Switcher */}
       <div className="pr-panel p-3.5 flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-1.5">
@@ -1166,7 +1166,7 @@ export function NotebookLMTab({
       {viewMode === 'studio' ? (
         <div className="grid min-w-0 grid-cols-1 gap-4 lg:grid-cols-12">
           {/* Mobile pane switcher */}
-          <div className="grid grid-cols-3 gap-1 rounded-xl border border-line bg-surface p-1 lg:hidden">
+          <div className="pr-ios-notebook-panes grid grid-cols-3 gap-1 rounded-xl border border-line bg-surface p-1 lg:hidden">
             {(
               [
                 { id: 'sources', label: `Sources (${allSources.length})` },

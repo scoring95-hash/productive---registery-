@@ -70,7 +70,7 @@ const CommandPalette = lazy(() =>
 
 function ViewLoading() {
   return (
-    <div aria-busy="true" aria-label="Loading" className="space-y-4">
+    <div aria-busy="true" aria-label="Loading" className="pr-ios-loading space-y-4">
       <div className="pr-panel h-28 animate-pulse bg-surface-muted/60" />
       <div className="pr-panel h-44 animate-pulse bg-surface-muted/40" />
       <span className="sr-only">Loading…</span>
@@ -401,7 +401,7 @@ function StudyShell() {
         <main
           id="main-content"
           tabIndex={-1}
-          className="mx-auto w-full max-w-[1360px] flex-1 px-4 pb-28 pt-4 sm:px-8 sm:pt-7 lg:px-11 lg:pb-20"
+          className="pr-ios-main mx-auto w-full max-w-[1360px] flex-1 px-4 pb-28 pt-4 sm:px-8 sm:pt-7 lg:px-11 lg:pb-20"
         >
           <Suspense fallback={<ViewLoading />}>
             {activeTab === 'overview' && <OverviewView />}

@@ -123,7 +123,7 @@ export function SidebarNav() {
   return (
     <aside
       aria-label="Workspace navigation"
-      className="pr-sidebar hidden lg:flex lg:w-[248px] lg:shrink-0 lg:flex-col lg:justify-between gap-5 sticky top-0 h-dvh overflow-y-auto overscroll-contain pr-scroll-subtle border-r border-line/75 bg-surface/95 px-5 py-7 backdrop-blur-xl"
+      className="pr-ios-sidebar pr-sidebar hidden lg:flex lg:w-[248px] lg:shrink-0 lg:flex-col lg:justify-between gap-5 sticky top-0 h-dvh overflow-y-auto overscroll-contain pr-scroll-subtle border-r border-line/75 bg-surface/95 px-5 py-7 backdrop-blur-xl"
     >
       <div className="pr-sidebar-top shrink-0 space-y-8">
         {/* Bespoke Monogram & Minimal Wordmark */}
@@ -594,7 +594,7 @@ export function TopBar(_props: { onOpenQuickAi?: () => void }) {
         </div>
 
         {/* Mobile & Tablet: ultra-compact single-row sticky top bar (56px) */}
-        <div className="pr-mobile-topbar flex items-center justify-between gap-2 bg-surface/85 px-4 backdrop-blur-xl lg:hidden">
+        <div className="pr-ios-topbar pr-mobile-topbar flex items-center justify-between gap-2 bg-surface/85 px-4 backdrop-blur-xl lg:hidden">
           <div className="flex min-w-0 items-center gap-1.5">
             <button
               ref={menuButtonRef}
@@ -684,7 +684,7 @@ export function TopBar(_props: { onOpenQuickAi?: () => void }) {
             role="dialog"
             aria-modal="true"
             aria-label="Workspace navigation"
-            className="pr-mobile-drawer flex h-full flex-col border-r border-line bg-surface shadow-2xl"
+            className="pr-ios-drawer pr-mobile-drawer flex h-full flex-col border-r border-line bg-surface shadow-2xl"
           >
             <div className="flex items-center justify-between gap-3 border-b border-line/70 px-4 py-3">
               <button
@@ -784,7 +784,7 @@ export function TopBar(_props: { onOpenQuickAi?: () => void }) {
                 </div>
               )}
 
-              <nav aria-label="Primary" className="mt-4 space-y-1">
+              <nav aria-label="Primary" className="pr-ios-nav-list mt-4 space-y-1">
                 {MOBILE_DRAWER_TABS.map((id) => {
                   const Icon = TAB_ICONS[id];
                   const active = activeTab === id;
@@ -830,7 +830,7 @@ export function TopBar(_props: { onOpenQuickAi?: () => void }) {
                 })}
               </nav>
 
-              <div className="mt-5 space-y-1 border-t border-line/70 pt-4">
+              <div className="pr-ios-nav-utility mt-5 space-y-1 border-t border-line/70 pt-4">
                 <button
                   type="button"
                   onClick={() => {

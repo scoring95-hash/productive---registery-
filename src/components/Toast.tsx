@@ -74,7 +74,7 @@ export function Toast() {
       onBlur={resumeAutoDismiss}
     >
       <div
-        className={`flex items-center justify-between gap-3 rounded-2xl border px-4 py-3 text-[13px] font-medium shadow-2xl backdrop-blur-xl ${toneStyle}`}
+        className={`pr-ios-toast flex items-center justify-between gap-3 rounded-2xl border px-4 py-3 text-[13px] font-medium shadow-2xl backdrop-blur-xl ${toneStyle}`}
       >
         <span className="flex min-w-0 items-center gap-2.5 leading-snug">
           <span

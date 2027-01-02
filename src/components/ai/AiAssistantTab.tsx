@@ -1013,7 +1013,7 @@ export function AiAssistantTab({
 
       {/* Center: Conversation Stage */}
       <div
-        className={`pr-assistant-stage pr-short-panel pr-panel order-1 flex min-h-[min(620px,calc(100dvh-180px))] min-w-0 flex-col p-4 sm:min-h-[580px] sm:p-6 lg:order-none ${
+        className={`pr-ios-assistant-stage pr-assistant-stage pr-short-panel pr-panel order-1 flex min-h-[min(620px,calc(100dvh-180px))] min-w-0 flex-col p-4 sm:min-h-[580px] sm:p-6 lg:order-none ${
           activeArtifact ? 'lg:col-span-5' : 'lg:col-span-9'
         }`}
       >
@@ -1176,7 +1176,7 @@ export function AiAssistantTab({
             if (message.role === 'user') {
               return (
                 <div key={message.id} className="flex justify-end">
-                  <div className="max-w-[88%] rounded-2xl rounded-br-sm bg-primary px-3.5 py-2.5 text-sm leading-relaxed text-primary-ink sm:max-w-[78%]">
+                  <div className="pr-ios-message-user max-w-[88%] rounded-2xl rounded-br-sm bg-primary px-3.5 py-2.5 text-sm leading-relaxed text-primary-ink sm:max-w-[78%]">
                     {message.content}
                   </div>
                 </div>
@@ -1452,7 +1452,7 @@ export function AiAssistantTab({
             event.preventDefault();
             void sendMessage();
           }}
-          className="pr-assistant-composer shrink-0 border-t border-line/70 bg-surface pb-[env(safe-area-inset-bottom)] pt-3"
+          className="pr-ios-composer pr-assistant-composer shrink-0 border-t border-line/70 bg-surface pb-[env(safe-area-inset-bottom)] pt-3"
         >
           <div className="flex items-end gap-2">
             <button
@@ -1535,7 +1535,7 @@ export function AiAssistantTab({
 
       {/* Right Rail: Claude-style Artifact Inspector Drawer */}
       {activeArtifact && (
-        <aside className="pr-short-panel pr-panel order-3 flex min-h-[320px] max-h-[72dvh] flex-col p-4 lg:min-h-[420px] lg:max-h-[640px] lg:col-span-4 pr-artifact-enter">
+        <aside className="pr-ios-artifact-sheet pr-short-panel pr-panel order-3 flex min-h-[320px] max-h-[72dvh] flex-col p-4 lg:min-h-[420px] lg:max-h-[640px] lg:col-span-4 pr-artifact-enter">
           <div className="flex items-start justify-between gap-2 border-b border-line pb-3">
             <div className="min-w-0">
               <p className="text-xs font-medium text-ink-muted capitalize">
