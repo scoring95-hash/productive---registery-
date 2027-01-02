@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { ArrowDownLeft, Check, Moon, Play, Plus, Trash2, X } from 'lucide-react';
 import { useStudy } from '../context/StudyContext';
 import { getExecutionBlocks } from '../utils/storage';
+import { getDailyPlanCounts } from '../utils/planCounts';
 
 const SLOT_PRESETS = ['Morning', 'Afternoon', 'Evening', 'Review'];
 
@@ -63,12 +64,18 @@ export function TodayScheduledTasks({
   );
 
   const otherScheduledDates = useMemo(() => {
-    const map = new Map<string, { count: number; done: number }>();
+    // Rest slots are not tasks and are never counted as done, matching
+    // the shared plan counts used by Today/Overview.
+    const map = new Map<string, { count: number; done: number; rest: number }>();
     for (const t of allTasks) {
       if (t.date === selectedDate) continue;
-      const prev = map.get(t.date) ?? { count: 0, done: 0 };
-      prev.count += 1;
-      if (t.done || t.isRest) prev.done += 1;
+      const prev = map.get(t.date) ?? { count: 0, done: 0, rest: 0 };
+      if (t.isRest) {
+        prev.rest += 1;
+      } else {
+        prev.count += 1;
+        if (t.done) prev.done += 1;
+      }
       map.set(t.date, prev);
     }
     return Array.from(map.entries())
@@ -76,8 +83,9 @@ export function TodayScheduledTasks({
       .slice(0, 6);
   }, [allTasks, selectedDate]);
 
-  const doneCount = dayTasks.filter((t) => t.done || t.isRest).length;
-  const completedRealCount = dayTasks.filter((t) => t.done && !t.isRest).length;
+  const planCounts = getDailyPlanCounts(state, selectedDate);
+  const doneCount = planCounts.tasksDone;
+  const completedRealCount = planCounts.tasksDone;
   const totalHours = useMemo(() => {
     const sum = dayTasks.reduce(
       (acc, t) => (!t.isRest && typeof t.hours === 'number' ? acc + t.hours : acc),
@@ -165,7 +173,8 @@ export function TodayScheduledTasks({
               {dayTasks.length > 0 && (
                 <span className="inline-flex flex-wrap items-center gap-x-2 text-xs text-ink-muted tabular-nums">
                   <span>
-                    {doneCount}/{dayTasks.length} done
+                    {`${doneCount}/${planCounts.tasksTotal} tasks done`}
+                    {planCounts.restTasks > 0 ? ` · ${planCounts.restTasks} rest` : ''}
                     {totalHours > 0 ? ` · ${totalHours}h planned` : ''}
                   </span>
                   {completedRealCount > 0 && (
@@ -423,9 +432,11 @@ export function TodayScheduledTasks({
               onClick={() => setSelectedDate(dateKey)}
               className="pr-pill min-h-[28px] border border-line bg-surface px-2.5 py-0.5 text-[11px] font-medium text-ink-secondary hover:border-line-strong hover:text-ink transition-colors tabular-nums cursor-pointer whitespace-nowrap"
             >
-              {shortDateLabel(dateKey)}
+              {shortDateLabel(dateKey)}{' '}
               <span className="ml-1 font-mono text-[10px] text-ink-muted">
-                {meta.done}/{meta.count}
+                {meta.count > 0
+                  ? `${meta.done}/${meta.count}`
+                  : `${meta.rest} rest`}
               </span>
             </button>
           ))}

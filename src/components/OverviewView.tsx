@@ -33,8 +33,8 @@ import { PlanMetaBudgetPanel } from './PlanMetaBudgetPanel';
 import { WeeklyReviewPanel } from './WeeklyReviewPanel';
 import { ConfirmDialog } from './ConfirmDialog';
 import { loadAgentAccessStore } from '../utils/agentAccess';
+import { getDailyPlanCounts } from '../utils/planCounts';
 import {
-  computeDayTotals,
   computeStreak,
   daysBetween,
   formatMinutesAsClock,
@@ -125,6 +125,7 @@ export function OverviewView() {
     () => loadAgentAccessStore().proposals.filter((p) => p.status === 'pending').length
   );
   const trackMenuRef = useRef<HTMLDivElement | null>(null);
+  const templateChooserRef = useRef<HTMLElement | null>(null);
 
   useEffect(() => {
     const syncLinked = () =>
@@ -210,6 +211,48 @@ export function OverviewView() {
     };
   }, [trackMenuOpen]);
 
+  // "Choose a template" (e.g. from Today's Next Best Action) lands here:
+  // reveal the setup strip even if it was dismissed, open the full
+  // template menu, and scroll the chooser into view instead of dropping
+  // the user at the top of Overview.
+  useEffect(() => {
+    const openTemplateChooser = (fromEvent = false) => {
+      let requested = fromEvent;
+      try {
+        requested =
+          window.sessionStorage.getItem('pr-overview-section') ===
+          'template-chooser';
+        if (requested) window.sessionStorage.removeItem('pr-overview-section');
+      } catch {
+        // Ignore restricted storage; the event path below still works.
+      }
+      if (!requested) return;
+      setQuickStartDismissed(false);
+      setQuickStartHidden(false);
+      setQuickStartUndoVisible(false);
+      setTrackMenuOpen(true);
+      window.requestAnimationFrame(() => {
+        window.setTimeout(() => {
+          const el = templateChooserRef.current;
+          if (!el) return;
+          const reduceMotion = window.matchMedia(
+            '(prefers-reduced-motion: reduce)'
+          ).matches;
+          el.scrollIntoView({
+            behavior: reduceMotion ? 'auto' : 'smooth',
+            block: 'start',
+          });
+          el.focus({ preventScroll: true });
+        }, 60);
+      });
+    };
+    openTemplateChooser();
+    const onNavigate = () => openTemplateChooser(true);
+    window.addEventListener('pr-overview-navigate', onNavigate);
+    return () =>
+      window.removeEventListener('pr-overview-navigate', onNavigate);
+  }, []);
+
   const hasMeaningfulData =
     state.chapters.length > 0 ||
     state.errorLog.length > 0 ||
@@ -290,6 +333,12 @@ export function OverviewView() {
     () => orderedBlocks.filter((b) => !b.isRecovery),
     [orderedBlocks]
   );
+  // Same count source as Today/Easy Start/Momentum (focus blocks only,
+  // canonical study minutes, rest tasks excluded).
+  const planCounts = useMemo(
+    () => getDailyPlanCounts(state, selectedDate, activeLog),
+    [state, selectedDate, activeLog]
+  );
 
   const mvdTaskIds = useMemo(
     () => state.settings.mvdTasks.map((t) => t.id),
@@ -342,15 +391,7 @@ export function OverviewView() {
     orderedBlocks,
   ]);
 
-  // Day totals & planned hours
-  const dayTotals = useMemo(
-    () => computeDayTotals(activeLog, ws.blockTracks, orderedBlocks),
-    [activeLog, ws.blockTracks, orderedBlocks]
-  );
-  const dailyTargetHrs = useMemo(
-    () => focusBlocks.reduce((sum, b) => sum + b.targetHours, 0),
-    [focusBlocks]
-  );
+  const dailyTargetHrs = planCounts.targetMin / 60;
 
   // Weekly totals
   const weekKeys = useMemo(() => getWeekDateKeys(selectedDate), [selectedDate]);
@@ -359,8 +400,7 @@ export function OverviewView() {
     const days = weekKeys.map((key) => {
       const dt = new Date(`${key}T12:00:00`);
       const dayLabel = dt.toLocaleDateString(undefined, { weekday: 'short' });
-      const log = state.dailyLogs[key];
-      const mins = log ? computeDayTotals(log, ws.blockTracks, orderedBlocks).totalStudyMin : 0;
+      const mins = getDailyPlanCounts(state, key).doneMin;
       totalDoneMin += mins;
       const targetHrs = dt.getDay() === 0 ? Math.max(2, dailyTargetHrs * 0.5) : dailyTargetHrs;
       const doneHrs = mins / 60;
@@ -380,7 +420,7 @@ export function OverviewView() {
       targetHrs: totalTargetHrs,
       remainingHrs: Math.max(0, totalTargetHrs - totalDoneMin / 60),
     };
-  }, [weekKeys, state.dailyLogs, ws.blockTracks, orderedBlocks, dailyTargetHrs]);
+  }, [weekKeys, state, dailyTargetHrs]);
 
   // Today bar series (per focus block)
   const todayBars: BarDatum[] = useMemo(() => {
@@ -457,12 +497,12 @@ export function OverviewView() {
     const start = planMeta?.startDate;
     const end = planMeta?.endDate;
     let totalMin = 0;
-    for (const [dateKey, log] of Object.entries(state.dailyLogs)) {
+    for (const dateKey of Object.keys(state.dailyLogs)) {
       if (start && end && (dateKey < start || dateKey > end)) continue;
-      totalMin += computeDayTotals(log, ws.blockTracks, orderedBlocks).totalStudyMin;
+      totalMin += getDailyPlanCounts(state, dateKey).doneMin;
     }
     return Math.round((totalMin / 60) * 10) / 10;
-  }, [state.dailyLogs, planMeta?.startDate, planMeta?.endDate, ws.blockTracks, orderedBlocks]);
+  }, [state, planMeta?.startDate, planMeta?.endDate]);
 
   const habitStats = useMemo(() => {
     if (habits.length === 0) return null;
@@ -527,17 +567,17 @@ export function OverviewView() {
   // Active timeframe derived values
   const activeSummary = useMemo(() => {
     if (timeframe === 'today') {
-      const doneHrs = dayTotals.totalStudyMin / 60;
+      const doneHrs = planCounts.doneMin / 60;
       const remHrs = Math.max(0, dailyTargetHrs - doneHrs);
-      const pct = dailyTargetHrs > 0 ? Math.min(100, Math.round((doneHrs / dailyTargetHrs) * 100)) : 0;
+      const pct = planCounts.pct;
       return {
         title: 'Today’s Progress',
-        doneLabel: formatMinutesAsClock(dayTotals.totalStudyMin),
+        doneLabel: formatMinutesAsClock(planCounts.doneMin),
         doneSub: `${pct}% of ${fmtVal(dailyTargetHrs, 'h')} goal`,
         remLabel: fmtVal(remHrs, 'h'),
-        remSub: `${focusBlocks.filter((b) => !getBlockLog(activeLog, b.id).completed).length} blocks left`,
+        remSub: `${planCounts.focusLeft} focus block${planCounts.focusLeft === 1 ? '' : 's'} left`,
         pct,
-        ringDoneText: `${formatMinutesAsClock(dayTotals.totalStudyMin)} done`,
+        ringDoneText: `${formatMinutesAsClock(planCounts.doneMin)} done`,
         ringRemText: `${fmtVal(remHrs, 'h')} left`,
         bars: todayBars,
         chartActionLabel: 'Open Today',
@@ -587,10 +627,8 @@ export function OverviewView() {
     };
   }, [
     timeframe,
-    dayTotals.totalStudyMin,
+    planCounts,
     dailyTargetHrs,
-    focusBlocks,
-    activeLog,
     todayBars,
     weeklyData,
     roadmapStats,
@@ -738,6 +776,11 @@ export function OverviewView() {
     updateBlock,
   ]);
 
+  // True open count for the Up Next header; remainingRows is capped at 6
+  // for display, so its length alone understated the plan.
+  const remainingOpenCount =
+    timeframe === 'roadmap' ? roadmapStats.remaining : planCounts.focusLeft;
+
   const breakdownItems = useMemo(() => {
     if (timeframe === 'roadmap') {
       const total = Math.max(1, roadmapStats.total);
@@ -845,7 +888,7 @@ export function OverviewView() {
     setCatchUpBusy(true);
     setCatchUpError(null);
 
-    const todayHoursDone = Math.round((dayTotals.totalStudyMin / 60) * 10) / 10;
+    const todayHoursDone = Math.round((planCounts.doneMin / 60) * 10) / 10;
     const todayHoursTarget = Math.round(dailyTargetHrs * 10) / 10;
     const weekHoursDone = Math.round(weeklyData.doneHrs * 10) / 10;
     const weekHoursTarget = Math.round(weeklyData.targetHrs * 10) / 10;
@@ -1011,8 +1054,8 @@ export function OverviewView() {
           className="flex min-h-[44px] w-full flex-wrap items-center justify-between gap-2 rounded-2xl bg-surface-muted/60 px-4 py-3 text-left cursor-pointer"
         >
           <span className="text-xs font-semibold text-ink">
-            {pendingLinkedAi} linked-AI proposal{pendingLinkedAi === 1 ? '' : 's'} waiting for your approval
-          </span>
+            {`${pendingLinkedAi} linked-AI proposal${pendingLinkedAi === 1 ? '' : 's'} waiting for your approval`}
+          </span>{' '}
           <span className="inline-flex items-center gap-1 text-xs font-bold text-primary">
             Review in Privacy <ArrowRight className="h-4 w-4" aria-hidden="true" />
           </span>
@@ -1051,7 +1094,7 @@ export function OverviewView() {
               {ws.profileTag ? ` · ${ws.profileTag}` : ''}
             </span>
             {isRechargeToday && (
-              <span className="font-semibold text-boards">· Recharge day ○</span>
+              <span className="font-semibold text-boards">{' · Recharge day ○'}</span>
             )}
             {quickStartHidden && !quickStartUndoVisible && (
               <button
@@ -1059,7 +1102,7 @@ export function OverviewView() {
                 onClick={handleUndoQuickStart}
                 className="font-medium text-ink-secondary underline-offset-4 hover:text-ink hover:underline cursor-pointer"
               >
-                · Show setup
+                {' · Show setup'}
               </button>
             )}
             <button
@@ -1074,7 +1117,7 @@ export function OverviewView() {
               }}
               className="font-medium text-ink-secondary underline-offset-4 hover:text-ink hover:underline cursor-pointer"
             >
-              · Month files
+              {' · Month files'}
             </button>
           </p>
           {(planMeta?.monthLabel || planMeta?.goal || planMeta?.motto) && (
@@ -1189,15 +1232,18 @@ export function OverviewView() {
       {/* Calm Compact Setup Strip (removable & undoable, zero duplicate primary buttons) */}
       {!quickStartHidden && (
         <section
-          aria-label="Quick start"
-          className="pr-panel px-4 py-3.5 sm:px-5 sm:py-4"
+          ref={templateChooserRef}
+          id="template-chooser"
+          tabIndex={-1}
+          aria-label="Quick start: choose a template"
+          className="pr-panel scroll-mt-24 px-4 py-3.5 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 sm:px-5 sm:py-4"
         >
           <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between md:gap-6">
             <div className="flex flex-wrap items-center gap-x-3 gap-y-2 min-w-0">
               <span className="min-w-0">
                 <span className="block text-xs font-semibold text-ink">
                   Start with a template
-                </span>
+                </span>{' '}
                 <span className="block text-[11px] text-ink-muted">
                   Sets up subjects, focus blocks and labels. Change anything later.
                 </span>
@@ -1223,7 +1269,7 @@ export function OverviewView() {
                     onClick={() => setTrackMenuOpen((v) => !v)}
                     className="pr-pill inline-flex min-h-[44px] items-center gap-1 px-2.5 py-1 text-xs font-medium text-ink-secondary transition-colors hover:bg-surface-muted/70 hover:text-ink cursor-pointer"
                   >
-                    <span>More</span>
+                    <span>More templates</span>
                     <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
                   </button>
 
@@ -1295,11 +1341,11 @@ export function OverviewView() {
           {isFirstRun && (
             <ol className="mt-3 grid gap-2 border-t border-line/60 pt-3 text-xs text-ink-secondary sm:grid-cols-3">
               <li>
-                <span className="font-semibold text-ink">1. Pick a template</span>
+                <span className="font-semibold text-ink">1. Pick a template</span>{' '}
                 <span className="block text-ink-muted">Subjects, focus blocks and labels are set up for you.</span>
               </li>
               <li>
-                <span className="font-semibold text-ink">2. Check today&apos;s capacity</span>
+                <span className="font-semibold text-ink">2. Check today&apos;s capacity</span>{' '}
                 <span className="block text-ink-muted">
                   Then adjust sleep and planned hours so the day stays realistic.{' '}
                   <button
@@ -1312,7 +1358,7 @@ export function OverviewView() {
                 </span>
               </li>
               <li>
-                <span className="font-semibold text-ink">3. Assistant is ready</span>
+                <span className="font-semibold text-ink">3. Assistant is ready</span>{' '}
                 <span className="block text-ink-muted">
                   {activeAi.statusHint || 'Chat, plan your day, analyze videos, or run private AI.'}
                 </span>
@@ -1327,14 +1373,15 @@ export function OverviewView() {
         <button
           type="button"
           onClick={activeSummary.chartAction}
+          aria-label={`Completed ${activeSummary.doneLabel}, ${activeSummary.doneSub}. ${activeSummary.chartActionLabel}`}
           className="pr-panel hud-peos-card flex flex-col justify-between px-6 py-6 text-left cursor-pointer"
         >
           <span className="pr-kpi-label block text-xs font-medium tracking-[0.01em]">
             Completed{activePhaseCard ? ` · ${activePhaseCard.eyebrow || `Stage ${activePhaseCard.phase}`}` : ''}
-          </span>
+          </span>{' '}
           <span className="pr-kpi-value mt-2.5 block text-[34px] font-semibold leading-none tracking-[-0.03em] tabular-nums sm:text-[38px]">
             {activeSummary.doneLabel}
-          </span>
+          </span>{' '}
           <p className="pr-kpi-detail mt-3 text-xs font-medium leading-relaxed">
             ↗ {activeSummary.doneSub}
           </p>
@@ -1344,14 +1391,15 @@ export function OverviewView() {
           <button
             type="button"
             onClick={activeSummary.chartAction}
+            aria-label={`Remaining ${activeSummary.remLabel}, ${activeSummary.remSub}. ${activeSummary.chartActionLabel}`}
             className="flex flex-col justify-between px-3 py-4 text-left transition-colors hover:bg-surface-muted/40 first:rounded-l-[var(--radius-panel)] cursor-pointer sm:px-6 sm:py-5"
           >
             <span className="block text-xs font-medium text-ink-muted">
               Remaining
-            </span>
+            </span>{' '}
             <span className="mt-2.5 block text-2xl font-semibold leading-none tracking-[-0.025em] tabular-nums text-ink sm:text-[32px]">
               {activeSummary.remLabel}
-            </span>
+            </span>{' '}
             <p className="mt-3 text-[11px] font-medium leading-snug text-ink-secondary sm:text-xs">
               {activeSummary.remSub}
             </p>
@@ -1363,11 +1411,12 @@ export function OverviewView() {
               setSelectedDate(todayKey);
               setActiveTab('today');
             }}
+            aria-label={`Focus streak: ${streak} ${streak === 1 ? 'day' : 'days'}, ${last14Hit} of the last 14 days hit`}
             className="flex flex-col justify-between px-3 py-4 text-left transition-colors hover:bg-surface-muted/35 cursor-pointer sm:px-6 sm:py-6"
           >
             <span className="block text-xs font-medium text-ink-muted">
               Focus Streak
-            </span>
+            </span>{' '}
             <span className="mt-2.5 block text-2xl font-semibold leading-none tracking-[-0.025em] tabular-nums text-ink sm:text-[32px]">
               {streak} <span className="text-base font-medium text-ink-muted">{streak === 1 ? 'day' : 'days'}</span>
             </span>
@@ -1379,14 +1428,15 @@ export function OverviewView() {
           <button
             type="button"
             onClick={() => setActiveTab('tests')}
+            aria-label={`Open reviews: ${openErrorsCount}`}
             className="flex flex-col justify-between px-3 py-4 text-left transition-colors hover:bg-surface-muted/35 last:rounded-r-[var(--radius-panel)] cursor-pointer sm:px-6 sm:py-6"
           >
             <span className="block text-xs font-medium text-ink-muted">
               Open Reviews
-            </span>
+            </span>{' '}
             <span className="mt-2.5 block text-2xl font-semibold leading-none tracking-[-0.025em] tabular-nums text-ink sm:text-[32px]">
               {openErrorsCount}
-            </span>
+            </span>{' '}
             <p className="mt-3 text-[11px] font-medium leading-snug text-ink-secondary sm:text-xs">
               {nextTest
                 ? `Next ${ws.milestoneLabel}: ${nextTest.days === 0 ? 'Today' : `${nextTest.days}d`}`
@@ -1435,6 +1485,7 @@ export function OverviewView() {
               <button
                 type="button"
                 aria-pressed={phase.isActive}
+                aria-label={`${phase.eyebrow || `Stage ${phase.phase}`}${phase.isActive ? ', active' : ''}: ${phase.title}, ${phase.pct}% complete, ${phase.countText}`}
                 onClick={() => updateSettings({ activePhase: phase.phase })}
                 className="w-full text-left cursor-pointer space-y-1 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 rounded-lg"
               >
@@ -1511,12 +1562,12 @@ export function OverviewView() {
                   }`}
                 >
                   {lastCatchUp.paceLabel}
-                </span>
-                <span aria-hidden="true" className="text-ink-muted">·</span>
+                </span>{' '}
+                <span aria-hidden="true" className="text-ink-muted">·</span>{' '}
                 <span className="font-mono font-medium tabular-nums text-ink-secondary">
                   {lastCatchUp.paceScore}/100
-                </span>
-                <span aria-hidden="true" className="text-ink-muted">·</span>
+                </span>{' '}
+                <span aria-hidden="true" className="text-ink-muted">·</span>{' '}
                 <span className="text-ink-muted">
                   {new Date(lastCatchUp.generatedAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}
                   {lastCatchUp.engineLabel ? ` · ${lastCatchUp.engineLabel}` : ''}
@@ -1652,7 +1703,7 @@ export function OverviewView() {
                         aria-hidden="true"
                       />
                       Done
-                    </span>
+                    </span>{' '}
                     <span className="inline-flex items-center gap-1.5">
                       <span
                         className="h-2 w-2 rounded-full"
@@ -1859,7 +1910,7 @@ export function OverviewView() {
               <div className="absolute flex flex-col items-center justify-center text-center">
                 <span className="text-[32px] font-bold leading-none tracking-[-0.04em] tabular-nums text-ink">
                   {activeSummary.pct}<span className="text-lg font-medium text-ink-muted">%</span>
-                </span>
+                </span>{' '}
                 <span className="mt-1 text-[11px] font-medium text-ink-muted">
                   Complete
                 </span>
@@ -1870,11 +1921,11 @@ export function OverviewView() {
           <div className="space-y-2.5 border-t border-line pt-4">
             {breakdownItems.map((item) => (
               <div key={item.label} className="space-y-1">
-                <div className="flex items-center justify-between text-xs">
-                  <span className="font-medium text-ink-secondary truncate">
+                <div className="flex items-center justify-between gap-3 text-xs">
+                  <span className="min-w-0 font-medium text-ink-secondary truncate">
                     {item.label}
-                  </span>
-                  <span className="font-mono text-[11px] font-semibold tabular-nums text-ink">
+                  </span>{' '}
+                  <span className="shrink-0 font-mono text-[11px] font-semibold tabular-nums text-ink">
                     {item.count}
                     {'suffix' in item ? item.suffix : ''}
                   </span>
@@ -2007,6 +2058,7 @@ export function OverviewView() {
                         setActiveTab('today');
                       }}
                       title={`${formatReadableDate(day.key)}: ${day.done}/${habitStats.totalHabits}${day.isRest ? ' (Recharge day)' : ''}`}
+                      aria-label={`${formatReadableDate(day.key)}: ${day.done} of ${habitStats.totalHabits} habits done${day.isRest ? ', recharge day' : ''}`}
                       className={`flex min-h-[44px] flex-col items-center justify-center gap-0.5 rounded-xl py-1.5 text-[10px] transition-all cursor-pointer sm:min-h-0 ${
                         day.inGreen
                           ? 'bg-primary text-primary-ink shadow-xs'
@@ -2017,7 +2069,7 @@ export function OverviewView() {
                               : 'bg-surface-muted/45 text-ink-muted hover:bg-surface-muted hover:text-ink'
                       }`}
                     >
-                      <span className="font-medium leading-none">{day.label}</span>
+                      <span className="font-medium leading-none">{day.label}</span>{' '}
                       <span className="font-mono font-semibold tabular-nums leading-none">
                         {day.isRest && day.done === 0 ? '○' : day.done}
                       </span>
@@ -2136,7 +2188,7 @@ export function OverviewView() {
                       : 'font-medium text-ink-muted hover:text-ink'
                   }`}
                 >
-                  <span>{h.label}</span>
+                  <span>{h.label}</span>{' '}
                   <span
                     className={`font-mono text-[10px] tabular-nums ${
                       active ? 'text-ink-secondary' : 'text-ink-muted/80'
@@ -2297,10 +2349,14 @@ export function OverviewView() {
           <div className="flex flex-wrap items-baseline gap-2">
             <h2 className="pr-heading-sm text-base font-bold text-ink">
               Up Next
-            </h2>
-            {remainingRows.length > 0 && (
+            </h2>{' '}
+            {remainingOpenCount > 0 && (
               <span className="text-xs font-medium text-ink-muted tabular-nums">
-                · {remainingRows.length} open
+                {`· ${remainingOpenCount} open${
+                  remainingOpenCount > remainingRows.length
+                    ? ` · showing ${remainingRows.length}`
+                    : ''
+                }`}
               </span>
             )}
           </div>
@@ -2346,7 +2402,7 @@ export function OverviewView() {
               {remainingRows.map((row) => (
                 <li key={row.id} className="flex items-center justify-between gap-3 py-3">
                   <div className="min-w-0 flex-1">
-                    <p className="break-words text-sm font-semibold leading-snug text-ink">{row.title}</p>
+                    <p className="break-words text-sm font-semibold leading-snug text-ink">{row.title}</p>{' '}
                     <p className="mt-0.5 flex flex-wrap gap-x-1 text-xs leading-relaxed text-ink-muted tabular-nums">
                       <span>{row.category}</span>
                       <span aria-hidden="true"> · </span>

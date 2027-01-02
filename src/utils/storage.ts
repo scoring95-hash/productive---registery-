@@ -151,7 +151,69 @@ export function formatDateKey(date: Date): string {
 }
 
 export function isValidDateKey(dateKey: string): boolean {
-  return /^\d{4}-\d{2}-\d{2}$/.test(dateKey);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(dateKey)) return false;
+  const [y, m, d] = dateKey.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  return dt.getUTCFullYear() === y && dt.getUTCMonth() === m - 1 && dt.getUTCDate() === d;
+}
+
+/** Whole minutes actually elapsed — never round a session up. */
+export function timerMinutesFloor(totalSeconds: number): number {
+  if (!Number.isFinite(totalSeconds) || totalSeconds < 60) return 0;
+  return Math.floor(totalSeconds / 60);
+}
+
+export interface TimerMidnightSplit {
+  /** Date the pre-midnight segment belongs to. */
+  logDateKey: string;
+  slot: string;
+  /** Whole minutes to credit to logDateKey (floored, never inflated). */
+  minutesToLog: number;
+  /**
+   * Timer to continue with, or null when the old timer should stop at
+   * midnight (paused, stale by more than a day, or the app was not open
+   * across midnight so post-midnight time cannot be trusted).
+   */
+  nextTimer: PersistedTimerState | null;
+}
+
+/**
+ * Split a timer that started on an earlier date at local midnight.
+ * Returns null when the timer still belongs to today (or a future date).
+ * `carryAcrossMidnight` should only be true when this app session actually
+ * observed the date change; otherwise post-midnight elapsed time (e.g. a
+ * forgotten timer reopened next morning) is not credited to today.
+ */
+export function splitTimerAtMidnight(
+  timer: PersistedTimerState,
+  nowMs: number,
+  carryAcrossMidnight: boolean
+): TimerMidnightSplit | null {
+  const todayKey = formatDateKey(new Date(nowMs));
+  if (!isValidDateKey(timer.dateKey) || timer.dateKey >= todayKey) return null;
+  const [y, m, d] = timer.dateKey.split('-').map(Number);
+  const midnightMs = new Date(y, m - 1, d + 1, 0, 0, 0, 0).getTime();
+  const runningSegmentSec =
+    timer.running && timer.startedAtMs !== null
+      ? Math.max(0, Math.floor((midnightMs - timer.startedAtMs) / 1000))
+      : 0;
+  const segmentSec = Math.max(0, timer.accumulatedSec) + runningSegmentSec;
+  const minutesToLog = timerMinutesFloor(segmentSec);
+  const isNextDay = shiftDateKey(timer.dateKey, 1) === todayKey;
+  let nextTimer: PersistedTimerState | null = null;
+  if (timer.running && isNextDay && carryAcrossMidnight && nowMs >= midnightMs) {
+    nextTimer = {
+      dateKey: todayKey,
+      slot: timer.slot,
+      running: true,
+      // Carry the sub-minute remainder plus time since midnight so no
+      // focused seconds are lost or double-counted.
+      accumulatedSec:
+        (segmentSec % 60) + Math.max(0, Math.floor((nowMs - midnightMs) / 1000)),
+      startedAtMs: nowMs,
+    };
+  }
+  return { logDateKey: timer.dateKey, slot: timer.slot, minutesToLog, nextTimer };
 }
 
 export function parseDateKey(dateKey: string): Date {
@@ -780,6 +842,83 @@ export function normalizeState(parsed: StudyOSState): StudyOSState {
   };
 }
 
+export type StoredWorkspaceStatus = 'empty' | 'ok' | 'corrupt' | 'future' | 'invalid';
+
+export interface StoredWorkspaceInspection {
+  status: StoredWorkspaceStatus;
+  state: StudyOSState;
+  message?: string;
+}
+
+/**
+ * Classify the persisted workspace without touching storage. A corrupt,
+ * structurally invalid, or future-version workspace must never be silently
+ * replaced by defaults: the caller shows the message and saveState() stays
+ * blocked until the user explicitly imports, resets, or erases.
+ */
+export function inspectStoredWorkspace(raw: string | null): StoredWorkspaceInspection {
+  if (!raw) return { status: 'empty', state: createDefaultState() };
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return {
+      status: 'corrupt',
+      state: createDefaultState(),
+      message:
+        'Your saved workspace could not be read (corrupt data). It has NOT been overwritten — restore a backup or erase everything to start again.',
+    };
+  }
+  const version =
+    parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+      ? (parsed as Record<string, unknown>).version
+      : undefined;
+  if (typeof version === 'number' && Number.isFinite(version) && version > STATE_VERSION) {
+    return {
+      status: 'future',
+      state: createDefaultState(),
+      message: `Your saved workspace was made by a newer version of the app (format v${version}). It has NOT been overwritten — update the app to open it, or restore an older backup.`,
+    };
+  }
+  if (version !== undefined && (typeof version !== 'number' || !Number.isFinite(version))) {
+    return {
+      status: 'invalid',
+      state: createDefaultState(),
+      message:
+        'Your saved workspace has an unrecognized format. It has NOT been overwritten — restore a backup or erase everything to start again.',
+    };
+  }
+  if (!isValidState(parsed)) {
+    return {
+      status: 'invalid',
+      state: createDefaultState(),
+      message:
+        'Your saved workspace is missing required sections. It has NOT been overwritten — restore a backup or erase everything to start again.',
+    };
+  }
+  try {
+    return { status: 'ok', state: normalizeState(parsed) };
+  } catch {
+    return {
+      status: 'corrupt',
+      state: createDefaultState(),
+      message:
+        'Your saved workspace could not be migrated safely. It has NOT been overwritten — restore a backup or erase everything to start again.',
+    };
+  }
+}
+
+let workspaceOverwriteBlock: string | null = null;
+
+export function getWorkspaceOverwriteBlock(): string | null {
+  return workspaceOverwriteBlock;
+}
+
+/** Call only on explicit user replacement: backup restore, reset, erase, template load. */
+export function clearWorkspaceOverwriteBlock(): void {
+  workspaceOverwriteBlock = null;
+}
+
 export function loadState(): StudyOSState {
   try {
     // Purge legacy pre-sanitization caches so no previously bundled syllabus/PW data persists.
@@ -793,23 +932,22 @@ export function loadState(): StudyOSState {
       localStorage.removeItem('productive_registry_timer_v1');
     }
 
-    const raw = vaultGetItem(STORAGE_KEY);
-    if (!raw) return createDefaultState();
-    const parsed = JSON.parse(raw);
-    // Accept older formats and migrate them; only a future format is unsafe.
-    if (
-      isValidState(parsed) &&
-      (typeof parsed.version !== 'number' || parsed.version <= STATE_VERSION)
-    ) {
-      return normalizeState(parsed);
-    }
-    return createDefaultState();
+    const inspection = inspectStoredWorkspace(vaultGetItem(STORAGE_KEY));
+    workspaceOverwriteBlock = inspection.message ?? null;
+    return inspection.state;
   } catch {
+    // Storage itself is unavailable; do not claim the workspace is corrupt,
+    // but also do not let a default state overwrite whatever may be there.
+    workspaceOverwriteBlock =
+      'Your saved workspace could not be accessed. Changes will not be saved over it until storage is available again.';
     return createDefaultState();
   }
 }
 
 export function saveState(state: StudyOSState): { ok: boolean; error?: string } {
+  if (workspaceOverwriteBlock) {
+    return { ok: false, error: workspaceOverwriteBlock };
+  }
   try {
     return vaultSetItem(STORAGE_KEY, JSON.stringify(state));
   } catch (err) {
@@ -827,12 +965,32 @@ export function loadTimerState(): PersistedTimerState | null {
     if (
       parsed &&
       typeof parsed.dateKey === 'string' &&
+      isValidDateKey(parsed.dateKey) &&
       typeof parsed.slot === 'string' &&
       parsed.slot.trim().length > 0 &&
+      parsed.slot.length <= 100 &&
       typeof parsed.running === 'boolean' &&
-      typeof parsed.accumulatedSec === 'number'
+      typeof parsed.accumulatedSec === 'number' &&
+      Number.isFinite(parsed.accumulatedSec) &&
+      parsed.accumulatedSec >= 0 &&
+      parsed.accumulatedSec <= 24 * 60 * 60
     ) {
-      return parsed;
+      const startedAtMs =
+        typeof parsed.startedAtMs === 'number' &&
+        Number.isFinite(parsed.startedAtMs) &&
+        parsed.startedAtMs > 0
+          ? parsed.startedAtMs
+          : null;
+      // A "running" timer without a start anchor cannot be trusted; keep it
+      // paused with its accumulated seconds instead of inventing elapsed time.
+      const running = parsed.running && startedAtMs !== null;
+      return {
+        dateKey: parsed.dateKey,
+        slot: parsed.slot.trim(),
+        running,
+        accumulatedSec: Math.floor(parsed.accumulatedSec),
+        startedAtMs: running ? startedAtMs : null,
+      };
     }
     return null;
   } catch {

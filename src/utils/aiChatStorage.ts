@@ -7,6 +7,7 @@ import {
   vaultSetItem,
 } from './privacyCrypto';
 import { pruneByRetention } from './privacy';
+import { secureRandomToken } from './secureRandom';
 
 export const AI_CHAT_STORAGE_KEY = 'productive_registry_ai_chat_v1';
 export const AI_THREADS_STORAGE_KEY = 'productive_registry_ai_threads_v2';
@@ -44,7 +45,7 @@ export const WELCOME_MESSAGE: AiChatMessage = {
 
 export function createNewThread(title = 'New conversation'): AiChatThread {
   return {
-    id: `t-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+    id: `t-${Date.now().toString(36)}-${secureRandomToken(6)}`,
     title,
     updatedAt: new Date().toISOString(),
     messages: [WELCOME_MESSAGE],
@@ -120,6 +121,41 @@ export function saveAiThreads(threads: AiChatThread[]): void {
     }
   } catch {
     // Non-fatal quota error
+  }
+}
+
+/**
+ * Persist apply/dismiss decisions into saved threads. Quick Ask keeps its
+ * own turn state, but the thread copy is what survives reload — without
+ * this, an applied action reappears as pending and can be applied twice.
+ */
+export function updateAiThreadActionStatuses(
+  updates: Record<string, 'applied' | 'dismissed'>
+): boolean {
+  const ids = Object.keys(updates);
+  if (ids.length === 0) return false;
+  try {
+    const threads = loadAiThreads();
+    let changed = false;
+    const next = threads.map((thread) => ({
+      ...thread,
+      messages: thread.messages.map((message) => {
+        if (!message.actions?.some((a) => updates[a.id])) return message;
+        changed = true;
+        return {
+          ...message,
+          actions: message.actions.map((a) =>
+            updates[a.id] ? { ...a, status: updates[a.id] } : a
+          ),
+        };
+      }),
+    }));
+    if (!changed) return false;
+    saveAiThreads(next);
+    window.dispatchEvent(new Event('pr-ai-chat-updated'));
+    return true;
+  } catch {
+    return false;
   }
 }
 

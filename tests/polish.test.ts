@@ -662,7 +662,7 @@ test('persistent Gemini key bypasses generic vault storage and passcode-clear re
   );
   assert.ok(
     clearPasscode.indexOf('const restorableEntries') <
-      clearPasscode.indexOf('window.localStorage.setItem(k, v)')
+      clearPasscode.indexOf('window.localStorage.setItem(k, sanitizePlaintextStorageValue(v))')
   );
   assert.match(clearPasscode, /filter\(\s*\(\[k\]\) => k !== GEMINI_KEY_STORAGE_KEY\s*\)/);
 });

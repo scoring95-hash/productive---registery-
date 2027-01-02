@@ -8,6 +8,7 @@ import {
   getExecutionBlocks,
   shiftDateKey,
 } from './storage';
+import { getDailyPlanCounts } from './planCounts';
 
 /**
  * Derived momentum signals for comeback, assistant briefs, and rewards.
@@ -195,13 +196,10 @@ export function getRewardSummary(
       ? Math.min(100, Math.round(((totalXp - levelFloor) / (levelCeiling - levelFloor)) * 100))
       : 0;
 
-  const blocks = focusBlocks(state);
-  const targetMin = blocks.reduce((sum, block) => sum + block.targetHours * 60, 0);
-  const doneMin = blocks.reduce((sum, block) => {
-    const log = state.dailyLogs[todayKey];
-    return sum + (log ? getBlockLog(log, block.id).minutesLogged : 0);
-  }, 0);
-  const todayPct = targetMin > 0 ? Math.min(100, Math.round((doneMin / targetMin) * 100)) : 0;
+  // Canonical plan counts, matching Overview/Today/Easy Start: study
+  // minutes include extra/session time, target is focus blocks only.
+  const planCounts = getDailyPlanCounts(state, todayKey);
+  const todayPct = planCounts.pct;
   const milestoneReached = ([100, 75, 50, 25] as const).find(
     (milestone) => todayPct >= milestone
   ) ?? 0;
@@ -285,11 +283,10 @@ export function getAssistantBrief(
   const mode = hour < 12 ? 'morning' : hour >= 17 ? 'evening' : 'midday';
   const blocks = focusBlocks(state);
   const log = state.dailyLogs[todayKey];
-  const targetMin = blocks.reduce((sum, block) => sum + block.targetHours * 60, 0);
-  const doneMin = blocks.reduce(
-    (sum, block) => sum + (log ? getBlockLog(log, block.id).minutesLogged : 0),
-    0
-  );
+  // Same count source as Overview/Today so the brief cannot contradict them.
+  const planCounts = getDailyPlanCounts(state, todayKey);
+  const targetMin = planCounts.targetMin;
+  const doneMin = planCounts.doneMin;
   const nextBlock =
     blocks.find((block) => !(log && getBlockLog(log, block.id).completed)) ?? null;
   const slippedBlocks = blocks.filter(
@@ -321,7 +318,7 @@ export function getAssistantBrief(
     const facts = [
       `${hours(doneMin)} done of ${hours(targetMin)} target`,
       slippedBlocks.length
-        ? `${slippedBlocks.length} block${slippedBlocks.length === 1 ? '' : 's'} still open`
+        ? `${slippedBlocks.length} focus block${slippedBlocks.length === 1 ? '' : 's'} still open`
         : 'All focus blocks complete',
       tomorrowTask
         ? `Tomorrow starts with ${tomorrowTask.title}`

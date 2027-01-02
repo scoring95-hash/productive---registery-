@@ -72,25 +72,51 @@ export function QuickLogModal() {
     }
   }, [quickLogOpen]);
 
+  // Initialize exactly once per open (or per explicit mode switch while
+  // open). Dependency changes while the sheet is open — logging a session,
+  // toggling a gate checkbox, editing subjects — must never reset fields
+  // the user is typing.
+  const initKeyRef = useRef<string | null>(null);
   useEffect(() => {
-    if (quickLogOpen) {
-      setMode(quickLogMode);
-      setOverrideGate(false);
-      const recent = recentLectures[0];
-      if (recent && !lecChapter.trim()) {
-        if (subjects.includes(recent.subject)) setLecSubject(recent.subject);
-        setLecChapter(recent.chapter);
-        setLecTopic(recent.topic === ws.sessionSingular ? '' : recent.topic);
-        setLecDuration(recent.durationMin || ws.defaultSessionDurationMin || 60);
-        setLecTrack(recent.track);
-      } else {
-        setLecDuration(ws.defaultSessionDurationMin || 60);
+    if (!quickLogOpen) {
+      initKeyRef.current = null;
+      try {
+        recognitionRef.current?.stop();
+      } catch {
+        // Ignore restricted speech APIs.
       }
-      if (!subjects.includes(lecSubject) && subjects[0]) setLecSubject(subjects[0]);
-      if (!subjects.includes(errSubject) && subjects[0]) setErrSubject(subjects[0]);
-      if (!mistakeTypes.includes(errType) && mistakeTypes[0]) setErrType(mistakeTypes[0]);
+      setListening(false);
+      return;
     }
-    // lecChapter is intentionally read only when the sheet opens.
+    const initKey = `open:${quickLogMode}`;
+    if (initKeyRef.current === initKey) return;
+    initKeyRef.current = initKey;
+
+    setMode(quickLogMode);
+    setOverrideGate(false);
+    const recent = recentLectures[0];
+    if (recent) {
+      setLecSubject(
+        subjects.includes(recent.subject) ? recent.subject : subjects[0] || 'General'
+      );
+      setLecChapter(recent.chapter);
+      setLecTopic(recent.topic === ws.sessionSingular ? '' : recent.topic);
+      setLecDuration(recent.durationMin || ws.defaultSessionDurationMin || 60);
+      setLecTrack(recent.track);
+    } else {
+      setLecSubject(subjects[0] || 'General');
+      setLecChapter('');
+      setLecTopic('');
+      setLecDuration(ws.defaultSessionDurationMin || 60);
+      setLecTrack('main12');
+    }
+    setErrSubject(subjects[0] || 'General');
+    setErrChapter('');
+    setErrSummary('');
+    setErrType(mistakeTypes[0] || 'Lesson');
+    setErrTakeaway('');
+    // Values are read at open time only; the init-key guard above makes
+    // later dependency changes no-ops.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [quickLogOpen, quickLogMode, subjects, mistakeTypes, ws.defaultSessionDurationMin, ws.sessionSingular, recentLectures]);
 
@@ -214,8 +240,8 @@ export function QuickLogModal() {
         }
       }}
     >
-      <div className="pr-panel animate-soft-in shadow-xl overflow-hidden">
-        <div className="mx-auto mt-2.5 h-1.5 w-10 rounded-full bg-line-strong sm:hidden" aria-hidden="true" />
+      <div className="pr-panel pr-modal-panel animate-soft-in shadow-xl overflow-hidden">
+        <div className="mx-auto mt-2.5 h-1.5 w-10 shrink-0 rounded-full bg-line-strong sm:hidden" aria-hidden="true" />
         <div className="pr-modal-header flex items-center justify-between gap-2 border-b border-line px-4 py-3 sm:px-5 sm:py-3.5">
           <div className="pr-card flex items-center gap-1 bg-surface-muted p-1">
             <button
@@ -255,7 +281,7 @@ export function QuickLogModal() {
         </div>
 
         {mode === 'lecture' ? (
-          <form onSubmit={handleLectureSubmit} className="space-y-4 p-5">
+          <form onSubmit={handleLectureSubmit} className="pr-modal-scroll space-y-4 p-5">
             <div className="flex items-center justify-between text-xs text-ink-muted">
               <span>
                 Logging for <span className="font-mono text-ink">{selectedDate}</span>
@@ -458,7 +484,7 @@ export function QuickLogModal() {
             </div>
           </form>
         ) : (
-          <form onSubmit={handleErrorSubmit} className="space-y-4 p-5">
+          <form onSubmit={handleErrorSubmit} className="pr-modal-scroll space-y-4 p-5">
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <label className="space-y-1 text-xs font-medium text-ink-secondary">
                 <span>Category</span>

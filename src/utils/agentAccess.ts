@@ -12,7 +12,7 @@
  * in StudyOSState, so workspace backups never contain them.
  */
 import type { AiActionName, AiProposedAction, StudyOSState } from '../types/study';
-import { guardAiAction } from './aiActionGuard';
+import { guardAiAction, resolveExactTitleMatch } from './aiActionGuard';
 import { isReviewDue } from './reviewSchedule';
 import { getBlockLog, getExecutionBlocks, getWeekDateKeys, shiftDateKey } from './storage';
 import { dayStudyMinutes } from './momentum';
@@ -23,6 +23,7 @@ import {
   redactSensitiveText,
   type PrivacyMode,
 } from './privacy';
+import { secureRandomToken } from './secureRandom';
 
 export const AGENT_ACCESS_STORAGE_KEY = 'pr_agent_access_v1';
 export const AGENT_PACKET_FORMAT = 'productive-registry-action-packet';
@@ -216,23 +217,34 @@ function normalizeSettings(raw: unknown): AgentAccessSettings {
   };
 }
 
-function normalizeAction(raw: unknown): AiProposedAction | null {
+function normalizeAction(raw: unknown, validateArgs = true): AiProposedAction | null {
   if (!isRecord(raw) || typeof raw.name !== 'string' || !isRecord(raw.args)) return null;
   const guarded = guardAiAction(raw.name, raw.args);
   if (!guarded.ok || !(raw.name in AGENT_ACTION_SCOPES)) return null;
-  return {
+  const action: AiProposedAction = {
     id: typeof raw.id === 'string' && raw.id ? raw.id.slice(0, 100) : makeAgentId('act'),
     name: raw.name as AiActionName,
     args: guarded.args,
     summary: clip(raw.summary || raw.name, 240),
     status: 'pending',
   };
+  // Stored proposals are revalidated on load so a tampered/corrupt queue
+  // entry with invalid fields never reaches the approval UI. Packet import
+  // passes validateArgs=false to surface the specific validation error.
+  if (validateArgs && validateActionArgs(action)) return null;
+  return action;
 }
 
 function normalizeProposal(raw: unknown, nowMs: number): AgentProposal | null {
   if (!isRecord(raw) || typeof raw.id !== 'string' || !Array.isArray(raw.actions)) return null;
-  const actions = raw.actions.map(normalizeAction).filter(Boolean) as AiProposedAction[];
+  const actions = raw.actions.map((a) => normalizeAction(a)).filter(Boolean) as AiProposedAction[];
   if (actions.length === 0 || actions.length > MAX_PACKET_ACTIONS) return null;
+  // Action IDs key approval/edit decisions; never let duplicates through.
+  const seenActionIds = new Set<string>();
+  for (const action of actions) {
+    if (seenActionIds.has(action.id)) action.id = makeAgentId('act');
+    seenActionIds.add(action.id);
+  }
   const createdAt = typeof raw.createdAt === 'string' && Number.isFinite(Date.parse(raw.createdAt))
     ? raw.createdAt : new Date(nowMs).toISOString();
   const expiresAt = typeof raw.expiresAt === 'string' && Number.isFinite(Date.parse(raw.expiresAt))
@@ -314,7 +326,7 @@ export function clearAgentAccessStore(): void {
 }
 
 export function makeAgentId(prefix: string): string {
-  return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+  return `${prefix}-${Date.now().toString(36)}-${secureRandomToken(8)}`;
 }
 
 export function appendAgentAudit(
@@ -366,6 +378,15 @@ function cancelPending(store: AgentAccessStore, summary: string): AgentAccessSto
   return cancelled > 0
     ? appendAgentAudit(next, 'proposal-cancelled', `${summary} ${cancelled} pending proposal(s) cancelled.`)
     : next;
+}
+
+/**
+ * Cancel every pending proposal. Used when the workspace is replaced
+ * (backup restore, reset, template load, erase): proposals were made
+ * against the old workspace and must not apply to the new one.
+ */
+export function cancelPendingProposals(store: AgentAccessStore, summary: string): AgentAccessStore {
+  return cancelPending(store, summary);
 }
 
 export function setAgentAccessMode(store: AgentAccessStore, mode: AgentAccessMode): AgentAccessStore {
@@ -625,36 +646,39 @@ function containsUnsafeField(value: unknown, depth = 0): string | null {
   return null;
 }
 
-function exactTitleMatches<T extends { title?: string; label?: string }>(items: T[], titleMatch: unknown): T[] {
-  if (typeof titleMatch !== 'string' || !titleMatch.trim()) return [];
-  const needle = titleMatch.trim().toLowerCase();
-  const exact = items.filter((i) => (i.title || i.label || '').trim().toLowerCase() === needle);
-  if (exact.length > 0) return exact;
-  return items.filter((i) => (i.title || i.label || '').toLowerCase().includes(needle));
-}
-
 function validateReferences(action: AiProposedAction, state?: StudyOSState): string | null {
   if (!state) return null;
   const a = action.args;
-  const check = (label: string, id: unknown, titleMatch: unknown, items: Array<{ id: string; title?: string; label?: string; done?: boolean }>) => {
+  const check = (
+    label: string,
+    id: unknown,
+    titleMatch: unknown,
+    items: Array<{ id: string; title?: string; label?: string; done?: boolean }>,
+    requireOpen: boolean
+  ) => {
+    const eligible = requireOpen ? items.filter((i) => !i.done) : items;
     if (typeof id === 'string' && id) {
-      return items.some((i) => i.id === id) ? null : `${label} ID was not found. Ask for a fresh scoped summary.`;
+      if (eligible.some((i) => i.id === id)) return null;
+      return items.some((i) => i.id === id)
+        ? `${label} is already done. Ask for a fresh scoped summary.`
+        : `${label} ID was not found. Ask for a fresh scoped summary.`;
     }
-    const matches = exactTitleMatches(items.filter((i) => !i.done), titleMatch);
-    if (matches.length === 0) return `${label} was not found. Use an exact ID from the summary.`;
-    if (matches.length > 1) return `${label} title is ambiguous (${matches.length} matches). Use the exact ID.`;
+    // Same exact resolver execution uses — no substring guessing.
+    const { matchCount } = resolveExactTitleMatch(eligible, titleMatch);
+    if (matchCount === 0) return `${label} was not found by exact title. Use an exact ID from the summary.`;
+    if (matchCount > 1) return `${label} title is ambiguous (${matchCount} exact matches). Use the exact ID.`;
     return null;
   };
   switch (action.name) {
     case 'completeTask':
     case 'rescheduleTask':
-      return check('Task', a.taskId, a.titleMatch, state.scheduledTasks ?? []);
+      return check('Task', a.taskId, a.titleMatch, state.scheduledTasks ?? [], true);
     case 'updateChapterStatus':
-      return check('Roadmap item', a.chapterId, a.titleMatch, state.chapters);
+      return check('Roadmap item', a.chapterId, a.titleMatch, state.chapters, false);
     case 'completeGoal':
-      return check('Goal', a.goalId, a.titleMatch, state.goals ?? []);
+      return check('Goal', a.goalId, a.titleMatch, state.goals ?? [], true);
     case 'markHabitDone':
-      return check('Habit', a.habitId, a.titleMatch, state.habits ?? []);
+      return check('Habit', a.habitId, a.titleMatch, state.habits ?? [], false);
     case 'rebalanceMissedTasks': {
       const moves = Array.isArray(a.moves) ? a.moves : [];
       for (const move of moves) {
@@ -676,20 +700,54 @@ function validateReferences(action: AiProposedAction, state?: StudyOSState): str
   }
 }
 
+/**
+ * Strict field validation for linked-AI actions. Types and enum values must
+ * be exact: execution never silently coerces a linked packet (e.g. the
+ * string "false" must not enable MVD, an unknown status must not become
+ * "Done", a numeric title must not become a default). What the approval
+ * queue shows is exactly what will apply.
+ */
 function validateActionArgs(action: AiProposedAction): string | null {
   const allowed = ACTION_ARG_KEYS[action.name];
   if (!allowed) return `Action ${action.name} is not allowed from linked AI.`;
   const unknown = Object.keys(action.args).filter((k) => !allowed.includes(k));
   if (unknown.length) return `Unknown field for ${action.name}: ${unknown[0]}.`;
   const a = action.args;
-  const dateFields = ['date', 'toDate', 'dueDate', 'scheduledDate'];
-  for (const field of dateFields) {
-    if (a[field] !== undefined && !isValidAgentDateKey(a[field])) return `${field} must be a valid YYYY-MM-DD date.`;
+
+  const isText = (v: unknown): v is string => typeof v === 'string' && v.trim().length > 0;
+  const badText = (fields: string[]): string | null => {
+    for (const field of fields) {
+      if (a[field] !== undefined && !isText(a[field])) {
+        return `${action.name}.${field} must be a non-empty string.`;
+      }
+    }
+    return null;
+  };
+  const badBool = (fields: string[]): string | null => {
+    for (const field of fields) {
+      if (a[field] !== undefined && typeof a[field] !== 'boolean') {
+        return `${action.name}.${field} must be true or false.`;
+      }
+    }
+    return null;
+  };
+  const badEnum = (field: string, values: string[]): string | null =>
+    a[field] !== undefined && !(typeof a[field] === 'string' && values.includes(a[field]))
+      ? `${action.name}.${field} must be one of: ${values.join(', ')}.`
+      : null;
+
+  for (const field of ['date', 'toDate', 'dueDate', 'scheduledDate']) {
+    if (a[field] !== undefined && !isValidAgentDateKey(a[field])) {
+      return `${field} must be a valid YYYY-MM-DD date.`;
+    }
   }
+
   const required: Partial<Record<AiActionName, string[]>> = {
     logStudySession: ['subject', 'durationMin'],
     addScheduledTask: ['title', 'date'],
+    rescheduleTask: ['toDate'],
     addChapterItem: ['title'],
+    updateChapterStatus: ['status'],
     addGoalItem: ['title'],
     addErrorLogEntry: ['summary'],
     addGrillCard: ['question', 'answer'],
@@ -701,21 +759,89 @@ function validateActionArgs(action: AiProposedAction): string | null {
   for (const field of required[action.name] ?? []) {
     if (a[field] === undefined || a[field] === '') return `${action.name} requires ${field}.`;
   }
+
+  const textFields: Partial<Record<AiActionName, string[]>> = {
+    logStudySession: ['subject', 'chapter', 'topic'],
+    addScheduledTask: ['title', 'slot'],
+    completeTask: ['taskId', 'titleMatch'],
+    rescheduleTask: ['taskId', 'titleMatch', 'toSlot'],
+    addChapterItem: ['title', 'subject'],
+    updateChapterStatus: ['chapterId', 'titleMatch'],
+    addGoalItem: ['title', 'subject', 'unit'],
+    completeGoal: ['goalId', 'titleMatch'],
+    addErrorLogEntry: ['subject', 'chapter', 'summary', 'mistakeType', 'takeaway'],
+    addGrillCard: ['subject', 'chapter', 'level', 'question', 'answer', 'formulaCue'],
+    addScheduledTest: ['title', 'type', 'scope'],
+    markHabitDone: ['habitId', 'titleMatch'],
+  };
+  const boolFields: Partial<Record<AiActionName, string[]>> = {
+    logStudySession: ['notesRevised', 'dppSolved'],
+    addScheduledTask: ['isRest'],
+    addChapterItem: ['isBridge', 'highRoi'],
+    setMvdMode: ['enabled'],
+  };
+  const typeError =
+    badText(textFields[action.name] ?? []) || badBool(boolFields[action.name] ?? []);
+  if (typeError) return typeError;
+
+  const enumError =
+    (action.name === 'logStudySession'
+      ? badEnum('track', ['main12', 'bridgeOrBacklog', 'langPe'])
+      : null) ||
+    (action.name === 'addChapterItem' || action.name === 'updateChapterStatus'
+      ? badEnum('status', ['Done', 'Needs Practice', 'Priority Pending', 'Backlog'])
+      : null) ||
+    (action.name === 'addGoalItem' ? badEnum('horizon', ['daily', 'weekly', 'monthly']) : null);
+  if (enumError) return enumError;
+
   if (action.name === 'logStudySession') {
-    const mins = Number(a.durationMin);
-    if (!Number.isFinite(mins) || mins < 5 || mins > 600) return 'durationMin must be between 5 and 600.';
+    if (typeof a.durationMin !== 'number' || !Number.isFinite(a.durationMin) || a.durationMin < 5 || a.durationMin > 600) {
+      return 'durationMin must be a number between 5 and 600.';
+    }
   }
-  if (a.hours !== undefined && (typeof a.hours !== 'number' || a.hours <= 0 || a.hours > 12)) return 'hours must be between 0 and 12.';
+  if (a.hours !== undefined && (typeof a.hours !== 'number' || !Number.isFinite(a.hours) || a.hours <= 0 || a.hours > 12)) {
+    return 'hours must be a number between 0 and 12.';
+  }
+  if (action.name === 'addChapterItem' && a.classLevel !== undefined && a.classLevel !== 11 && a.classLevel !== 12) {
+    return 'addChapterItem.classLevel must be 11 or 12.';
+  }
+  if (
+    action.name === 'addGoalItem' &&
+    a.targetValue !== undefined &&
+    (typeof a.targetValue !== 'number' || !Number.isFinite(a.targetValue) || a.targetValue <= 0 || a.targetValue > 1_000_000)
+  ) {
+    return 'addGoalItem.targetValue must be a positive number.';
+  }
   if (action.name === 'generateErrorFlashcards' && a.limit !== undefined) {
-    const limit = Number(a.limit);
-    if (!Number.isFinite(limit) || limit < 1 || limit > 10) return 'limit must be between 1 and 10.';
+    if (typeof a.limit !== 'number' || !Number.isInteger(a.limit) || a.limit < 1 || a.limit > 10) {
+      return 'limit must be a whole number between 1 and 10.';
+    }
   }
   if (['completeTask', 'rescheduleTask'].includes(action.name) && !a.taskId && !a.titleMatch) return `${action.name} requires taskId or titleMatch.`;
   if (action.name === 'updateChapterStatus' && !a.chapterId && !a.titleMatch) return 'updateChapterStatus requires chapterId or titleMatch.';
   if (action.name === 'completeGoal' && !a.goalId && !a.titleMatch) return 'completeGoal requires goalId or titleMatch.';
   if (action.name === 'markHabitDone' && !a.habitId && !a.titleMatch) return 'markHabitDone requires habitId or titleMatch.';
-  if (action.name === 'rebalanceMissedTasks' && (!Array.isArray(a.moves) || a.moves.length === 0 || a.moves.length > 10)) {
-    return 'rebalanceMissedTasks requires 1–10 moves.';
+  if (action.name === 'rebalanceMissedTasks') {
+    if (!Array.isArray(a.moves) || a.moves.length === 0 || a.moves.length > 10) {
+      return 'rebalanceMissedTasks requires 1–10 moves.';
+    }
+    for (const move of a.moves) {
+      if (!isRecord(move)) return 'Each rebalance move must be an object.';
+      const unknownMove = Object.keys(move).filter(
+        (k) => !['taskId', 'title', 'toDate', 'toSlot', 'hours', 'isSplitPart'].includes(k)
+      );
+      if (unknownMove.length) return `Unknown rebalance field: ${unknownMove[0]}.`;
+      if (!isText(move.taskId)) return 'Each rebalance move requires a taskId string.';
+      if (!isValidAgentDateKey(move.toDate)) return 'Each rebalance move needs a valid toDate (YYYY-MM-DD).';
+      if (move.title !== undefined && !isText(move.title)) return 'Rebalance title must be a non-empty string.';
+      if (move.toSlot !== undefined && !isText(move.toSlot)) return 'Rebalance toSlot must be a non-empty string.';
+      if (move.isSplitPart !== undefined && typeof move.isSplitPart !== 'boolean') {
+        return 'Rebalance isSplitPart must be true or false.';
+      }
+      if (move.hours !== undefined && (typeof move.hours !== 'number' || !Number.isFinite(move.hours) || move.hours <= 0 || move.hours > 12)) {
+        return 'Rebalance hours must be a number between 0 and 12.';
+      }
+    }
   }
   return null;
 }
@@ -785,7 +911,7 @@ export function parseAgentPacket(
     if (!isRecord(item)) return { ok: false, error: `Action ${index + 1} must be an object.` };
     const unknown = Object.keys(item).filter((k) => !['name', 'args', 'summary'].includes(k));
     if (unknown.length) return { ok: false, error: `Unknown action field: ${unknown[0]}.` };
-    const action = normalizeAction({ ...item, id: makeAgentId('act') });
+    const action = normalizeAction({ ...item, id: makeAgentId('act') }, false);
     if (!action) return { ok: false, error: `Action ${index + 1} is unknown or disallowed from linked AI.` };
     const scopes = AGENT_ACTION_SCOPES[action.name] ?? [];
     const missing = scopes.filter((s) => !settings.proposalScopes.includes(s));
@@ -852,6 +978,12 @@ export function editPendingProposal(
 ): { store: AgentAccessStore; error?: string } {
   const proposal = store.proposals.find((p) => p.id === proposalId);
   if (!proposal || proposal.status !== 'pending') return { store, error: 'Only a pending proposal can be edited.' };
+  if (Date.parse(proposal.expiresAt) <= Date.now()) {
+    return {
+      store: normalizeAgentAccessStore(store),
+      error: 'This proposal has expired. Ask your linked AI for a fresh packet.',
+    };
+  }
   if (actions.length === 0) return { store, error: 'Keep at least one action, or reject the proposal.' };
   const packet = JSON.stringify({
     format: AGENT_PACKET_FORMAT, version: 1, source: proposal.source, reason: proposal.reason,

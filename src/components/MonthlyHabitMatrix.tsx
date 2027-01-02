@@ -466,7 +466,10 @@ export function MonthlyHabitMatrix({
           </div>
 
           {/* Full Monthly Matrix + Live Vertical Momentum Graph */}
-          <div className="pr-dense-controls max-h-[72dvh] overflow-auto rounded-2xl border border-line/70 bg-surface">
+          {/* Sticky stacking inside: corner z-30 > habit/graph headers z-20
+              > day column z-10; .pr-habit-matrix-scroll isolates it all
+              from app chrome (top bar, drawer, mobile dock). */}
+          <div className="pr-dense-controls pr-habit-matrix-scroll max-h-[72dvh] overflow-auto rounded-2xl border border-line/70 bg-surface">
             <div className="min-w-max flex items-stretch">
               <table className="border-collapse text-left text-xs">
                 <thead>
@@ -509,20 +512,24 @@ export function MonthlyHabitMatrix({
                         className={`border-b border-line/40 transition-colors ${rowBg}`}
                       >
                         <td
-                          className={`sticky left-0 z-10 px-2 border-r border-line/60 ${
+                          className={`pr-habit-sticky-day sticky left-0 z-10 px-1 border-r border-line/60 ${
                             row.isRecharge
-                              ? 'bg-boards-soft/75'
+                              ? 'pr-habit-sticky-day-recharge'
                               : row.isSelected
-                                ? 'bg-primary-soft/75'
-                                : 'bg-surface'
+                                ? 'pr-habit-sticky-day-selected'
+                                : ''
                           }`}
                         >
-                          <div className="flex items-center justify-between gap-1">
+                          {/* Two equal, full-row-height hit areas inside the
+                              64px column: select vs recharge never overlap. */}
+                          <div className="flex items-stretch">
                             <button
                               type="button"
                               onClick={() => onSelectDate(row.dateKey)}
                               title={`Select ${row.dateKey}`}
-                              className={`font-mono text-[11px] tabular-nums cursor-pointer ${
+                              aria-label={`Select ${row.dateKey}`}
+                              aria-pressed={row.isSelected}
+                              className={`inline-flex h-[34px] min-w-0 flex-1 items-center justify-center font-mono text-[11px] tabular-nums cursor-pointer ${
                                 row.isSelected
                                   ? 'font-bold text-primary'
                                   : 'font-semibold text-ink hover:text-primary'
@@ -538,7 +545,13 @@ export function MonthlyHabitMatrix({
                                   ? `${row.dateKey} is a planned recharge day — click to clear`
                                   : `Mark ${row.dateKey} as planned recharge day`
                               }
-                              className={`text-[9px] font-medium leading-none cursor-pointer transition-colors ${
+                              aria-label={
+                                row.isRecharge
+                                  ? `Clear planned recharge day ${row.dateKey}`
+                                  : `Mark ${row.dateKey} as planned recharge day`
+                              }
+                              aria-pressed={row.isRecharge}
+                              className={`inline-flex h-[34px] min-w-0 flex-1 items-center justify-center text-[9px] font-medium leading-none cursor-pointer transition-colors ${
                                 row.isRecharge
                                   ? 'text-boards font-bold'
                                   : 'text-ink-muted hover:text-ink'
@@ -620,7 +633,10 @@ export function MonthlyHabitMatrix({
 
               {/* Right: Vertical Momentum Graph aligned row-by-row */}
               <div className="flex shrink-0 flex-col border-l border-line/80 bg-surface-muted/15">
-                <div className="flex h-[39px] flex-col justify-between border-b border-line/80 bg-surface-muted/45 px-3 py-1">
+                {/* Sticky + opaque like the habit headers (z-20), so the
+                    axis labels stay aligned instead of scrolling away
+                    under/alongside them; height matches the header row. */}
+                <div className="sticky top-0 z-20 flex h-[39px] flex-col justify-between border-b border-line/80 bg-surface-muted px-3 py-1">
                   <span className="text-center text-[10px] font-semibold text-ink">
                     Momentum graph
                   </span>

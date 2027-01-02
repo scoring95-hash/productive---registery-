@@ -7,6 +7,7 @@ import { getTodayKey } from '../utils/storage';
 import { isReviewDue, reviewDueLabel } from '../utils/reviewSchedule';
 import { AssistantActionBar } from './AssistantActionBar';
 import { getAssistantPageContext } from '../utils/assistantContext';
+import { secureRandomInt } from '../utils/secureRandom';
 
 type GrillSource = 'mixed' | 'errors' | 'bridge' | 'custom';
 
@@ -28,7 +29,7 @@ interface ActiveItem {
 function shuffle<T>(arr: T[]): T[] {
   const copy = [...arr];
   for (let i = copy.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1));
+    const j = secureRandomInt(i + 1);
     [copy[i], copy[j]] = [copy[j], copy[i]];
   }
   return copy;
@@ -470,12 +471,31 @@ export function GrillMeView() {
             <button
               type="button"
               onClick={() => startSession()}
-              className="hud-glow-btn pr-btn-radius inline-flex items-center gap-2 bg-primary px-5 py-2.5 text-xs font-bold text-primary-ink transition-colors hover:bg-primary-hover cursor-pointer"
+              disabled={availablePool.length === 0}
+              aria-describedby={
+                availablePool.length === 0 ? 'grill-empty-hint' : undefined
+              }
+              title={
+                availablePool.length === 0
+                  ? 'No cards match this filter yet'
+                  : undefined
+              }
+              className={`hud-glow-btn pr-btn-radius inline-flex items-center gap-2 px-5 py-2.5 text-xs font-bold transition-colors ${
+                availablePool.length === 0
+                  ? 'cursor-not-allowed border border-line bg-surface-muted text-ink-muted shadow-none'
+                  : 'bg-primary text-primary-ink hover:bg-primary-hover cursor-pointer'
+              }`}
             >
               <Flame className="h-4 w-4" aria-hidden="true" />
               Start Round ({Math.min(8, availablePool.length)})
             </button>
           </div>
+          {availablePool.length === 0 && (
+            <p id="grill-empty-hint" className="text-xs text-ink-muted">
+              No cards match this filter yet. Add a custom card above, include the
+              starter card bank, or switch the source/category to start a round.
+            </p>
+          )}
         </section>
       )}
 
@@ -663,7 +683,13 @@ export function GrillMeView() {
             <button
               type="button"
               onClick={() => startSession()}
-              className="pr-btn-radius border border-line bg-canvas px-4 py-2 text-xs font-medium text-ink hover:bg-surface-muted cursor-pointer"
+              disabled={availablePool.length === 0}
+              title={
+                availablePool.length === 0
+                  ? 'No cards match this filter yet'
+                  : undefined
+              }
+              className="pr-btn-radius border border-line bg-canvas px-4 py-2 text-xs font-medium text-ink hover:bg-surface-muted cursor-pointer disabled:cursor-not-allowed disabled:bg-surface-muted disabled:text-ink-muted disabled:opacity-60"
             >
               New Round
             </button>

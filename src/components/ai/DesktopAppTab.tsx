@@ -179,7 +179,19 @@ export function DesktopAppTab({
       model: selectedModel,
       provider,
     });
-    showToast(`${label} is now active across the whole app.`, 'success');
+    if (provider === 'gemini' && heliumStatus === 'offline-shield') {
+      showToast(
+        'Personal Assistant selected, but Strict Offline Shield still blocks cloud calls. Local fallback remains available.',
+        'warning'
+      );
+    } else if (provider === 'gemini' && heliumStatus === 'needs-key') {
+      showToast(
+        'Personal Assistant selected. Add an API key below to use cloud reasoning; the local fallback works meanwhile.',
+        'info'
+      );
+    } else {
+      showToast(`${label} is now active across the whole app.`, 'success');
+    }
   };
 
   const persistServerConfig = (nextUrl: string, nextModel: string, nextProvider?: AiProviderId) => {
@@ -202,15 +214,22 @@ export function DesktopAppTab({
     const actualStorageMode = saveGeminiApiKey(clean, keyStorageMode);
     if (actualStorageMode) setKeyStorageMode(actualStorageMode);
     setSavedKeyExists(true);
+    // Do not keep the just-saved secret sitting in the input/DOM.
+    setKeyInput('');
+    setShowKey(false);
     setHeliumTestResult(null);
     setActiveProvider('gemini');
     saveOpenJarvisConfig({ baseUrl, model: selectedModel, provider: 'gemini' });
-    showToast(
+    const saveMessage =
       actualStorageMode === 'persistent'
         ? 'Gemini API key saved encrypted in your workspace vault.'
         : keyStorageMode === 'persistent'
           ? 'Gemini API key kept in page memory only (lost on reload). Enable the workspace lock to save it encrypted on this device.'
-          : 'Gemini API key kept in page memory only (lost on reload).',
+          : 'Gemini API key kept in page memory only (lost on reload).';
+    showToast(
+      heliumStatus === 'offline-shield'
+        ? `${saveMessage} Strict Offline Shield still blocks cloud calls until you turn it off.`
+        : saveMessage,
       actualStorageMode === 'session' && keyStorageMode === 'persistent'
         ? 'warning'
         : 'success'
@@ -343,6 +362,25 @@ export function DesktopAppTab({
 
   const heliumMeta = getGeminiStatusMeta(heliumStatus);
   const isLocalServerDefault = activeProvider === 'openjarvis';
+  const trimmedKeyLength = keyInput.trim().length;
+  const canSaveKey = trimmedKeyLength >= 16;
+  // Testing an empty field is only meaningful against an already-saved key
+  // or a configured server endpoint; the Shield blocks the call either way.
+  const canTestKey =
+    !heliumTesting &&
+    heliumStatus !== 'offline-shield' &&
+    (canSaveKey ||
+      (trimmedKeyLength === 0 &&
+        (savedKeyExists || heliumStatus === 'server-ready' || heliumStatus === 'checking')));
+  const currentKeyStorageMode = savedKeyExists ? getGeminiKeyStorageMode() : null;
+  const heliumDetail =
+    heliumStatus === 'byok-ready'
+      ? currentKeyStorageMode === 'persistent'
+        ? 'Calling Personal Assistant directly with your key from the encrypted workspace vault.'
+        : 'Calling Personal Assistant directly with your key kept in current page memory only (lost on reload).'
+      : heliumStatus === 'needs-key'
+        ? 'Cloud reasoning needs your API key below (or a configured server). The built-in Assistant and its local fallback still work without one.'
+        : heliumMeta.detail;
 
   const engineCards: Array<{
     id: AiProviderId;
@@ -356,7 +394,12 @@ export function DesktopAppTab({
       id: 'gemini',
       title: GEMINI_HELIUM_LABEL,
       badge: heliumMeta.shortLabel,
-      desc: 'Fast cloud reasoning, smart plans, YouTube & Notes analysis.',
+      desc:
+        heliumStatus === 'offline-shield'
+          ? 'Cloud reasoning is paused by Strict Offline Shield; the local fallback stays available.'
+          : heliumStatus === 'needs-key'
+            ? 'Fast cloud reasoning once you add an API key below; local fallback works without one.'
+            : 'Fast cloud reasoning, smart plans, YouTube & Notes analysis.',
       tone: heliumMeta.tone,
       icon: Sparkles,
     },
@@ -449,7 +492,23 @@ export function DesktopAppTab({
                   </div>
                   <p className="text-[11px] leading-relaxed text-ink-secondary">{card.desc}</p>
                   <span className={`text-[10.5px] font-semibold ${selected ? 'text-primary' : 'text-ink-muted'}`}>
-                    {selected ? 'Active everywhere' : 'Click to activate'}
+                    {selected
+                      ? card.id === 'gemini' && heliumStatus === 'offline-shield'
+                        ? 'Selected · blocked by Shield'
+                        : card.id === 'gemini' && heliumStatus === 'needs-key'
+                          ? 'Selected · add a key for cloud'
+                          : card.id === 'gemini' && heliumStatus === 'checking'
+                            ? 'Selected · checking…'
+                            : card.id === 'browser-edge' && !edgeReady
+                              ? 'Selected · not ready yet'
+                              : card.id === 'openjarvis' && !probe?.ok
+                                ? 'Selected · connect a server below'
+                                : 'Active everywhere'
+                      : card.id === 'gemini' && heliumStatus === 'offline-shield'
+                        ? 'Click to select · Shield still blocks cloud'
+                        : card.id === 'gemini' && heliumStatus === 'needs-key'
+                          ? 'Click to select · key needed for cloud'
+                          : 'Click to activate'}
                   </span>
                 </button>
               </TiltCard3D>
@@ -474,7 +533,7 @@ export function DesktopAppTab({
                   </code>
                 </div>
                 <p className="mt-0.5 text-xs text-ink-secondary leading-relaxed">
-                  {heliumMeta.detail}
+                  {heliumDetail}
                 </p>
               </div>
             </div>
@@ -523,29 +582,40 @@ export function DesktopAppTab({
                         : 'Paste your AIza… key from Google AI Studio'
                     }
                     aria-label="Personal Gemini API key"
+                    aria-describedby="gemini-key-hint"
                     className="pr-control min-h-[52px] w-full px-3 pr-16 py-2 font-mono text-sm sm:text-xs"
                   />
                   <button
                     type="button"
+                    disabled={!keyInput}
                     onClick={() => setShowKey((v) => !v)}
                     aria-label={showKey ? 'Hide API key' : 'Show API key'}
-                    className="absolute right-1 top-1/2 inline-flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded-md text-ink-muted hover:text-ink cursor-pointer"
+                    className="absolute right-1 top-1/2 inline-flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded-md text-ink-muted hover:text-ink disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
                   >
                     {showKey ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
                   </button>
                 </div>
                 <button
                   type="submit"
-                  className="pr-btn-radius inline-flex min-h-[44px] items-center justify-center gap-1.5 bg-primary px-4 py-2 text-xs font-semibold text-primary-ink cursor-pointer whitespace-nowrap"
+                  disabled={!canSaveKey}
+                  title={canSaveKey ? undefined : 'Paste a key of at least 16 characters to save it'}
+                  className="pr-btn-radius inline-flex min-h-[44px] items-center justify-center gap-1.5 bg-primary px-4 py-2 text-xs font-semibold text-primary-ink disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer whitespace-nowrap"
                 >
                   <Check className="h-3.5 w-3.5" aria-hidden="true" />
                   <span>{savedKeyExists ? 'Update Key' : 'Save Key'}</span>
                 </button>
                 <button
                   type="button"
-                  disabled={heliumTesting}
+                  disabled={!canTestKey}
+                  title={
+                    canTestKey
+                      ? undefined
+                      : heliumStatus === 'offline-shield'
+                        ? 'Strict Offline Shield blocks connection tests'
+                        : 'Paste a key of at least 16 characters, or save one first'
+                  }
                   onClick={() => void handleTestGeminiHelium()}
-                  className="pr-btn-radius inline-flex min-h-[44px] items-center justify-center gap-1.5 border border-line bg-surface px-4 py-2 text-xs font-semibold text-ink hover:border-line-strong disabled:opacity-50 cursor-pointer whitespace-nowrap"
+                  className="pr-btn-radius inline-flex min-h-[44px] items-center justify-center gap-1.5 border border-line bg-surface px-4 py-2 text-xs font-semibold text-ink hover:border-line-strong disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer whitespace-nowrap"
                 >
                   {heliumTesting ? (
                     <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
@@ -568,6 +638,17 @@ export function DesktopAppTab({
                 )}
               </div>
             </label>
+            <p id="gemini-key-hint" className="text-[11px] leading-relaxed text-ink-muted">
+              {heliumStatus === 'offline-shield'
+                ? 'Strict Offline Shield blocks cloud calls and connection tests. You can still save, replace, or remove a key locally; it will only be used after you turn the Shield off.'
+                : trimmedKeyLength > 0 && !canSaveKey
+                  ? 'That key looks too short — paste the full key (at least 16 characters) to enable Save and Test.'
+                  : savedKeyExists && trimmedKeyLength === 0
+                    ? 'A key is already saved and stays hidden. Leave this blank to test the saved key, or paste a new key to replace it.'
+                    : heliumStatus === 'server-ready' && trimmedKeyLength === 0
+                      ? 'No personal key is needed right now — Test checks the configured server. Paste a key only if you want to use your own.'
+                      : 'Paste a key to enable Save and Test. No key is required to use the Assistant’s local fallback.'}
+            </p>
 
             <fieldset className="space-y-1.5">
               <legend className="text-[11px] font-medium text-ink-secondary">

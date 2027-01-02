@@ -57,11 +57,13 @@ import {
 } from '../data/themes';
 import { WORKSPACE_BLUEPRINTS } from '../data/blueprints';
 import {
+  clearWorkspaceOverwriteBlock,
   EMPTY_BLOCK_LOG,
   getBudgetTrackers,
   getExecutionBlocks,
   getOrCreateDailyLog,
   getTodayKey,
+  getWorkspaceOverwriteBlock,
   isValidState,
   loadState,
   loadTimerState,
@@ -69,7 +71,15 @@ import {
   PersistedTimerState,
   saveState,
   saveTimerState,
+  splitTimerAtMidnight,
+  timerMinutesFloor,
 } from '../utils/storage';
+import {
+  cancelPendingProposals,
+  loadAgentAccessStore,
+  saveAgentAccessStore,
+} from '../utils/agentAccess';
+import { secureRandomToken } from '../utils/secureRandom';
 import { MonthlyArchiveFile } from '../utils/monthlyArchive';
 import {
   advanceReview,
@@ -80,6 +90,7 @@ import {
   guardAiAction,
   isAutoApplySafe,
   recordAiActionAudit,
+  resolveExactTitleMatch,
 } from '../utils/aiActionGuard';
 import { setQuickStartDismissed } from '../utils/profilePrefs';
 import { stripSecretFields } from '../utils/privacy';
@@ -297,7 +308,7 @@ interface StudyContextValue {
 const StudyContext = createContext<StudyContextValue | null>(null);
 
 function makeId(prefix: string): string {
-  return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+  return `${prefix}-${Date.now().toString(36)}-${secureRandomToken(6)}`;
 }
 
 export function StudyProvider({ children }: { children: React.ReactNode }) {
@@ -314,7 +325,29 @@ export function StudyProvider({ children }: { children: React.ReactNode }) {
   const [focusModeOpen, setFocusModeOpen] = useState(false);
   const [focusModeKind, setFocusModeKind] = useState<FocusModeKind>('standard');
   const [toast, setToast] = useState<ToastMessage | null>(null);
-  const [storageWarning, setStorageWarning] = useState<string | null>(null);
+  const [storageWarning, setStorageWarning] = useState<string | null>(() =>
+    getWorkspaceOverwriteBlock()
+  );
+  // Assistant undo snapshot lives here (not beside the action runner) so
+  // workspace replacement / erase / lock can always clear it: undo must
+  // never resurrect data from a previous workspace.
+  const heliumUndoRef = useRef<{
+    scheduledTasks: StudyOSState['scheduledTasks'];
+    goals: StudyOSState['goals'];
+    chapters: StudyOSState['chapters'];
+    rechargeDates: StudyOSState['rechargeDates'];
+    customGrillCards: StudyOSState['customGrillCards'];
+    dailyLogs: StudyOSState['dailyLogs'];
+    errorLog: StudyOSState['errorLog'];
+    tests: StudyOSState['tests'];
+    habits: StudyOSState['habits'];
+    habitLogs: StudyOSState['habitLogs'];
+    settings: StudyOSState['settings'];
+    timer: PersistedTimerState | null;
+    theme: ThemeId;
+    depth: DepthMode;
+  } | null>(null);
+  const [canUndoHelium, setCanUndoHelium] = useState(false);
 
   const [timer, setTimer] = useState<PersistedTimerState | null>(() =>
     isVaultLocked() ? null : loadTimerState()
@@ -326,6 +359,34 @@ export function StudyProvider({ children }: { children: React.ReactNode }) {
 
   const latestTimerRef = useRef<PersistedTimerState | null>(timer);
   latestTimerRef.current = timer;
+
+  const clearAssistantUndo = useCallback(() => {
+    heliumUndoRef.current = null;
+    setCanUndoHelium(false);
+  }, []);
+
+  /**
+   * Workspace replacement (restore/reset/template/erase/month restore):
+   * Assistant undo snapshots and pending Linked AI proposals belong to the
+   * old workspace and must not apply to the new one. Also the only path
+   * that unblocks saving over a corrupt/future stored workspace.
+   */
+  const prepareWorkspaceReplacement = useCallback(
+    (reason: string) => {
+      clearAssistantUndo();
+      clearWorkspaceOverwriteBlock();
+      setStorageWarning(null);
+      try {
+        const store = loadAgentAccessStore();
+        if (store.proposals.some((p) => p.status === 'pending')) {
+          saveAgentAccessStore(cancelPendingProposals(store, reason));
+        }
+      } catch {
+        // Linked AI store is best-effort here; approval revalidation is the backstop.
+      }
+    },
+    [clearAssistantUndo]
+  );
 
   // Clear Sunday preview override when switching dates so weekday caps aren't skewed
   const setSelectedDate = useCallback((dateKey: string) => {
@@ -387,7 +448,7 @@ export function StudyProvider({ children }: { children: React.ReactNode }) {
       latestTimerRef.current = nextTimer;
       setState(nextState);
       setTimer(nextTimer);
-      setStorageWarning(null);
+      setStorageWarning(getWorkspaceOverwriteBlock());
       vaultHydratedRef.current = true;
     };
     const onVaultLocked = () => {
@@ -399,6 +460,11 @@ export function StudyProvider({ children }: { children: React.ReactNode }) {
       setTimer(null);
       setQuickLogOpen(false);
       setPlanImportOpen(false);
+      setFocusModeOpen(false);
+      // Decrypted undo snapshot must not survive locking.
+      heliumUndoRef.current = null;
+      setCanUndoHelium(false);
+      setToast(null);
     };
     const onVaultError = (ev: Event) => {
       const detail = (ev as CustomEvent<string>).detail;
@@ -430,6 +496,72 @@ export function StudyProvider({ children }: { children: React.ReactNode }) {
     }, 1000);
     return () => window.clearInterval(id);
   }, [timer?.running, timer?.slot, timer?.dateKey]);
+
+  // Midnight rollover: split a running timer at midnight, and move the
+  // selected date forward when the user was viewing "today".
+  const lastObservedTodayRef = useRef<string>(getTodayKey());
+  const lastRolloverCheckRef = useRef<number>(Date.now());
+  useEffect(() => {
+    const checkRollover = () => {
+      const now = Date.now();
+      const todayKey = getTodayKey();
+      const previousToday = lastObservedTodayRef.current;
+      // Carry only when checks were running continuously across midnight;
+      // a suspended tab resumed next morning must not credit the night.
+      const checkGapMs = now - lastRolloverCheckRef.current;
+      lastRolloverCheckRef.current = now;
+      const observedDateChange =
+        previousToday !== todayKey && checkGapMs <= 5 * 60 * 1000;
+      const dateChanged = previousToday !== todayKey;
+      if (dateChanged) {
+        lastObservedTodayRef.current = todayKey;
+        setSelectedDateRaw((cur) => (cur === previousToday ? todayKey : cur));
+        setSundayPreviewOverride(null);
+      }
+      const currentTimer = latestTimerRef.current;
+      if (!currentTimer || currentTimer.dateKey >= todayKey) return;
+      // Carry across midnight only if this session saw the date change;
+      // a stale timer found on reopen stops at midnight instead of
+      // crediting the whole night/morning.
+      const split = splitTimerAtMidnight(currentTimer, now, observedDateChange);
+      if (!split) return;
+      if (split.minutesToLog > 0) {
+        setState((cur) => {
+          const log = getOrCreateDailyLog(cur.dailyLogs, split.logDateKey);
+          const existing = log.blocks[split.slot] ?? EMPTY_BLOCK_LOG;
+          return {
+            ...cur,
+            dailyLogs: {
+              ...cur.dailyLogs,
+              [split.logDateKey]: {
+                ...log,
+                blocks: {
+                  ...log.blocks,
+                  [split.slot]: {
+                    ...existing,
+                    minutesLogged: existing.minutesLogged + split.minutesToLog,
+                  },
+                },
+              },
+            },
+          };
+        });
+      }
+      latestTimerRef.current = split.nextTimer;
+      setTimer(split.nextTimer);
+      setNowTick(now);
+      setToast({
+        id: makeId('toast'),
+        text: split.nextTimer
+          ? `Midnight: saved ${split.minutesToLog} min to yesterday and kept today's timer running.`
+          : `Saved ${split.minutesToLog} min to ${split.logDateKey} and stopped the timer at midnight.`,
+        tone: 'info',
+      });
+    };
+    checkRollover();
+    const id = window.setInterval(checkRollover, 15000);
+    return () => window.clearInterval(id);
+  }, [nowTick]);
 
   // Auto-dismiss toast (longer when an Undo action is present)
   useEffect(() => {
@@ -502,20 +634,25 @@ export function StudyProvider({ children }: { children: React.ReactNode }) {
       const now = Date.now();
       setNowTick(now);
       const prev = latestTimerRef.current;
+      // Timer identity is (date, slot) and a fresh timer always belongs to
+      // today — viewing a past/future date must not log focus there.
+      const todayKey = getTodayKey();
 
-      if (prev && prev.slot === slot) {
+      if (prev && prev.slot === slot && prev.dateKey === todayKey) {
         setTimer({ ...prev, running: true, startedAtMs: now });
         return;
       }
 
       if (prev) {
-        const prevSec =
-          prev.accumulatedSec +
-          (prev.running && prev.startedAtMs !== null
-            ? Math.max(0, Math.floor((now - prev.startedAtMs) / 1000))
-            : 0);
-        if (prevSec >= 30) {
-          const savedMin = Math.max(1, Math.round(prevSec / 60));
+        const split = splitTimerAtMidnight(prev, now, false);
+        const prevSec = split
+          ? split.minutesToLog * 60
+          : prev.accumulatedSec +
+            (prev.running && prev.startedAtMs !== null
+              ? Math.max(0, Math.floor((now - prev.startedAtMs) / 1000))
+              : 0);
+        const savedMin = split ? split.minutesToLog : timerMinutesFloor(prevSec);
+        if (savedMin > 0) {
           setState((cur) => {
             const log = getOrCreateDailyLog(cur.dailyLogs, prev.dateKey);
             const existing = log.blocks[prev.slot] ?? EMPTY_BLOCK_LOG;
@@ -541,14 +678,14 @@ export function StudyProvider({ children }: { children: React.ReactNode }) {
       }
 
       setTimer({
-        dateKey: selectedDate,
+        dateKey: todayKey,
         slot,
         running: true,
         accumulatedSec: 0,
         startedAtMs: now,
       });
     },
-    [selectedDate, showToast]
+    [showToast]
   );
 
   const pauseTimer = useCallback(() => {
@@ -572,17 +709,21 @@ export function StudyProvider({ children }: { children: React.ReactNode }) {
   const saveTimerToBlock = useCallback(() => {
     if (!timer) return;
     const now = Date.now();
-    const totalSec =
-      timer.accumulatedSec +
-      (timer.running && timer.startedAtMs !== null
-        ? Math.max(0, Math.floor((now - timer.startedAtMs) / 1000))
-        : 0);
-    if (totalSec < 10) {
+    // A timer left running past midnight only earns time up to midnight on
+    // its start date; overnight/forgotten time is never credited.
+    const split = splitTimerAtMidnight(timer, now, false);
+    const totalSec = split
+      ? split.minutesToLog * 60
+      : timer.accumulatedSec +
+        (timer.running && timer.startedAtMs !== null
+          ? Math.max(0, Math.floor((now - timer.startedAtMs) / 1000))
+          : 0);
+    const addedMin = split ? split.minutesToLog : timerMinutesFloor(totalSec);
+    if (addedMin <= 0) {
       setTimer(null);
-      showToast('Timer was under 10 seconds — nothing logged.', 'info');
+      showToast('Timer was under a minute — nothing logged.', 'info');
       return;
     }
-    const addedMin = Math.max(1, Math.round(totalSec / 60));
     const slotLabel =
       getExecutionBlocks(latestStateRef.current.settings).find(
         (b) => b.id === timer.slot
@@ -879,6 +1020,7 @@ export function StudyProvider({ children }: { children: React.ReactNode }) {
     (blueprintId: string) => {
       const bp = WORKSPACE_BLUEPRINTS.find((b) => b.id === blueprintId);
       if (!bp) return;
+      prepareWorkspaceReplacement('Workspace template loaded.');
       const next = normalizeState(bp.build());
       setQuickStartDismissed(true);
       setState((prev) => ({
@@ -902,7 +1044,7 @@ export function StudyProvider({ children }: { children: React.ReactNode }) {
       setTimer(null);
       showToast(`Loaded profile: ${bp.name}`, 'success');
     },
-    [showToast]
+    [showToast, prepareWorkspaceReplacement]
   );
 
   const updateBlock = useCallback(
@@ -2034,24 +2176,6 @@ export function StudyProvider({ children }: { children: React.ReactNode }) {
     [showToast]
   );
 
-  const heliumUndoRef = useRef<{
-    scheduledTasks: StudyOSState['scheduledTasks'];
-    goals: StudyOSState['goals'];
-    chapters: StudyOSState['chapters'];
-    rechargeDates: StudyOSState['rechargeDates'];
-    customGrillCards: StudyOSState['customGrillCards'];
-    dailyLogs: StudyOSState['dailyLogs'];
-    errorLog: StudyOSState['errorLog'];
-    tests: StudyOSState['tests'];
-    habits: StudyOSState['habits'];
-    habitLogs: StudyOSState['habitLogs'];
-    settings: StudyOSState['settings'];
-    timer: PersistedTimerState | null;
-    theme: ThemeId;
-    depth: DepthMode;
-  } | null>(null);
-  const [canUndoHelium, setCanUndoHelium] = useState(false);
-
   const captureHeliumUndo = useCallback(() => {
     const snap = latestStateRef.current;
     let currentDepth: DepthMode = 'sculpted';
@@ -2194,10 +2318,12 @@ export function StudyProvider({ children }: { children: React.ReactNode }) {
               : dateKey;
           const toSlot =
             typeof args.toSlot === 'string' && args.toSlot.trim() ? args.toSlot.trim() : 'Off-Day';
-          const titleMatch = typeof args.titleMatch === 'string' ? args.titleMatch.toLowerCase().trim() : '';
-          const target = (curState.scheduledTasks ?? []).find((t) =>
-            taskId ? t.id === taskId : Boolean(titleMatch && !t.done && t.title.toLowerCase().includes(titleMatch))
-          );
+          const target = taskId
+            ? (curState.scheduledTasks ?? []).find((t) => t.id === taskId && !t.done)
+            : resolveExactTitleMatch(
+                (curState.scheduledTasks ?? []).filter((t) => !t.done),
+                args.titleMatch
+              ).match ?? undefined;
           const movedTitle = target?.title ?? '';
           if (target) {
             setState((prev) => ({
@@ -2271,10 +2397,12 @@ export function StudyProvider({ children }: { children: React.ReactNode }) {
         case 'completeTask': {
           if (!opts?.skipUndo) captureHeliumUndo();
           const taskId = typeof args.taskId === 'string' ? args.taskId : '';
-          const titleMatch = typeof args.titleMatch === 'string' ? args.titleMatch.toLowerCase().trim() : '';
-          const target = (curState.scheduledTasks ?? []).find((t) =>
-            taskId ? t.id === taskId && !t.done : Boolean(titleMatch && !t.done && t.title.toLowerCase().includes(titleMatch))
-          );
+          const target = taskId
+            ? (curState.scheduledTasks ?? []).find((t) => t.id === taskId && !t.done)
+            : resolveExactTitleMatch(
+                (curState.scheduledTasks ?? []).filter((t) => !t.done),
+                args.titleMatch
+              ).match ?? undefined;
           const doneTitle = target?.title ?? '';
           if (target) {
             setState((prev) => ({
@@ -2315,7 +2443,6 @@ export function StudyProvider({ children }: { children: React.ReactNode }) {
         case 'updateChapterStatus': {
           if (!opts?.skipUndo) captureHeliumUndo();
           const chId = typeof args.chapterId === 'string' ? args.chapterId : '';
-          const titleMatch = typeof args.titleMatch === 'string' ? args.titleMatch.toLowerCase().trim() : '';
           const statusRaw = args.status;
           const nextStatus: ChapterStatus =
             statusRaw === 'Done' ||
@@ -2324,9 +2451,9 @@ export function StudyProvider({ children }: { children: React.ReactNode }) {
             statusRaw === 'Backlog'
               ? statusRaw
               : 'Done';
-          const target = curState.chapters.find((c) =>
-            chId ? c.id === chId : Boolean(titleMatch && c.title.toLowerCase().includes(titleMatch))
-          );
+          const target = chId
+            ? curState.chapters.find((c) => c.id === chId)
+            : resolveExactTitleMatch(curState.chapters, args.titleMatch).match ?? undefined;
           const updatedTitle = target?.title ?? '';
           if (target) {
             setState((prev) => ({
@@ -2368,10 +2495,12 @@ export function StudyProvider({ children }: { children: React.ReactNode }) {
         case 'completeGoal': {
           if (!opts?.skipUndo) captureHeliumUndo();
           const goalId = typeof args.goalId === 'string' ? args.goalId : '';
-          const titleMatch = typeof args.titleMatch === 'string' ? args.titleMatch.toLowerCase().trim() : '';
-          const target = (curState.goals ?? []).find((g) =>
-            goalId ? g.id === goalId && !g.done : Boolean(titleMatch && !g.done && g.title.toLowerCase().includes(titleMatch))
-          );
+          const target = goalId
+            ? (curState.goals ?? []).find((g) => g.id === goalId && !g.done)
+            : resolveExactTitleMatch(
+                (curState.goals ?? []).filter((g) => !g.done),
+                args.titleMatch
+              ).match ?? undefined;
           const doneTitle = target?.title ?? '';
           if (target) {
             setState((prev) => ({
@@ -2470,10 +2599,9 @@ export function StudyProvider({ children }: { children: React.ReactNode }) {
         case 'markHabitDone': {
           if (!opts?.skipUndo) captureHeliumUndo();
           const habitId = typeof args.habitId === 'string' ? args.habitId : '';
-          const titleMatch = typeof args.titleMatch === 'string' ? args.titleMatch.toLowerCase().trim() : '';
-          const target = (curState.habits ?? []).find((h) =>
-            habitId ? h.id === habitId : Boolean(titleMatch && h.label.toLowerCase().includes(titleMatch))
-          );
+          const target = habitId
+            ? (curState.habits ?? []).find((h) => h.id === habitId)
+            : resolveExactTitleMatch(curState.habits ?? [], args.titleMatch).match ?? undefined;
           if (!target) return { ok: false, message: 'Habit not found.' };
           setState((prev) => ({
             ...prev,
@@ -3167,17 +3295,19 @@ export function StudyProvider({ children }: { children: React.ReactNode }) {
               'Invalid backup file. Expected a Productive Registry JSON export.',
           };
         }
+        prepareWorkspaceReplacement('Workspace replaced by backup restore.');
         setState(normalizeState(parsed));
         setSelectedDateRaw(getTodayKey());
         setSundayPreviewOverride(null);
         setTimer(null);
+        setFocusModeOpen(false);
         showToast('Backup restored successfully.', 'success');
         return { ok: true };
       } catch {
         return { ok: false, error: 'Could not parse JSON file.' };
       }
     },
-    [showToast]
+    [showToast, prepareWorkspaceReplacement]
   );
 
   const markBackupExported = useCallback(() => {
@@ -3186,6 +3316,20 @@ export function StudyProvider({ children }: { children: React.ReactNode }) {
 
   const mergeMonthlyArchive = useCallback(
     (archive: MonthlyArchiveFile) => {
+      // Partial workspace replacement: old undo/proposals must not apply
+      // against restored month data. Saving stays blocked if the stored
+      // workspace was corrupt/future — merge alone must not overwrite it.
+      clearAssistantUndo();
+      try {
+        const store = loadAgentAccessStore();
+        if (store.proposals.some((p) => p.status === 'pending')) {
+          saveAgentAccessStore(
+            cancelPendingProposals(store, 'Monthly archive restored.')
+          );
+        }
+      } catch {
+        // Approval revalidation remains the backstop.
+      }
       const prefix = `${archive.monthKey}-`;
       setState((prev) => {
         // Daily logs: swap only dates belonging to archive month
@@ -3281,18 +3425,21 @@ export function StudyProvider({ children }: { children: React.ReactNode }) {
       });
       showToast(`Restored ${archive.label} from private monthly file.`, 'success');
     },
-    [showToast]
+    [showToast, clearAssistantUndo]
   );
 
   const resetAllData = useCallback(() => {
+    prepareWorkspaceReplacement('Workspace reset.');
     const fresh = createDefaultState();
     setState(fresh);
     setSelectedDateRaw(getTodayKey());
     setSundayPreviewOverride(null);
     setTimer(null);
     setFocusModeOpen(false);
+    setQuickLogOpen(false);
+    setPlanImportOpen(false);
     showToast('Workspace reset to defaults.', 'info');
-  }, [showToast]);
+  }, [showToast, prepareWorkspaceReplacement]);
 
   const value: StudyContextValue = {
     state,

@@ -36,6 +36,7 @@ import {
   isSundayDate,
   shiftDateKey,
 } from '../utils/storage';
+import { getDailyPlanCounts } from '../utils/planCounts';
 import { BudgetBar24h } from './BudgetBar24h';
 import { NumberInput } from './NumberInput';
 import { HabitChecklistPanel } from './HabitChecklistPanel';
@@ -150,13 +151,7 @@ export function TodayView() {
     () => orderedBlocks.filter((b) => !b.isRecovery),
     [orderedBlocks]
   );
-  const recoveryBlocksCount = orderedBlocks.length - focusBlocks.length;
   const streakRequiredBlocks = Math.min(2, Math.max(1, focusBlocks.length));
-
-  const dayTotals = useMemo(
-    () => computeDayTotals(activeLog, ws.blockTracks, orderedBlocks),
-    [activeLog, ws.blockTracks, orderedBlocks]
-  );
 
   const weekKeys = useMemo(() => getWeekDateKeys(selectedDate), [selectedDate]);
   const weeklyTotals = useMemo(() => {
@@ -228,10 +223,13 @@ export function TodayView() {
     state.settings.streakMinStudyMin,
   ]);
 
-  const plannedDailyMin = useMemo(
-    () => focusBlocks.reduce((sum, b) => sum + b.targetHours * 60, 0),
-    [focusBlocks]
+  // Same count source as Overview/Easy Start/Momentum: focus blocks are
+  // the denominator, recovery/break blocks and rest tasks are separate.
+  const planCounts = useMemo(
+    () => getDailyPlanCounts(state, selectedDate, activeLog),
+    [state, selectedDate, activeLog]
   );
+  const plannedDailyMin = planCounts.targetMin;
 
   const handleCreateBlock = (e: React.FormEvent) => {
     e.preventDefault();
@@ -293,11 +291,6 @@ export function TodayView() {
   const hasRightColumn =
     features.showSessionDesk || features.showTechBudget || features.showWeeklyTargets;
   const budgetSummary = compute24HourBudget(state.settings, showSundayMode);
-  const completedBlocksCount = orderedBlocks.filter(
-    (b) => getBlockLog(activeLog, b.id).completed
-  ).length;
-  const dateTasks = (state.scheduledTasks ?? []).filter((t) => t.date === selectedDate);
-  const doneDateTasksCount = dateTasks.filter((t) => t.done || t.isRest).length;
 
   return (
     <div className="space-y-5 animate-soft-in sm:space-y-7">
@@ -606,10 +599,17 @@ export function TodayView() {
                   Today’s Plan
                 </h2>
                 <span className="text-xs text-ink-muted tabular-nums">
-                  {completedBlocksCount}/{orderedBlocks.length} blocks
-                  {dateTasks.length > 0 ? ` · ${doneDateTasksCount}/${dateTasks.length} tasks` : ''}
-                  {' · '}
-                  {formatMinutesAsClock(dayTotals.totalStudyMin)}
+                  {`${planCounts.focusDone}/${planCounts.focusTotal} focus blocks`}
+                  {planCounts.recoveryTotal > 0
+                    ? ` · ${planCounts.recoveryDone}/${planCounts.recoveryTotal} break`
+                    : ''}
+                  {planCounts.tasksTotal > 0
+                    ? ` · ${planCounts.tasksDone}/${planCounts.tasksTotal} tasks`
+                    : ''}
+                  {planCounts.restTasks > 0
+                    ? ` · ${planCounts.restTasks} rest`
+                    : ''}
+                  {` · ${formatMinutesAsClock(planCounts.doneMin)}`}
                 </span>
               </div>
 
@@ -671,8 +671,11 @@ export function TodayView() {
               {(
                 [
                   { id: 'all', label: 'All' },
-                  { id: 'blocks', label: `Blocks (${orderedBlocks.length})` },
-                  { id: 'tasks', label: `Tasks (${dateTasks.length})` },
+                  { id: 'blocks', label: `Blocks (${planCounts.blocksTotal})` },
+                  {
+                    id: 'tasks',
+                    label: `Tasks (${planCounts.tasksTotal + planCounts.restTasks})`,
+                  },
                 ] as const
               ).map((tab) => (
                 <button

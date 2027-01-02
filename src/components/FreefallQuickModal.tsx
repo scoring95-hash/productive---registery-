@@ -20,6 +20,7 @@ import {
   getActionDestination,
   loadAiThreads,
   saveAiThreads,
+  updateAiThreadActionStatuses,
 } from '../utils/aiChatStorage';
 import { getThemeMeta } from '../data/themes';
 import { getActiveAiInfo } from '../utils/localCatchUp';
@@ -140,6 +141,9 @@ export function FreefallQuickModal({
   const endRef = useRef<HTMLDivElement | null>(null);
   const recRef = useRef<SpeechRecognitionInstance | null>(null);
   const abortRef = useRef<AbortController | null>(null);
+  // Generation token: Stop/close/clear/new prompt invalidates any in-flight
+  // generation, even if a provider ignores the abort signal and resolves.
+  const generationRef = useRef(0);
 
   const [prompt, setPrompt] = useState('');
   const [busy, setBusy] = useState(false);
@@ -149,6 +153,13 @@ export function FreefallQuickModal({
   const [autoSpeak, setAutoSpeak] = useState(false);
   const [activeAi, setActiveAi] = useState(() => getActiveAiInfo());
   const ttsSupported = useMemo(() => isSpeechSynthesisSupported(), []);
+
+  const stopGeneration = useCallback(() => {
+    generationRef.current += 1;
+    abortRef.current?.abort();
+    abortRef.current = null;
+    setBusy(false);
+  }, []);
 
   const ws = state.settings.workspace;
   const aiLabel =
@@ -197,14 +208,12 @@ export function FreefallQuickModal({
         else headingRef.current?.focus();
       }, 40);
     } else if (!open && dialog.open) {
-      abortRef.current?.abort();
-      abortRef.current = null;
+      stopGeneration();
       stopLocalSpeech();
       setSpeakingTurnId(null);
-      setBusy(false);
       dialog.close();
     }
-  }, [open]);
+  }, [open, stopGeneration]);
 
   useEffect(() => {
     if (turns.length > 0) {
@@ -214,6 +223,7 @@ export function FreefallQuickModal({
 
   useEffect(() => {
     return () => {
+      generationRef.current += 1;
       abortRef.current?.abort();
       stopLocalSpeech();
       try {
@@ -254,6 +264,9 @@ export function FreefallQuickModal({
       abortRef.current?.abort();
       const controller = new AbortController();
       abortRef.current = controller;
+      const generation = ++generationRef.current;
+      const isCurrent = () =>
+        generationRef.current === generation && !controller.signal.aborted;
 
       try {
         const threads = loadAiThreads();
@@ -298,7 +311,7 @@ export function FreefallQuickModal({
             proposed = res.proposedActions;
             engineLabel = `${GEMINI_HELIUM_LABEL} · System AI`;
           } catch (gemErr) {
-            if (gemErr instanceof DOMException && gemErr.name === 'AbortError') return;
+            if (!isCurrent() || (gemErr instanceof DOMException && gemErr.name === 'AbortError')) return;
             runLocalFallback(
               gemErr instanceof Error
                 ? `${gemErr.message} Answered with Local Coach.`
@@ -316,7 +329,7 @@ export function FreefallQuickModal({
             replyText = res.reply;
             engineLabel = `${res.modelUsed} · On-Device`;
           } catch (edgeErr) {
-            if (edgeErr instanceof DOMException && edgeErr.name === 'AbortError') return;
+            if (!isCurrent() || (edgeErr instanceof DOMException && edgeErr.name === 'AbortError')) return;
             runLocalFallback('On-device model unavailable — answered instantly with Local Coach.');
           }
         } else if (requestedProvider === 'openjarvis') {
@@ -334,12 +347,16 @@ export function FreefallQuickModal({
             replyText = res.reply;
             engineLabel = `${res.modelUsed} · Local Server`;
           } catch (srvErr) {
-            if (srvErr instanceof DOMException && srvErr.name === 'AbortError') return;
+            if (!isCurrent() || (srvErr instanceof DOMException && srvErr.name === 'AbortError')) return;
             runLocalFallback('Local server unreachable — answered instantly with Local Coach.');
           }
         } else {
           runLocalFallback();
         }
+
+        // Stopped/closed/superseded while generating: drop the result
+        // entirely — no turn, no speech, no saved thread entry.
+        if (!isCurrent()) return;
 
         const asstTurnId = `qa-${Date.now() + 1}`;
         setTurns((prev) => [
@@ -385,7 +402,7 @@ export function FreefallQuickModal({
         window.dispatchEvent(new Event('pr-ai-chat-updated'));
       } finally {
         if (abortRef.current === controller) abortRef.current = null;
-        setBusy(false);
+        if (generationRef.current === generation) setBusy(false);
       }
     },
     [
@@ -463,6 +480,8 @@ export function FreefallQuickModal({
         return;
       }
     }
+    const status = decision === 'apply' ? 'applied' : 'dismissed';
+    updateAiThreadActionStatuses({ [act.id]: status });
     setTurns((prev) =>
       prev.map((t) =>
         t.id !== turnId
@@ -470,9 +489,7 @@ export function FreefallQuickModal({
           : {
               ...t,
               actions: t.actions?.map((a) =>
-                a.id === act.id
-                  ? { ...a, status: decision === 'apply' ? 'applied' : 'dismissed' }
-                  : a
+                a.id === act.id ? { ...a, status } : a
               ),
             }
       )
@@ -481,6 +498,9 @@ export function FreefallQuickModal({
 
   const handleApplyAll = (turnId: string, pendingActions: AiProposedAction[]) => {
     const idSet = new Set(applyProposedActionsBatch(pendingActions).appliedIds);
+    updateAiThreadActionStatuses(
+      Object.fromEntries([...idSet].map((id) => [id, 'applied' as const]))
+    );
     setTurns((prev) =>
       prev.map((t) =>
         t.id !== turnId
@@ -610,6 +630,7 @@ export function FreefallQuickModal({
               <button
                 type="button"
                 onClick={() => {
+                  stopGeneration();
                   stopLocalSpeech();
                   setSpeakingTurnId(null);
                   setTurns([]);
@@ -805,10 +826,7 @@ export function FreefallQuickModal({
                 <span className="flex-1">Your Personal Assistant is thinking…</span>
                 <button
                   type="button"
-                  onClick={() => {
-                    abortRef.current?.abort();
-                    setBusy(false);
-                  }}
+                  onClick={stopGeneration}
                   className="pr-pill inline-flex min-h-[44px] items-center border border-line bg-surface px-3.5 text-xs font-semibold text-ink cursor-pointer"
                 >
                   Stop
