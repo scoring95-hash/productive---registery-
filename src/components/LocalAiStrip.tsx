@@ -27,7 +27,7 @@ export function LocalAiStrip({
   return (
       <section
         aria-label="AI suggestion"
-        className="pr-panel p-5 sm:p-6 space-y-3.5 animate-soft-in"
+        className="pr-panel p-4 sm:p-6 space-y-3.5 animate-soft-in"
       >
         <div className="flex items-start justify-between gap-3">
           <div className="min-w-0 space-y-1.5">

@@ -949,7 +949,7 @@ export function NotebookLMTab({
                   <input
                     value={sourceSearch}
                     onChange={(e) => setSourceSearch(e.target.value)}
-                    placeholder="Search notes & sources…"
+                    inputMode="search" enterKeyHint="search" placeholder="Search notes & sources…"
                     className="pr-control w-full pl-8 pr-2.5 py-1.5 text-xs"
                   />
                 </div>
@@ -988,7 +988,7 @@ export function NotebookLMTab({
             ) : filteredSources.length === 0 ? (
               <p className="py-4 text-center text-xs text-ink-muted">No matching sources.</p>
             ) : (
-              <div className="space-y-1.5 max-h-[470px] overflow-y-auto pr-0.5 pr-scroll-subtle">
+              <div className="space-y-1.5 max-h-[58dvh] lg:max-h-[470px] overflow-y-auto pr-0.5 pr-scroll-subtle">
                 {filteredSources.map((src) => {
                   const checked = !uncheckedIds[src.id];
                   const citeNum = citationIndexById.get(src.id);
@@ -1007,13 +1007,15 @@ export function NotebookLMTab({
                       }`}
                     >
                       <div className="flex items-start gap-2">
-                        <input
-                          type="checkbox"
-                          checked={checked}
-                          onChange={() => toggleSource(src.id)}
-                          aria-label={`Include source ${src.title}`}
-                          className="mt-1 accent-[var(--accent-primary)]"
-                        />
+                        <label className="flex min-h-[44px] min-w-[44px] shrink-0 cursor-pointer items-start justify-center pt-1 sm:min-h-0 sm:min-w-0 sm:pt-0">
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={() => toggleSource(src.id)}
+                            aria-label={`Include source ${src.title}`}
+                            className="accent-[var(--accent-primary)]"
+                          />
+                        </label>
                         <button
                           type="button"
                           onClick={() => handleOpenSource(src.id)}
@@ -1034,6 +1036,7 @@ export function NotebookLMTab({
                             type="button"
                             onClick={() => updateNoteField(customObj.id, { pinned: !customObj.pinned })}
                             aria-label={customObj.pinned ? 'Unpin note' : 'Pin note'}
+                            data-compact-target
                             title={customObj.pinned ? 'Unpin note' : 'Pin to top'}
                             className={`p-0.5 cursor-pointer ${
                               customObj.pinned ? 'text-primary' : 'text-ink-muted hover:text-ink'
@@ -1062,7 +1065,7 @@ export function NotebookLMTab({
           </aside>
 
           {/* Pane 2: Ask Sources OR Read/Edit Note */}
-          <div className={`${mobilePane === 'chat' ? 'flex' : 'hidden'} lg:flex pr-panel min-h-[500px] lg:min-h-[560px] flex-col p-4 lg:col-span-5`}>
+          <div className={`${mobilePane === 'chat' ? 'flex' : 'hidden'} lg:flex pr-panel pr-short-panel min-h-[500px] lg:min-h-[560px] flex-col p-4 lg:col-span-5`}>
             {/* Center Mode Toggle */}
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line pb-2.5">
               <div className="inline-flex items-center gap-1 rounded-full bg-surface-muted/85 p-0.5">
@@ -1210,7 +1213,7 @@ export function NotebookLMTab({
                   </div>
 
                   {editorPreview ? (
-                    <div className="flex-1 overflow-y-auto rounded-2xl border border-line bg-canvas p-4 pr-scroll-subtle max-h-[400px]">
+                    <div className="flex-1 overflow-y-auto rounded-2xl border border-line bg-canvas p-4 pr-scroll-subtle max-h-[52dvh] lg:max-h-[400px]">
                       {selectedCustomNote.content.trim() ? (
                         <SimpleMarkdown content={selectedCustomNote.content} className="text-xs text-ink" />
                       ) : (
@@ -1222,7 +1225,7 @@ export function NotebookLMTab({
                       value={selectedCustomNote.content}
                       onChange={(e) => updateNoteField(selectedCustomNote.id, { content: e.target.value })}
                       placeholder="Write notes, key formulas, book excerpts, or paste Markdown here — auto-saved privately on this device…"
-                      className="pr-control flex-1 min-h-[340px] w-full resize-none px-3.5 py-3 text-xs leading-relaxed text-ink"
+                      className="pr-control flex-1 pr-short-editor min-h-[340px] w-full resize-none px-3.5 py-3 text-xs leading-relaxed text-ink"
                     />
                   )}
                 </div>
@@ -1232,7 +1235,7 @@ export function NotebookLMTab({
                     <h3 className="pr-heading-sm text-sm font-bold text-ink">{selectedSource.title}</h3>
                     <p className="text-[11px] text-ink-muted">{selectedSource.meta} · Read-only synced source</p>
                   </div>
-                  <div className="flex-1 overflow-y-auto rounded-2xl border border-line bg-canvas p-4 pr-scroll-subtle max-h-[420px]">
+                  <div className="flex-1 overflow-y-auto rounded-2xl border border-line bg-canvas p-4 pr-scroll-subtle max-h-[54dvh] lg:max-h-[420px]">
                     <SimpleMarkdown content={selectedSource.content} className="text-xs text-ink-secondary" />
                   </div>
                   <button
@@ -1271,7 +1274,7 @@ export function NotebookLMTab({
               )
             ) : (
               <>
-                <div className="flex-1 space-y-3 overflow-y-auto py-3 pr-1 max-h-[400px] pr-scroll-subtle">
+                <div className="flex-1 space-y-3 overflow-y-auto py-3 pr-1 max-h-[52dvh] lg:max-h-[400px] pr-scroll-subtle">
                   {studioMessages.length === 0 ? (
                     <div className="space-y-3 pt-2">
                       <p className="text-xs text-ink-muted">
@@ -1424,7 +1427,7 @@ export function NotebookLMTab({
           </div>
 
           {/* Pane 3: Studio Output Dock */}
-          <aside className={`${mobilePane === 'dock' ? 'flex' : 'hidden'} lg:flex pr-panel p-4 flex-col gap-3 lg:col-span-4 max-h-[600px]`}>
+          <aside className={`${mobilePane === 'dock' ? 'flex' : 'hidden'} lg:flex pr-panel p-4 flex-col gap-3 lg:col-span-4 max-h-[68dvh] lg:max-h-[600px]`}>
             <div className="flex items-center gap-1 overflow-x-auto border-b border-line pb-2.5">
               {(
                 [

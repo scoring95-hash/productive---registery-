@@ -218,8 +218,17 @@ export function AiAssistantTab({
   }, []);
 
   useEffect(() => {
+    const end = chatEndRef.current;
+    const scroller = end?.closest<HTMLElement>('.pr-scroll-subtle');
+    if (!end || !scroller) return;
+    const nearBottom =
+      scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 240;
+    if (!nearBottom && messages.length > 1) return;
     const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    chatEndRef.current?.scrollIntoView({ behavior: reduceMotion ? 'auto' : 'smooth' });
+    scroller.scrollTo({
+      top: scroller.scrollHeight,
+      behavior: reduceMotion ? 'auto' : 'smooth',
+    });
   }, [messages.length, chatBusy, activeThreadId]);
 
   useEffect(() => {
@@ -926,6 +935,7 @@ export function AiAssistantTab({
                           type="button"
                           onClick={() => handleDeleteThread(t.id)}
                           aria-label={`Delete ${t.title}`}
+                          data-compact-target
                           className="inline-flex h-6 w-6 items-center justify-center rounded-full text-ink-muted opacity-60 hover:bg-surface hover:text-alert hover:opacity-100 cursor-pointer"
                         >
                           <Trash2 className="h-3 w-3" aria-hidden="true" />
@@ -943,7 +953,7 @@ export function AiAssistantTab({
 
       {/* Center: Conversation Stage */}
       <div
-        className={`pr-panel flex min-h-[520px] flex-col p-4 sm:min-h-[580px] sm:p-6 ${
+        className={`pr-short-panel pr-panel flex min-h-[min(620px,calc(100dvh-180px))] flex-col p-4 sm:min-h-[580px] sm:p-6 ${
           activeArtifact ? 'lg:col-span-5' : 'lg:col-span-9'
         }`}
       >
@@ -1064,7 +1074,7 @@ export function AiAssistantTab({
         </div>
 
         {/* Messages */}
-        <div aria-label="Conversation" className="flex-1 space-y-5 overflow-y-auto py-5 pr-1 max-h-[400px] pr-scroll-subtle sm:max-h-[540px]">
+        <div aria-label="Conversation" className="min-h-[220px] flex-1 space-y-5 overflow-y-auto py-5 pr-1 max-h-[52dvh] pr-scroll-subtle pr-short-scroll sm:max-h-[540px]">
           {messages.length === 1 && (
             <div className="flex flex-col justify-center gap-6 py-6 sm:py-10">
               <div className="mx-auto max-w-md space-y-2 text-center">
@@ -1486,7 +1496,7 @@ export function AiAssistantTab({
               value={chatInput}
               onChange={(e) => setChatInput(e.target.value)}
               onKeyDown={(e) => {
-                if (e.key === 'Enter' && !e.shiftKey) {
+                if (e.key === 'Enter' && !e.shiftKey && window.matchMedia('(pointer: fine)').matches) {
                   e.preventDefault();
                   void sendMessage();
                 }
@@ -1501,7 +1511,7 @@ export function AiAssistantTab({
                       : 'Ask anything… Shift+Enter for new line'
               }
               aria-label="Message your Personal Assistant"
-              className="pr-control min-h-[44px] flex-1 resize-none px-3.5 py-2.5 text-sm"
+              className="pr-control min-h-[48px] min-w-0 flex-1 resize-none px-3.5 py-2.5 text-sm"
             />
 
             {chatBusy ? (
@@ -1547,7 +1557,7 @@ export function AiAssistantTab({
 
       {/* Right Rail: Claude-style Artifact Inspector Drawer */}
       {activeArtifact && (
-        <aside className="pr-panel flex min-h-[420px] max-h-[640px] flex-col p-4 lg:col-span-4 pr-artifact-enter">
+        <aside className="pr-short-panel pr-panel flex min-h-[320px] max-h-[72dvh] flex-col p-4 lg:min-h-[420px] lg:max-h-[640px] lg:col-span-4 pr-artifact-enter">
           <div className="flex items-start justify-between gap-2 border-b border-line pb-3">
             <div className="min-w-0">
               <p className="text-[11px] font-medium text-ink-muted capitalize">
@@ -1618,7 +1628,7 @@ export function AiAssistantTab({
             </div>
           </div>
 
-          <div className="mt-3 flex-1 overflow-y-auto pr-card bg-canvas p-3.5 pr-scroll-subtle">
+          <div className="mt-3 min-h-0 flex-1 overflow-y-auto pr-card bg-canvas p-3.5 pr-scroll-subtle">
             {artifactView === 'preview' ? (
               <SimpleMarkdown content={activeArtifact.markdown} className="text-xs leading-relaxed" />
             ) : (

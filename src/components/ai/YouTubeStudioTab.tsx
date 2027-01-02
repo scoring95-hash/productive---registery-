@@ -815,6 +815,7 @@ export function YouTubeStudioTab({
                   type="button"
                   onClick={() => handleDeleteCue(cue.seconds)}
                   aria-label={`Remove cue ${cue.label}`}
+                  data-compact-target
                   className="inline-flex h-4 w-4 items-center justify-center rounded-full text-ink-muted hover:bg-alert-soft hover:text-alert cursor-pointer"
                 >
                   <X className="h-2.5 w-2.5" />
@@ -834,7 +835,7 @@ export function YouTubeStudioTab({
         </span>
         <textarea
           ref={notesRef}
-          rows={splitMode ? 11 : 5}
+          rows={5}
           value={ytTranscript}
           onChange={(e) => handleTranscriptChange(e.target.value)}
           placeholder="Paste a transcript or type timestamped notes (e.g. [04:32] Key formula)…"
@@ -1032,7 +1033,7 @@ export function YouTubeStudioTab({
                     </div>
                   ) : (
                     <div
-                      className={`overflow-hidden rounded-[var(--radius-card)] border border-line bg-black shadow-sm aspect-video ${
+                      className={`mx-auto w-[min(100%,calc((100dvh-10rem)*16/9))] overflow-hidden rounded-[var(--radius-card)] border border-line bg-black shadow-sm aspect-video lg:w-full ${
                         splitMode ? '' : 'lg:max-h-[46vh] lg:w-full'
                       }`}
                     >
@@ -1268,7 +1269,7 @@ export function YouTubeStudioTab({
             <input
               value={ytLibSearch}
               onChange={(e) => setYtLibSearch(e.target.value)}
-              placeholder="Search titles or notes…"
+              inputMode="search" enterKeyHint="search" placeholder="Search titles or notes…"
               className="pr-control w-full px-2.5 py-1.5 text-xs"
             />
             <div className="flex flex-wrap items-center gap-1">
@@ -1310,7 +1311,7 @@ export function YouTubeStudioTab({
         ) : visibleLibrary.length === 0 ? (
           <p className="py-4 text-center text-xs text-ink-muted">No matching videos.</p>
         ) : (
-          <div className={`gap-2.5 max-h-[640px] overflow-y-auto pr-1 pr-scroll-subtle ${splitMode ? 'grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3' : 'space-y-2.5'}`}>
+          <div className={`gap-2.5 max-h-[68dvh] lg:max-h-[640px] overflow-y-auto pr-1 pr-scroll-subtle ${splitMode ? 'grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3' : 'space-y-2.5'}`}>
             {visibleLibrary.map((vid) => {
               const selected = activeLibraryId === vid.id;
               const cueCount = extractTimestampsFromNotes(vid.userNotes || '').length;

@@ -327,7 +327,7 @@ export function GrillMeView() {
     queue.length > 0 ? Math.round((gotItIds.length / queue.length) * 100) : 0;
 
   return (
-    <div className="space-y-7 animate-soft-in">
+    <div className="space-y-5 animate-soft-in sm:space-y-7">
       <section className="flex flex-col gap-3.5 sm:flex-row sm:items-end sm:justify-between">
         <div>
           <h1 className="pr-heading text-[28px] font-semibold tracking-[-0.025em] text-ink sm:text-[34px]">
@@ -519,7 +519,7 @@ export function GrillMeView() {
 
       {/* Active Drill Card */}
       {sessionActive && !sessionFinished && currentItem && (
-        <section className="pr-panel p-5 space-y-5 sm:p-6">
+        <section className="pr-panel p-4 space-y-5 sm:p-6">
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line pb-3.5">
             <div className="flex flex-wrap items-baseline gap-2 text-xs text-ink-muted">
               <span className="font-mono font-bold tabular-nums text-primary">
@@ -577,7 +577,7 @@ export function GrillMeView() {
                 />
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="font-mono text-[11px] text-ink-muted">
-                    Tip: press Space (outside textbox) to reveal
+                    <span className="pr-keyboard-hint">Tip: press Space (outside textbox) to reveal</span>
                   </span>
                   <button
                     type="button"
@@ -592,15 +592,15 @@ export function GrillMeView() {
               <div className="space-y-4">
                 {draftAnswer.trim() && (
                   <div className="rounded-xl bg-surface-muted/55 px-4 py-3 text-xs text-ink-secondary">
-                    <span className="font-semibold text-ink">Your recall:</span> {draftAnswer}
+                    <span className="font-semibold text-ink">Your recall:</span>{}<span className="whitespace-pre-wrap [overflow-wrap:anywhere]">{draftAnswer}</span>
                   </div>
                 )}
 
                 <div className="pr-card border-primary/40 bg-primary-soft/45 px-4 py-4 space-y-2">
                   <p className="text-xs font-bold text-primary">Reference Answer</p>
-                  <p className="text-sm leading-relaxed text-ink">{currentItem.answer}</p>
+                  <p className="whitespace-pre-wrap [overflow-wrap:anywhere] text-sm leading-relaxed text-ink">{currentItem.answer}</p>
                   {currentItem.formulaCue && (
-                    <p className="font-mono text-xs text-ink-secondary pt-1">
+                    <p className="whitespace-pre-wrap [overflow-wrap:anywhere] font-mono text-xs text-ink-secondary pt-1">
                       Cue: {currentItem.formulaCue}
                     </p>
                   )}
@@ -608,7 +608,7 @@ export function GrillMeView() {
 
                 <div className="flex flex-wrap items-center justify-between gap-2 pt-2">
                   <span className="font-mono text-[11px] text-ink-muted">
-                    Shortcuts: [1] Needs Work · [2] Got It
+                    <span className="pr-keyboard-hint">Shortcuts: [1] Needs Work · [2] Got It</span>
                   </span>
                   <div className="flex items-center gap-2">
                     <button
@@ -636,7 +636,7 @@ export function GrillMeView() {
 
       {/* Session Summary */}
       {sessionActive && sessionFinished && (
-        <section className="pr-panel p-5 space-y-5 sm:p-6">
+        <section className="pr-panel p-4 space-y-5 sm:p-6">
           <div className="flex flex-wrap items-end justify-between gap-4 border-b border-line pb-4">
             <div>
               <p className="text-xs text-ink-muted">Round Complete</p>

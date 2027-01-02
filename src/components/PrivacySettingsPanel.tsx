@@ -316,7 +316,7 @@ export function PrivacySettingsPanel({ onLockNow }: PrivacySettingsPanelProps) {
   const totalBytes = buckets.reduce((sum, b) => sum + b.bytes, 0);
 
   return (
-    <section className="pr-panel p-5 sm:p-6 space-y-7">
+    <section className="pr-panel p-4 sm:p-6 space-y-7">
       {/* Header */}
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
@@ -368,13 +368,13 @@ export function PrivacySettingsPanel({ onLockNow }: PrivacySettingsPanelProps) {
                 'Discreet mode off.'
               )
             }
-            className={`relative mt-0.5 inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors cursor-pointer ${
+            className={`relative mt-0.5 inline-flex h-[28px] w-[52px] shrink-0 items-center rounded-full transition-colors cursor-pointer ${
               prefs.discreetMode ? 'bg-primary' : 'bg-line-strong/70'
             }`}
           >
             <span
               className={`inline-block h-4 w-4 rounded-full shadow-xs transition-transform ${
-                prefs.discreetMode ? 'translate-x-6 bg-primary-ink' : 'translate-x-1 bg-ink'
+                prefs.discreetMode ? 'translate-x-[26px] bg-primary-ink' : 'translate-x-1 bg-ink'
               }`}
             />
           </button>
@@ -404,13 +404,13 @@ export function PrivacySettingsPanel({ onLockNow }: PrivacySettingsPanelProps) {
                 'Strict Offline Shield off.'
               )
             }
-            className={`relative mt-0.5 inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors cursor-pointer ${
+            className={`relative mt-0.5 inline-flex h-[28px] w-[52px] shrink-0 items-center rounded-full transition-colors cursor-pointer ${
               prefs.strictOffline ? 'bg-primary' : 'bg-line-strong/70'
             }`}
           >
             <span
               className={`inline-block h-4 w-4 rounded-full shadow-xs transition-transform ${
-                prefs.strictOffline ? 'translate-x-6 bg-primary-ink' : 'translate-x-1 bg-ink'
+                prefs.strictOffline ? 'translate-x-[26px] bg-primary-ink' : 'translate-x-1 bg-ink'
               }`}
             />
           </button>
@@ -532,6 +532,9 @@ export function PrivacySettingsPanel({ onLockNow }: PrivacySettingsPanelProps) {
                 </label>
                 <input
                   type="password"
+                  autoComplete="current-password"
+                  autoCapitalize="none"
+                  spellCheck={false}
                   required
                   value={currentPin}
                   onChange={(e) => setCurrentPin(e.target.value)}
@@ -545,6 +548,9 @@ export function PrivacySettingsPanel({ onLockNow }: PrivacySettingsPanelProps) {
               </label>
               <input
                 type="password"
+                autoComplete="new-password"
+                autoCapitalize="none"
+                spellCheck={false}
                 required
                 minLength={8}
                 value={newPin}
@@ -558,6 +564,9 @@ export function PrivacySettingsPanel({ onLockNow }: PrivacySettingsPanelProps) {
               </label>
               <input
                 type="password"
+                autoComplete="new-password"
+                autoCapitalize="none"
+                spellCheck={false}
                 required
                 minLength={8}
                 value={confirmPin}
@@ -787,7 +796,7 @@ export function PrivacySettingsPanel({ onLockNow }: PrivacySettingsPanelProps) {
                 </label>
                 <input
                   type="password"
-                  autoFocus
+                  autoFocus={typeof window !== 'undefined' && window.matchMedia('(pointer: fine)').matches}
                   required
                   value={restorePassphrase}
                   onChange={(e) => setRestorePassphrase(e.target.value)}

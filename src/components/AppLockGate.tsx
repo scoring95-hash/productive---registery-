@@ -17,7 +17,18 @@ interface AppLockGateProps {
   onWipeReset?: () => void;
 }
 
+
+function useBodyScrollLock(enabled: boolean) {
+  useEffect(() => {
+    if (!enabled) return;
+    const prev = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => { document.body.style.overflow = prev; };
+  }, [enabled]);
+}
+
 export function AppLockGate({ appName, onUnlock, onWipeReset }: AppLockGateProps) {
+  useBodyScrollLock(true); // pr-body-lock
   const [pin, setPin] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [checking, setChecking] = useState(false);
@@ -83,12 +94,12 @@ export function AppLockGate({ appName, onUnlock, onWipeReset }: AppLockGateProps
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-canvas/95 backdrop-blur-xl px-4"
+      className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-canvas/95 px-4 py-[calc(1rem+env(safe-area-inset-top,0px))] pb-[calc(1rem+env(safe-area-inset-bottom,0px))] backdrop-blur-xl"
       role="dialog"
       aria-modal="true"
       aria-label="Workspace locked"
     >
-      <div className="pr-panel w-full max-w-sm p-7 sm:p-8 text-center space-y-6">
+      <div className="pr-panel my-auto w-full max-w-sm p-6 text-center space-y-6 sm:p-8">
         <div className="flex flex-col items-center gap-3">
           <div className="pr-monogram flex h-12 w-12 items-center justify-center rounded-2xl text-sm font-bold tracking-[0.06em]">
             {initials}
@@ -112,7 +123,7 @@ export function AppLockGate({ appName, onUnlock, onWipeReset }: AppLockGateProps
             <input
               id="pr-unlock-pin"
               type="password"
-              autoFocus
+              autoFocus={typeof window !== 'undefined' && window.matchMedia('(pointer: fine)').matches}
               disabled={cooldownSec > 0}
               autoComplete="current-password"
               value={pin}

@@ -509,17 +509,20 @@ export function DesktopAppTab({
                   <input
                     type={showKey ? 'text' : 'password'}
                     autoComplete="off"
+                    autoCapitalize="off"
+                    autoCorrect="off"
                     spellCheck={false}
                     value={keyInput}
                     onChange={(e) => setKeyInput(e.target.value)}
                     placeholder="Paste your AIza… key from Google AI Studio"
                     aria-label="Personal Gemini API key"
-                    className="pr-control min-h-[40px] w-full px-3 pr-10 py-2 font-mono text-xs"
+                    className="pr-control min-h-[48px] w-full px-3 pr-14 py-2 font-mono text-xs sm:min-h-[40px] sm:pr-10"
                   />
                   <button
                     type="button"
                     onClick={() => setShowKey((v) => !v)}
                     aria-label={showKey ? 'Hide API key' : 'Show API key'}
+                    data-compact-target
                     className="absolute right-2 top-1/2 -translate-y-1/2 rounded-md p-1 text-ink-muted hover:text-ink cursor-pointer"
                   >
                     {showKey ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}

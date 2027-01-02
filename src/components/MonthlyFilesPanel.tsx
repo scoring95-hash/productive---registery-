@@ -243,7 +243,7 @@ export function MonthlyFilesPanel() {
   const s = liveArchive.summary;
 
   return (
-    <section className="pr-panel p-5 sm:p-6 space-y-6">
+    <section className="pr-panel p-4 sm:p-6 space-y-6">
       {/* Header */}
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
@@ -441,7 +441,7 @@ export function MonthlyFilesPanel() {
 
       {/* Saved Private Vault Files List */}
       <div className="space-y-3 pt-2 border-t border-line/60">
-        <div className="flex items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
           <h3 className="text-xs font-semibold text-ink">
             Saved Monthly Files
           </h3>
@@ -643,7 +643,7 @@ export function MonthlyFilesPanel() {
             <div className="max-h-72 overflow-y-auto pr-1 divide-y divide-line/60">
               {previewDigest.map((day) => (
                 <div key={day.date} className="py-2.5 text-xs">
-                  <div className="flex items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
                     <span className="font-mono font-semibold text-ink tabular-nums">
                       {day.date}
                     </span>

@@ -171,7 +171,7 @@ export function HabitChecklistPanel() {
     <section
       id="daily-habits"
       aria-label="Daily habits matrix"
-      className="pr-panel p-5 sm:p-6 space-y-4 scroll-mt-20"
+      className="pr-panel p-4 sm:p-6 space-y-4 scroll-mt-20"
     >
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
@@ -408,7 +408,7 @@ export function HabitChecklistPanel() {
                         {ui.symbol}
                       </span>
                       <div className="min-w-0 flex-1">
-                        <p className="truncate text-sm font-semibold text-ink leading-tight">
+                        <p className="break-words text-sm font-semibold text-ink leading-tight">
                           {h.label}
                         </p>
                         <p className="mt-0.5 text-xs text-ink-muted tabular-nums">
@@ -439,7 +439,7 @@ export function HabitChecklistPanel() {
           </div>
 
           {/* Tablet & Desktop: full 7-day matrix */}
-          <div className="hidden overflow-x-auto -mx-1 px-1 sm:block">
+          <div className="pr-dense-controls hidden overflow-x-auto -mx-1 px-1 sm:block">
             <table className="w-full min-w-[460px] border-collapse text-left text-xs">
               <thead>
                 <tr className="border-b border-line text-[11px] font-medium text-ink-muted">
@@ -518,7 +518,7 @@ export function HabitChecklistPanel() {
                           type="button"
                           onClick={() => deleteHabit(h.id)}
                           aria-label={`Remove habit ${h.label}`}
-                          className="p-1 text-ink-muted opacity-40 hover:opacity-100 hover:text-alert cursor-pointer transition-opacity"
+                          className="pr-touch-visible p-1 text-ink-muted opacity-40 hover:opacity-100 hover:text-alert cursor-pointer transition-opacity"
                         >
                           <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
                         </button>

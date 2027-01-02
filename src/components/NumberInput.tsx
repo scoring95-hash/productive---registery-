@@ -54,6 +54,7 @@ export function NumberInput({
   return (
     <input
       type="number"
+      inputMode={step < 1 ? 'decimal' : 'numeric'}
       min={min}
       max={max}
       step={step}

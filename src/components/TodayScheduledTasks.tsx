@@ -289,6 +289,7 @@ export function TodayScheduledTasks({
             {!isRest && (
               <input
                 type="number"
+                inputMode="decimal"
                 step="0.25"
                 min="0.25"
                 max="12"
@@ -442,7 +443,7 @@ export function TodayScheduledTasks({
   }
 
   return (
-    <section aria-label="Tasks for this date" className="pr-panel p-5 sm:p-6 space-y-3.5">
+    <section aria-label="Tasks for this date" className="pr-panel p-4 sm:p-6 space-y-3.5">
       {innerContent}
     </section>
   );
