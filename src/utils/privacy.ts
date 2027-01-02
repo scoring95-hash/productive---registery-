@@ -108,7 +108,7 @@ export function redactSensitiveText(input: string): string {
     .replace(/\bxox[baprs]-[A-Za-z0-9-]{10,}\b/g, '[redacted token]')
     .replace(/\bBearer\s+[A-Za-z0-9._~+/=-]{8,}/gi, 'Bearer [redacted]')
     .replace(
-      /\b(api[_-]?key|access[_-]?token|password|passphrase|secret)\s*[:=]\s*[^\s,;]+/gi,
+      /\b(api[_-]?key|access[_-]?token|password|passphrase|secret)\s*[:=]\s*(?:\[[^\]]+\]|[^\s,;]+)/gi,
       '$1=[redacted]'
     )
     .replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi, '[redacted email]')
@@ -205,6 +205,39 @@ export function stripSecretFields<T>(value: T, depth = 0): T {
     out[key] = stripSecretFields(child, depth + 1);
   }
   return out as T;
+}
+
+function redactStoredStrings(value: unknown, depth = 0): unknown {
+  if (typeof value === 'string') return redactSensitiveText(value);
+  if (!value || typeof value !== 'object') return value;
+  if (depth > 32) return '[redacted]';
+  if (Array.isArray(value)) return value.map((item) => redactStoredStrings(item, depth + 1));
+  return Object.fromEntries(
+    Object.entries(value as Record<string, unknown>).map(([key, child]) => [
+      key,
+      redactStoredStrings(child, depth + 1),
+    ])
+  );
+}
+
+/**
+ * Prepare a generic local-first value for plaintext browser storage.
+ * JSON objects/arrays lose secret-like fields and credential-shaped text;
+ * ordinary workspace/chat/note content and non-JSON values are preserved
+ * apart from credential redaction. Dedicated API-key storage bypasses the
+ * generic path entirely and is rejected there.
+ */
+export function sanitizePlaintextStorageValue(value: string): string {
+  const trimmed = value.trim();
+  if (trimmed.startsWith('{') || trimmed.startsWith('[') || trimmed.startsWith('"')) {
+    try {
+      const parsed: unknown = JSON.parse(value);
+      return JSON.stringify(redactStoredStrings(stripSecretFields(parsed)));
+    } catch {
+      // Fall through to text redaction for malformed JSON-like content.
+    }
+  }
+  return redactSensitiveText(value);
 }
 
 export interface PrivacyChecklistItem {

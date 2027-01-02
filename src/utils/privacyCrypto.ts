@@ -10,6 +10,7 @@ import {
   DEFAULT_AI_CONTEXT_FLAGS,
   PRIVACY_MODE_CONFIGS,
   PrivacyMode,
+  sanitizePlaintextStorageValue,
   stripSecretFields,
 } from './privacy';
 
@@ -793,7 +794,12 @@ export function vaultSetItem(key: string, value: string): { ok: boolean; error?:
     return { ok: true };
   }
   try {
-    window.localStorage.setItem(key, value);
+    const safeValue = sanitizePlaintextStorageValue(value);
+    // codeql[js/clear-text-storage-of-sensitive-data] Generic local-first user
+    // data only: the dedicated Gemini API key is rejected above, secret-like
+    // JSON fields are stripped, and credential-shaped text is redacted before
+    // this plaintext write. Encrypted-vault data uses the separate path above.
+    window.localStorage.setItem(key, safeValue);
     return { ok: true };
   } catch (err) {
     return {

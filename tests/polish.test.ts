@@ -33,6 +33,7 @@ import {
   pruneByRetention,
   redactSensitiveText,
   sanitizeForAi,
+  sanitizePlaintextStorageValue,
   scopeAiContext,
   stripSecretFields,
 } from '../src/utils/privacy';
@@ -664,4 +665,37 @@ test('persistent Gemini key bypasses generic vault storage and passcode-clear re
       clearPasscode.indexOf('window.localStorage.setItem(k, v)')
   );
   assert.match(clearPasscode, /filter\(\s*\(\[k\]\) => k !== GEMINI_KEY_STORAGE_KEY\s*\)/);
+});
+
+test('generic plaintext storage strips secret fields and redacts credential text', () => {
+  const fakeKey = ['AIza', '1234567890abcdefghij'].join('');
+  const stored = sanitizePlaintextStorageValue(
+    JSON.stringify({
+      title: 'Physics notes',
+      apiKey: fakeKey,
+      nested: { password: 'hidden', note: `remember ${fakeKey}` },
+      messages: [{ content: 'Bearer abcdefghijklmnop', minutes: 25 }],
+    })
+  );
+  assert.deepEqual(JSON.parse(stored), {
+    title: 'Physics notes',
+    nested: { note: 'remember [redacted API key]' },
+    messages: [{ content: 'Bearer [redacted]', minutes: 25 }],
+  });
+  assert.equal(sanitizePlaintextStorageValue('ordinary note'), 'ordinary note');
+  assert.equal(
+    sanitizePlaintextStorageValue(`api_key=${fakeKey}`),
+    'api_key=[redacted]'
+  );
+
+  const privacyCrypto = readFileSync('src/utils/privacyCrypto.ts', 'utf8');
+  const genericSetter = privacyCrypto.slice(
+    privacyCrypto.indexOf('export function vaultSetItem'),
+    privacyCrypto.indexOf('export function vaultRemoveItem')
+  );
+  assert.match(genericSetter, /sanitizePlaintextStorageValue\(value\)/);
+  assert.match(
+    genericSetter,
+    /codeql\[js\/clear-text-storage-of-sensitive-data\][\s\S]*window\.localStorage\.setItem\(key, safeValue\)/
+  );
 });
