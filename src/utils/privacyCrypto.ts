@@ -84,11 +84,11 @@ export interface PrivacyPrefs {
  * changed beyond safer AI-context defaults.
  */
 const DEFAULT_PRIVACY_PREFS: PrivacyPrefs = {
-  mode: 'private',
+  mode: 'balanced',
   discreetMode: false,
-  strictOffline: true,
+  strictOffline: false,
   lockOnHide: false,
-  chatRetentionDays: 7,
+  chatRetentionDays: 30,
   aiContextFlags: { ...DEFAULT_AI_CONTEXT_FLAGS },
 };
 
