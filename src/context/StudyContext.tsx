@@ -90,6 +90,7 @@ import {
 } from '../utils/privacyCrypto';
 
 export type TimerSlotKey = string;
+export type FocusModeKind = 'standard' | 'two-minute';
 
 export interface ToastAction {
   label: string;
@@ -117,6 +118,10 @@ interface StudyContextValue {
   openQuickLog: (mode?: 'lecture' | 'error') => void;
   planImportOpen: boolean;
   setPlanImportOpen: (open: boolean) => void;
+  focusModeOpen: boolean;
+  focusModeKind: FocusModeKind;
+  openFocusMode: (kind?: FocusModeKind) => void;
+  closeFocusMode: () => void;
   activeLog: DailyLog;
   toast: ToastMessage | null;
   showToast: (
@@ -295,6 +300,8 @@ export function StudyProvider({ children }: { children: React.ReactNode }) {
   const [quickLogOpen, setQuickLogOpen] = useState(false);
   const [quickLogMode, setQuickLogMode] = useState<'lecture' | 'error'>('lecture');
   const [planImportOpen, setPlanImportOpen] = useState(false);
+  const [focusModeOpen, setFocusModeOpen] = useState(false);
+  const [focusModeKind, setFocusModeKind] = useState<FocusModeKind>('standard');
   const [toast, setToast] = useState<ToastMessage | null>(null);
   const [storageWarning, setStorageWarning] = useState<string | null>(null);
 
@@ -457,6 +464,15 @@ export function StudyProvider({ children }: { children: React.ReactNode }) {
     setQuickLogOpen(true);
   }, []);
 
+  const openFocusMode = useCallback((kind: FocusModeKind = 'standard') => {
+    setFocusModeKind(kind);
+    setFocusModeOpen(true);
+  }, []);
+
+  const closeFocusMode = useCallback(() => {
+    setFocusModeOpen(false);
+  }, []);
+
   const activeLog = useMemo(
     () => getOrCreateDailyLog(state.dailyLogs, selectedDate),
     [state.dailyLogs, selectedDate]
@@ -476,7 +492,7 @@ export function StudyProvider({ children }: { children: React.ReactNode }) {
       setNowTick(now);
       const prev = latestTimerRef.current;
 
-      if (prev && prev.slot === slot && prev.dateKey === selectedDate) {
+      if (prev && prev.slot === slot) {
         setTimer({ ...prev, running: true, startedAtMs: now });
         return;
       }
@@ -3192,6 +3208,7 @@ export function StudyProvider({ children }: { children: React.ReactNode }) {
     setSelectedDateRaw(getTodayKey());
     setSundayPreviewOverride(null);
     setTimer(null);
+    setFocusModeOpen(false);
     showToast('Workspace reset to defaults.', 'info');
   }, [showToast]);
 
@@ -3209,6 +3226,10 @@ export function StudyProvider({ children }: { children: React.ReactNode }) {
     openQuickLog,
     planImportOpen,
     setPlanImportOpen,
+    focusModeOpen,
+    focusModeKind,
+    openFocusMode,
+    closeFocusMode,
     activeLog,
     toast,
     showToast,

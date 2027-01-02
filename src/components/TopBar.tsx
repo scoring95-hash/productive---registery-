@@ -57,13 +57,13 @@ export function SidebarNav() {
     activeLog,
     activeTab,
     setActiveTab,
-    setSelectedDate,
     setTheme,
     toggleTheme,
     timer,
     timerElapsedSec,
     startTimer,
     pauseTimer,
+    openFocusMode,
   } = useStudy();
 
   const [activeAi, setActiveAi] = useState(() => getActiveAiInfo());
@@ -221,13 +221,10 @@ export function SidebarNav() {
               </button>
               <button
                 type="button"
-                onClick={() => {
-                  setSelectedDate(timer.dateKey);
-                  setActiveTab('today');
-                }}
+                onClick={() => openFocusMode()}
                 className="pr-hero-card-btn-subtle inline-flex items-center justify-center px-2.5 py-1.5 text-xs font-medium cursor-pointer"
               >
-                Open
+                Focus
               </button>
             </div>
           </div>
@@ -243,7 +240,9 @@ export function SidebarNav() {
               type="button"
               disabled={!nextBlock}
               onClick={() => {
-                if (nextBlock) startTimer(nextBlock.id);
+                if (!nextBlock) return;
+                startTimer(nextBlock.id);
+                openFocusMode();
               }}
               className="pr-pill inline-flex w-full items-center justify-center gap-1.5 border border-line/75 bg-surface px-3 py-2 text-xs font-semibold text-ink transition-all hover:border-line-strong hover:bg-primary hover:text-primary-ink cursor-pointer disabled:opacity-50"
             >
@@ -360,7 +359,6 @@ export function TopBar(_props: { onOpenQuickAi?: () => void }) {
     state,
     activeTab,
     setActiveTab,
-    setSelectedDate,
     setPlanImportOpen,
     openQuickLog,
     toggleTheme,
@@ -368,6 +366,7 @@ export function TopBar(_props: { onOpenQuickAi?: () => void }) {
     timerElapsedSec,
     startTimer,
     pauseTimer,
+    openFocusMode,
   } = useStudy();
 
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -519,10 +518,8 @@ export function TopBar(_props: { onOpenQuickAi?: () => void }) {
               <div className="pr-pill inline-flex items-center gap-1.5 border border-line bg-surface px-3.5 py-1.5 text-xs font-mono text-ink shadow-xs">
                 <button
                   type="button"
-                  onClick={() => {
-                    setSelectedDate(timer.dateKey);
-                    setActiveTab('today');
-                  }}
+                  onClick={() => openFocusMode()}
+                  aria-label="Open Focus Mode for the active timer"
                   className="inline-flex items-center gap-1.5 tabular-nums font-semibold cursor-pointer hover:underline"
                 >
                   <span className="font-sans font-medium text-ink-muted">{timerSlotTitle}</span>
@@ -639,11 +636,8 @@ export function TopBar(_props: { onOpenQuickAi?: () => void }) {
             {timer && (
               <button
                 type="button"
-                onClick={() => {
-                  setSelectedDate(timer.dateKey);
-                  setActiveTab('today');
-                }}
-                aria-label={`Active timer: ${formatSecondsTimer(timerElapsedSec)}`}
+                onClick={() => openFocusMode()}
+                aria-label={`Open Focus Mode. Active timer: ${formatSecondsTimer(timerElapsedSec)}`}
                 className="pr-pill inline-flex h-9 items-center gap-1 border border-line bg-surface-muted px-2.5 font-mono text-[11px] font-semibold tabular-nums text-ink cursor-pointer"
               >
                 {timer.running ? (
@@ -780,12 +774,12 @@ export function TopBar(_props: { onOpenQuickAi?: () => void }) {
                     <button
                       type="button"
                       onClick={() => {
-                        setSelectedDate(timer.dateKey);
-                        selectTab('today');
+                        closeDrawer(false);
+                        openFocusMode();
                       }}
                       className="pr-hero-card-btn-subtle inline-flex min-h-[44px] items-center px-3 text-xs font-medium cursor-pointer"
                     >
-                      Open
+                      Focus
                     </button>
                   </div>
                 </div>

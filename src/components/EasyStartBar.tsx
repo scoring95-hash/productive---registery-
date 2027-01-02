@@ -15,9 +15,9 @@ export function EasyStartBar() {
     selectedDate,
     setActiveTab,
     startTimer,
-    pauseTimer,
     timer,
     openQuickLog,
+    openFocusMode,
     showToast,
   } = useStudy();
 
@@ -50,7 +50,7 @@ export function EasyStartBar() {
 
   const pct = targetMin > 0 ? Math.min(100, Math.round((doneMin / targetMin) * 100)) : 0;
   const allBlocksDone = blocksTotal > 0 && blocksDone === blocksTotal;
-  const timerRunning = Boolean(timer?.running && timer.dateKey === selectedDate);
+  const timerRunning = Boolean(timer?.running);
   const blockShort = nextBlock
     ? nextBlock.title.split('·')[0]?.trim() || 'your next block'
     : 'your next block';
@@ -59,9 +59,11 @@ export function EasyStartBar() {
     hour < 12 ? 'Good morning' : hour < 17 ? 'Good afternoon' : 'Good evening';
 
   const startBlock = (twoMinutesOnly: boolean) => {
-    if (timerRunning) {
-      pauseTimer();
-      showToast('Focus paused. Your progress is saved.', 'info');
+    if (timer) {
+      if (!timer.running && nextBlock && timer.slot === nextBlock.id) {
+        startTimer(nextBlock.id);
+      }
+      openFocusMode(twoMinutesOnly ? 'two-minute' : 'standard');
       return;
     }
     if (!nextBlock) {
@@ -69,7 +71,7 @@ export function EasyStartBar() {
       return;
     }
     startTimer(nextBlock.id);
-    setActiveTab('today');
+    openFocusMode(twoMinutesOnly ? 'two-minute' : 'standard');
     showToast(
       twoMinutesOnly
         ? `Just 2 minutes of ${blockShort}. Stopping after that still counts as starting.`
@@ -158,8 +160,8 @@ export function EasyStartBar() {
           ) : (
             <Play className="h-5 w-5" aria-hidden="true" />
           )}
-          <span>{timerRunning ? 'Pause focus' : allBlocksDone ? 'Open Today' : 'Start next block'}</span>
-          <small>{timerRunning ? 'Progress is saved' : blockShort}</small>
+          <span>{timer ? 'Open Focus Mode' : allBlocksDone ? 'Open Today' : 'Start next block'}</span>
+          <small>{timerRunning ? 'Timer is running' : timer ? 'Session paused' : blockShort}</small>
         </button>
         <button type="button" onClick={() => startBlock(true)} className="pr-start-tile">
           <Timer className="h-5 w-5" aria-hidden="true" />
