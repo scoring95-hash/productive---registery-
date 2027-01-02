@@ -1,5 +1,5 @@
 import React, { useMemo } from 'react';
-import { ArrowRight, CheckCircle2, Pause, Play } from 'lucide-react';
+import { ArrowRight, CheckCircle2, NotebookPen, Pause, Play } from 'lucide-react';
 import { useStudy } from '../context/StudyContext';
 import { getNextBestAction } from '../utils/nextAction';
 import { PersonalAssistantButton } from './PersonalAssistantButton';
@@ -11,8 +11,16 @@ import { getBlockLog, getExecutionBlocks } from '../utils/storage';
  * disclosed below instead of competing as equal-weight cards.
  */
 export function NextBestActionCard() {
-  const { state, selectedDate, setActiveTab, timer, startTimer, pauseTimer, showToast } =
-    useStudy();
+  const {
+    state,
+    selectedDate,
+    setActiveTab,
+    timer,
+    startTimer,
+    pauseTimer,
+    openQuickLog,
+    showToast,
+  } = useStudy();
   const summary = useMemo(
     () => getNextBestAction(state, selectedDate),
     [state, selectedDate]
@@ -48,7 +56,7 @@ export function NextBestActionCard() {
     }
     if (startsFocus && nextBlock) {
       startTimer(nextBlock.id);
-      showToast(`Started ${blockShort}. Finish the block, then log it.`, 'success');
+      showToast(`Started ${blockShort}. Even a few minutes count — log it when you stop.`, 'success');
       return;
     }
     setActiveTab(action.tab);
@@ -69,10 +77,10 @@ export function NextBestActionCard() {
   return (
     <section
       aria-label="Your next step"
-      className="pr-panel px-5 py-5 sm:px-6 sm:py-6"
+      className="pr-panel pr-next-step px-5 py-5 sm:px-6 sm:py-6"
     >
-      <p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-ink-muted">
-        Your next step
+      <p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-boards">
+        Start here — one step only
       </p>
       <div className="mt-2 flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
         <div className="min-w-0 max-w-xl">
@@ -92,7 +100,7 @@ export function NextBestActionCard() {
           <button
             type="button"
             onClick={handleCta}
-            className="pr-pill inline-flex min-h-[40px] items-center justify-center gap-1.5 bg-primary px-4 py-2 text-xs font-semibold text-primary-ink shadow-xs transition-colors hover:bg-primary-hover cursor-pointer"
+            className="pr-pill inline-flex min-h-[48px] items-center justify-center gap-2 bg-primary px-5 py-2.5 text-sm font-semibold text-primary-ink shadow-xs transition-colors hover:bg-primary-hover cursor-pointer"
           >
             {timerRunningHere ? (
               <Pause className="h-3.5 w-3.5" aria-hidden="true" />
@@ -108,6 +116,14 @@ export function NextBestActionCard() {
             prompt={action.assistantPrompt}
             label="Help me with this"
           />
+          <button
+            type="button"
+            onClick={() => openQuickLog()}
+            className="pr-pill inline-flex min-h-[40px] items-center justify-center gap-1.5 px-4 py-2 text-xs font-medium text-ink-secondary transition-colors hover:bg-surface-muted/70 hover:text-ink cursor-pointer"
+          >
+            <NotebookPen className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>Log in seconds</span>
+          </button>
         </div>
       </div>
 
