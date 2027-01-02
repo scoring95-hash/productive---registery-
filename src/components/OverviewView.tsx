@@ -26,6 +26,7 @@ import {
 } from '../utils/profilePrefs';
 import { getActiveAiInfo, runUnifiedCatchUp } from '../utils/localCatchUp';
 import { HeliumCommandHead } from './HeliumCommandHead';
+import { EasyStartBar } from './EasyStartBar';
 import { subscribeWebEdge } from '../utils/webEdgeAI';
 import { PlanMetaBudgetPanel } from './PlanMetaBudgetPanel';
 import { WeeklyReviewPanel } from './WeeklyReviewPanel';
@@ -100,7 +101,7 @@ export function OverviewView() {
     showToast,
   } = useStudy();
 
-  const [timeframe, setTimeframe] = useState<Timeframe>('roadmap');
+  const [timeframe, setTimeframe] = useState<Timeframe>('today');
   const [hoveredKey, setHoveredKey] = useState<string | null>(null);
   const [goalHorizon, setGoalHorizon] = useState<GoalHorizon>('daily');
   const [newGoalTitle, setNewGoalTitle] = useState('');
@@ -968,7 +969,11 @@ export function OverviewView() {
 
   return (
     <div className="space-y-5 animate-soft-in sm:space-y-6">
-      {/* Helium — Complete 3D Autonomous Command Head */}
+      {/* One-tap entry first: a lazy or low-energy user can begin before
+          reading anything else. Targets remain visible inside the bar. */}
+      <EasyStartBar />
+
+      {/* Personal Assistant command head */}
       <HeliumCommandHead
         onOpenAiEngines={() => {
           try {
