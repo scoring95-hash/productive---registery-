@@ -1,6 +1,7 @@
 import 'dotenv/config';
 import express from 'express';
 import type { Request, Response } from 'express';
+import { rateLimit } from 'express-rate-limit';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -904,20 +905,29 @@ async function startServer() {
   // Generous per-IP limiter for static assets + the SPA shell
   // (CodeQL missing-rate-limiting #2/#22): far above any real page
   // load, low enough to blunt asset-scraping / shell-flooding.
-  const staticRateLimit = rateLimitMiddleware({
+  // Use the standard express-rate-limit middleware on the filesystem-
+  // serving chains (static assets + SPA sendFile) so the protection is
+  // both real and recognized by security scanners (CodeQL #22).
+  const staticRateLimit = rateLimit({
     windowMs: 60000,
-    max: STATIC_PER_MINUTE,
-    trustProxy: TRUST_PROXY,
-    message: 'Too many requests. Please wait a moment and try again.',
+    limit: STATIC_PER_MINUTE,
+    standardHeaders: 'draft-8',
+    legacyHeaders: false,
+    handler: (req, res) => {
+      sendError(res, 429, 'Too many requests. Please wait a moment and try again.', 'RATE_LIMITED', req);
+    },
   });
   // Separate instance for the SPA fallback chain so a page navigation
   // (static fallthrough + SPA handler) is not double-charged to one
   // bucket; each chain is independently rate-limited.
-  const spaRateLimit = rateLimitMiddleware({
+  const spaRateLimit = rateLimit({
     windowMs: 60000,
-    max: STATIC_PER_MINUTE,
-    trustProxy: TRUST_PROXY,
-    message: 'Too many requests. Please wait a moment and try again.',
+    limit: STATIC_PER_MINUTE,
+    standardHeaders: 'draft-8',
+    legacyHeaders: false,
+    handler: (req, res) => {
+      sendError(res, 429, 'Too many requests. Please wait a moment and try again.', 'RATE_LIMITED', req);
+    },
   });
   app.use(
     [
