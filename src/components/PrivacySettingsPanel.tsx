@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
 import {
   Download,
   Eye,
@@ -14,6 +14,7 @@ import {
 import { useStudy } from '../context/StudyContext';
 import {
   AutoLockMinutes,
+  clearAgentAccessData,
   clearAiChatHistory,
   clearAppPasscode,
   clearCachedModelsData,
@@ -58,6 +59,11 @@ import {
 import { clearAiActionAudit, loadAiActionAudit } from '../utils/aiActionGuard';
 import { loadOpenJarvisConfig, saveOpenJarvisConfig } from '../utils/openJarvis';
 import { ConfirmDialog } from './ConfirmDialog';
+import { loadAgentAccessStore } from '../utils/agentAccess';
+
+const AgentAccessPanel = lazy(() =>
+  import('./AgentAccessPanel').then((m) => ({ default: m.AgentAccessPanel }))
+);
 
 interface PrivacySettingsPanelProps {
   onLockNow?: () => void;
@@ -166,6 +172,32 @@ export function PrivacySettingsPanel({ onLockNow }: PrivacySettingsPanelProps) {
   };
 
   const [auditCount, setAuditCount] = useState(() => loadAiActionAudit().length);
+  const [linkedAi, setLinkedAi] = useState(() => {
+    const store = loadAgentAccessStore();
+    return {
+      mode: store.settings.mode,
+      paused: store.settings.paused,
+      readScopes: store.settings.readScopes.length,
+      proposalScopes: store.settings.proposalScopes.length,
+      pending: store.proposals.filter((p) => p.status === 'pending').length,
+    };
+  });
+
+  useEffect(() => {
+    const syncLinked = () => {
+      const store = loadAgentAccessStore();
+      setLinkedAi({
+        mode: store.settings.mode,
+        paused: store.settings.paused,
+        readScopes: store.settings.readScopes.length,
+        proposalScopes: store.settings.proposalScopes.length,
+        pending: store.proposals.filter((p) => p.status === 'pending').length,
+      });
+      void refreshInventory();
+    };
+    window.addEventListener('pr-agent-access-updated', syncLinked);
+    return () => window.removeEventListener('pr-agent-access-updated', syncLinked);
+  }, [refreshInventory]);
 
   const handlePrivacyMode = (mode: PrivacyMode) => {
     const config = PRIVACY_MODE_CONFIGS[mode];
@@ -390,6 +422,9 @@ export function PrivacySettingsPanel({ onLockNow }: PrivacySettingsPanelProps) {
     } else if (bucket.id === 'chats') {
       clearAiChatHistory();
       showToast('Assistant conversations cleared from this browser.', 'info');
+    } else if (bucket.id === 'linked-ai') {
+      clearAgentAccessData();
+      showToast('Linked AI settings, proposals, and audit cleared.', 'info');
     } else if (bucket.id === 'notes') {
       clearLocalNotesData();
       showToast('Saved local notebook notes cleared.', 'info');
@@ -423,6 +458,7 @@ export function PrivacySettingsPanel({ onLockNow }: PrivacySettingsPanelProps) {
     keyMode,
     backupDue: backupStatus.due,
     lastBackupAt: state.lastBackupAt ?? null,
+    linkedAi,
   });
 
   return (
@@ -552,6 +588,10 @@ export function PrivacySettingsPanel({ onLockNow }: PrivacySettingsPanelProps) {
           )}
         </div>
       </div>
+
+      <Suspense fallback={<p className="text-xs text-ink-muted">Loading Linked AI (MCP)…</p>}>
+        <AgentAccessPanel privacyMode={prefs.mode} strictOffline={prefs.strictOffline} />
+      </Suspense>
 
       {/* Live Whole-App Privacy Controls */}
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -931,10 +971,10 @@ export function PrivacySettingsPanel({ onLockNow }: PrivacySettingsPanelProps) {
                 {keyMode
                   ? ` Your API key is kept ${
                       keyMode === 'session'
-                        ? 'for this browser session only'
+                        ? 'in current page memory only (lost on reload)'
                         : vaultEncrypted
                           ? 'in the encrypted browser vault'
-                          : 'persistently on this device without vault encryption'
+                          : 'in current page memory only (lost on reload) (persistent saving requires the encrypted vault)'
                     } and is never included in backups.`
                   : ' No browser API key is saved, and backups never include API keys.'}
               </p>

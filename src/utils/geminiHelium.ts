@@ -1,17 +1,19 @@
 import { AiActionName, AiCitation, AiProposedAction } from '../types/study';
 import {
+  clearMemoryOnlyGeminiKey,
+  hasMemoryOnlyGeminiKey,
   isStrictOfflineEnabled,
   isVaultEncryptionEnabled,
+  savePersistentGeminiKeyToEncryptedVault,
+  setMemoryOnlyGeminiKey,
   vaultGetItem,
   vaultRemoveItem,
-  vaultSetItem,
 } from './privacyCrypto';
 import { redactSensitiveText, sanitizeForAi } from './privacy';
 
 export const GEMINI_HELIUM_MODEL = 'gemini-helium';
 export const GEMINI_HELIUM_LABEL = 'Personal Assistant';
 export const GEMINI_KEY_STORAGE_KEY = 'productive_registry_gemini_key_v1';
-const GEMINI_KEY_SESSION_KEY = 'productive_registry_gemini_key_session_v1';
 
 export type GeminiKeyStorageMode = 'session' | 'persistent';
 
@@ -21,12 +23,13 @@ export function isGeminiKeyStorageEncrypted(): boolean {
 }
 
 export function getGeminiKeyStorageMode(): GeminiKeyStorageMode | null {
-  try {
-    if (window.sessionStorage.getItem(GEMINI_KEY_SESSION_KEY)) return 'session';
-  } catch {
-    // Ignore restricted storage
+  if (isVaultEncryptionEnabled()) {
+    const key = vaultGetItem(GEMINI_KEY_STORAGE_KEY);
+    if (!key) return null;
+    return hasMemoryOnlyGeminiKey() ? 'session' : 'persistent';
   }
-  return vaultGetItem(GEMINI_KEY_STORAGE_KEY) ? 'persistent' : null;
+  // Reading migrates any legacy web-storage key into page memory.
+  return vaultGetItem(GEMINI_KEY_STORAGE_KEY) ? 'session' : null;
 }
 const GEMINI_INTERACTIONS_URL = 'https://generativelanguage.googleapis.com/v1/interactions';
 
@@ -383,12 +386,6 @@ function notifyGeminiStatus(): void {
 
 export function loadGeminiApiKey(): string {
   try {
-    const sessionKey = window.sessionStorage.getItem(GEMINI_KEY_SESSION_KEY);
-    if (sessionKey?.trim()) return sessionKey.trim();
-  } catch {
-    // Ignore restricted storage
-  }
-  try {
     return (vaultGetItem(GEMINI_KEY_STORAGE_KEY) || '').trim();
   } catch {
     return '';
@@ -402,43 +399,34 @@ export function hasGeminiApiKey(): boolean {
 export function saveGeminiApiKey(
   apiKey: string,
   mode: GeminiKeyStorageMode = 'session'
-): void {
+): GeminiKeyStorageMode | null {
   const clean = apiKey.trim();
   if (!clean) {
     clearGeminiApiKey();
-    return;
+    return null;
   }
-  if (mode === 'session') {
-    // Session-only: kept in sessionStorage, gone when the tab closes,
-    // and any persistent copy is removed.
-    try {
-      window.sessionStorage.setItem(GEMINI_KEY_SESSION_KEY, clean);
-    } catch {
-      // Ignore restricted storage
-    }
-    vaultRemoveItem(GEMINI_KEY_STORAGE_KEY);
+  // Persistent storage is encrypted-vault-only. Session mode is current page
+  // memory only (lost on reload); the key is never written to web storage.
+  let actualMode: GeminiKeyStorageMode =
+    mode === 'persistent' && isVaultEncryptionEnabled() ? 'persistent' : 'session';
+  if (actualMode === 'session') {
+    setMemoryOnlyGeminiKey(clean);
   } else {
-    try {
-      window.sessionStorage.removeItem(GEMINI_KEY_SESSION_KEY);
-    } catch {
-      // Ignore restricted storage
+    const saved = savePersistentGeminiKeyToEncryptedVault(clean);
+    if (!saved.ok) {
+      setMemoryOnlyGeminiKey(clean);
+      actualMode = 'session';
     }
-    // Persistent: AES-256-GCM encrypted when workspace lock is on;
-    // plaintext localStorage when it is off (UI warns about this).
-    vaultSetItem(GEMINI_KEY_STORAGE_KEY, clean);
   }
   if (typeof window !== 'undefined') {
     window.dispatchEvent(new Event('pr-gemini-config-updated'));
   }
   notifyGeminiStatus();
+  return actualMode;
 }
 
 export function clearGeminiApiKey(): void {
-  try {
-    window.sessionStorage.removeItem(GEMINI_KEY_SESSION_KEY);
-  } catch {
-    // Ignore restricted storage
-  }
+  clearMemoryOnlyGeminiKey();
   vaultRemoveItem(GEMINI_KEY_STORAGE_KEY);
   if (typeof window !== 'undefined') {
     window.dispatchEvent(new Event('pr-gemini-config-updated'));

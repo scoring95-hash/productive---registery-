@@ -82,6 +82,7 @@ import {
   recordAiActionAudit,
 } from '../utils/aiActionGuard';
 import { setQuickStartDismissed } from '../utils/profilePrefs';
+import { stripSecretFields } from '../utils/privacy';
 import {
   flushVaultNow,
   isVaultLocked,
@@ -235,11 +236,21 @@ interface StudyContextValue {
   updateYouTubeSource: (id: string, partial: Partial<YouTubeSource>) => void;
   toggleYouTubeWatched: (id: string) => void;
   deleteYouTubeSource: (id: string) => void;
-  applyProposedAction: (action: AiProposedAction) => { ok: boolean; message: string };
+  applyProposedAction: (
+    action: AiProposedAction,
+    opts?: { source?: 'built-in-assistant' | 'linked-ai-mcp' }
+  ) => { ok: boolean; message: string };
   applyProposedActionsBatch: (
     actions: AiProposedAction[],
-    opts?: { autoApply?: boolean }
-  ) => { applied: number; failed: number; heldForReview: number; appliedIds: string[] };
+    opts?: { autoApply?: boolean; source?: 'built-in-assistant' | 'linked-ai-mcp' }
+  ) => {
+    applied: number;
+    failed: number;
+    heldForReview: number;
+    appliedIds: string[];
+    failedIds: string[];
+    results: Array<{ id: string; ok: boolean; message: string }>;
+  };
   undoLastHeliumRun: () => boolean;
   canUndoHelium: boolean;
 
@@ -2030,6 +2041,11 @@ export function StudyProvider({ children }: { children: React.ReactNode }) {
     rechargeDates: StudyOSState['rechargeDates'];
     customGrillCards: StudyOSState['customGrillCards'];
     dailyLogs: StudyOSState['dailyLogs'];
+    errorLog: StudyOSState['errorLog'];
+    tests: StudyOSState['tests'];
+    habits: StudyOSState['habits'];
+    habitLogs: StudyOSState['habitLogs'];
+    settings: StudyOSState['settings'];
     timer: PersistedTimerState | null;
     theme: ThemeId;
     depth: DepthMode;
@@ -2052,6 +2068,11 @@ export function StudyProvider({ children }: { children: React.ReactNode }) {
       rechargeDates: [...(snap.rechargeDates ?? [])],
       customGrillCards: JSON.parse(JSON.stringify(snap.customGrillCards)),
       dailyLogs: JSON.parse(JSON.stringify(snap.dailyLogs)),
+      errorLog: JSON.parse(JSON.stringify(snap.errorLog)),
+      tests: JSON.parse(JSON.stringify(snap.tests)),
+      habits: JSON.parse(JSON.stringify(snap.habits ?? [])),
+      habitLogs: JSON.parse(JSON.stringify(snap.habitLogs ?? {})),
+      settings: JSON.parse(JSON.stringify(snap.settings)),
       timer: latestTimerRef.current ? { ...latestTimerRef.current } : null,
       theme: normalizeThemeId(snap.settings.theme),
       depth: currentDepth,
@@ -2064,13 +2085,17 @@ export function StudyProvider({ children }: { children: React.ReactNode }) {
     if (!snap) return false;
     setState((prev) => ({
       ...prev,
-      settings: { ...prev.settings, theme: snap.theme },
+      settings: { ...snap.settings, theme: snap.theme },
       scheduledTasks: snap.scheduledTasks,
       goals: snap.goals,
       chapters: snap.chapters,
       rechargeDates: snap.rechargeDates,
       customGrillCards: snap.customGrillCards,
       dailyLogs: snap.dailyLogs,
+      errorLog: snap.errorLog,
+      tests: snap.tests,
+      habits: snap.habits,
+      habitLogs: snap.habitLogs,
     }));
     setTimer(snap.timer);
     saveDepthMode(snap.depth);
@@ -2091,7 +2116,12 @@ export function StudyProvider({ children }: { children: React.ReactNode }) {
       const defaultMistake = curState.settings.workspace.mistakeTypes[0] || 'Conceptual';
       const defaultTestType = curState.settings.workspace.testTypes[0] || 'Mock';
       const args = action.args || {};
-      const dateKey = selectedDate || getTodayKey();
+      const selectedKey = selectedDate || getTodayKey();
+      const packetDate =
+        typeof args.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(args.date)
+          ? args.date
+          : selectedKey;
+      const dateKey = packetDate;
       const notify = (msg: string, kind: 'success' | 'info' | 'warning' = 'success') => {
         if (!opts?.silent) showToast(msg, kind);
       };
@@ -2165,25 +2195,31 @@ export function StudyProvider({ children }: { children: React.ReactNode }) {
           const toSlot =
             typeof args.toSlot === 'string' && args.toSlot.trim() ? args.toSlot.trim() : 'Off-Day';
           const titleMatch = typeof args.titleMatch === 'string' ? args.titleMatch.toLowerCase().trim() : '';
-          let movedTitle = '';
-          setState((prev) => {
-            const list = prev.scheduledTasks ?? [];
-            const next = list.map((t) => {
-              const hit = taskId ? t.id === taskId : Boolean(titleMatch && !t.done && t.title.toLowerCase().includes(titleMatch));
-              if (!hit || movedTitle) return t;
-              movedTitle = t.title;
-              return { ...t, date: toDate, slot: toSlot };
-            });
-            return { ...prev, scheduledTasks: next };
-          });
+          const target = (curState.scheduledTasks ?? []).find((t) =>
+            taskId ? t.id === taskId : Boolean(titleMatch && !t.done && t.title.toLowerCase().includes(titleMatch))
+          );
+          const movedTitle = target?.title ?? '';
+          if (target) {
+            setState((prev) => ({
+              ...prev,
+              scheduledTasks: (prev.scheduledTasks ?? []).map((t) =>
+                t.id === target.id ? { ...t, date: toDate, slot: toSlot } : t
+              ),
+            }));
+          }
           notify(movedTitle ? `Moved "${movedTitle}" to ${toDate}.` : 'No matching task found.', movedTitle ? 'success' : 'warning');
           return { ok: Boolean(movedTitle), message: movedTitle ? `Moved "${movedTitle}" to ${toDate}.` : 'Task not found.' };
         }
         case 'rebalanceMissedTasks': {
           if (!opts?.skipUndo) captureHeliumUndo();
-          const rawMoves = Array.isArray(args.moves) ? args.moves : [];
+          const rawMoves = (Array.isArray(args.moves) ? args.moves : []).filter((m) => {
+            if (!m || typeof m !== 'object') return false;
+            const taskId = (m as { taskId?: unknown }).taskId;
+            return typeof taskId === 'string' &&
+              (curState.scheduledTasks ?? []).some((t) => t.id === taskId && !t.done);
+          });
           if (rawMoves.length === 0) {
-            return { ok: false, message: 'No moves to apply.' };
+            return { ok: false, message: 'No matching open tasks to rebalance.' };
           }
           setState((prev) => {
             const existing = [...(prev.scheduledTasks ?? [])];
@@ -2236,16 +2272,18 @@ export function StudyProvider({ children }: { children: React.ReactNode }) {
           if (!opts?.skipUndo) captureHeliumUndo();
           const taskId = typeof args.taskId === 'string' ? args.taskId : '';
           const titleMatch = typeof args.titleMatch === 'string' ? args.titleMatch.toLowerCase().trim() : '';
-          let doneTitle = '';
-          setState((prev) => ({
-            ...prev,
-            scheduledTasks: (prev.scheduledTasks ?? []).map((t) => {
-              const hit = taskId ? t.id === taskId : Boolean(titleMatch && !t.done && t.title.toLowerCase().includes(titleMatch));
-              if (!hit || doneTitle) return t;
-              doneTitle = t.title;
-              return { ...t, done: true };
-            }),
-          }));
+          const target = (curState.scheduledTasks ?? []).find((t) =>
+            taskId ? t.id === taskId && !t.done : Boolean(titleMatch && !t.done && t.title.toLowerCase().includes(titleMatch))
+          );
+          const doneTitle = target?.title ?? '';
+          if (target) {
+            setState((prev) => ({
+              ...prev,
+              scheduledTasks: (prev.scheduledTasks ?? []).map((t) =>
+                t.id === target.id ? { ...t, done: true } : t
+              ),
+            }));
+          }
           notify(doneTitle ? `Completed "${doneTitle}".` : 'No matching task found.', doneTitle ? 'success' : 'warning');
           return { ok: Boolean(doneTitle), message: doneTitle ? `Marked "${doneTitle}" done.` : 'Task not found.' };
         }
@@ -2286,16 +2324,18 @@ export function StudyProvider({ children }: { children: React.ReactNode }) {
             statusRaw === 'Backlog'
               ? statusRaw
               : 'Done';
-          let updatedTitle = '';
-          setState((prev) => ({
-            ...prev,
-            chapters: prev.chapters.map((c) => {
-              const hit = chId ? c.id === chId : Boolean(titleMatch && c.title.toLowerCase().includes(titleMatch));
-              if (!hit || updatedTitle) return c;
-              updatedTitle = c.title;
-              return { ...c, status: nextStatus };
-            }),
-          }));
+          const target = curState.chapters.find((c) =>
+            chId ? c.id === chId : Boolean(titleMatch && c.title.toLowerCase().includes(titleMatch))
+          );
+          const updatedTitle = target?.title ?? '';
+          if (target) {
+            setState((prev) => ({
+              ...prev,
+              chapters: prev.chapters.map((c) =>
+                c.id === target.id ? { ...c, status: nextStatus } : c
+              ),
+            }));
+          }
           notify(updatedTitle ? `Updated "${updatedTitle}" to ${nextStatus}.` : 'Chapter not found.', updatedTitle ? 'success' : 'warning');
           return { ok: Boolean(updatedTitle), message: updatedTitle ? `Updated "${updatedTitle}".` : 'Chapter not found.' };
         }
@@ -2329,16 +2369,18 @@ export function StudyProvider({ children }: { children: React.ReactNode }) {
           if (!opts?.skipUndo) captureHeliumUndo();
           const goalId = typeof args.goalId === 'string' ? args.goalId : '';
           const titleMatch = typeof args.titleMatch === 'string' ? args.titleMatch.toLowerCase().trim() : '';
-          let doneTitle = '';
-          setState((prev) => ({
-            ...prev,
-            goals: (prev.goals ?? []).map((g) => {
-              const hit = goalId ? g.id === goalId : Boolean(titleMatch && !g.done && g.title.toLowerCase().includes(titleMatch));
-              if (!hit || doneTitle) return g;
-              doneTitle = g.title;
-              return { ...g, done: true };
-            }),
-          }));
+          const target = (curState.goals ?? []).find((g) =>
+            goalId ? g.id === goalId && !g.done : Boolean(titleMatch && !g.done && g.title.toLowerCase().includes(titleMatch))
+          );
+          const doneTitle = target?.title ?? '';
+          if (target) {
+            setState((prev) => ({
+              ...prev,
+              goals: (prev.goals ?? []).map((g) =>
+                g.id === target.id ? { ...g, done: true } : g
+              ),
+            }));
+          }
           notify(doneTitle ? `Completed goal "${doneTitle}".` : 'Goal not found.', doneTitle ? 'success' : 'warning');
           return { ok: Boolean(doneTitle), message: doneTitle ? `Completed goal "${doneTitle}".` : 'Goal not found.' };
         }
@@ -2373,7 +2415,7 @@ export function StudyProvider({ children }: { children: React.ReactNode }) {
             question: typeof args.question === 'string' ? args.question.trim() : 'Recall question',
             answer: typeof args.answer === 'string' ? args.answer.trim() : 'Answer',
             formulaCue: typeof args.formulaCue === 'string' && args.formulaCue.trim() ? args.formulaCue.trim() : undefined,
-            ...initialReviewSchedule(getTodayKey()),
+            ...initialReviewSchedule(dateKey),
           };
           setState((prev) => ({
             ...prev,
@@ -2397,7 +2439,7 @@ export function StudyProvider({ children }: { children: React.ReactNode }) {
             question: `Avoid this mistake in ${e.chapter}: ${e.summary}`,
             answer: e.takeaway || 'Verify steps carefully before submitting.',
             formulaCue: e.mistakeType,
-            ...initialReviewSchedule(getTodayKey()),
+            ...initialReviewSchedule(dateKey),
           }));
           setState((prev) => ({
             ...prev,
@@ -2424,6 +2466,24 @@ export function StudyProvider({ children }: { children: React.ReactNode }) {
           setState((prev) => ({ ...prev, tests: [...prev.tests, test] }));
           notify(`Scheduled "${test.title}" for ${dateStr}.`);
           return { ok: true, message: `Scheduled "${test.title}".` };
+        }
+        case 'markHabitDone': {
+          if (!opts?.skipUndo) captureHeliumUndo();
+          const habitId = typeof args.habitId === 'string' ? args.habitId : '';
+          const titleMatch = typeof args.titleMatch === 'string' ? args.titleMatch.toLowerCase().trim() : '';
+          const target = (curState.habits ?? []).find((h) =>
+            habitId ? h.id === habitId : Boolean(titleMatch && h.label.toLowerCase().includes(titleMatch))
+          );
+          if (!target) return { ok: false, message: 'Habit not found.' };
+          setState((prev) => ({
+            ...prev,
+            habitLogs: {
+              ...(prev.habitLogs ?? {}),
+              [dateKey]: { ...(prev.habitLogs?.[dateKey] ?? {}), [target.id]: 'done' },
+            },
+          }));
+          notify(`Marked habit "${target.label}" done.`);
+          return { ok: true, message: `Marked habit "${target.label}" done.` };
         }
         case 'addRechargeDate': {
           const d =
@@ -2543,7 +2603,12 @@ export function StudyProvider({ children }: { children: React.ReactNode }) {
   const applyProposedAction = useCallback(
     (
       action: AiProposedAction,
-      opts?: { skipUndo?: boolean; silent?: boolean; auto?: boolean }
+      opts?: {
+        skipUndo?: boolean;
+        silent?: boolean;
+        auto?: boolean;
+        source?: 'built-in-assistant' | 'linked-ai-mcp';
+      }
     ): { ok: boolean; message: string } => {
       const guarded = guardAiAction(action.name, action.args);
       if (!guarded.ok) {
@@ -2554,6 +2619,7 @@ export function StudyProvider({ children }: { children: React.ReactNode }) {
           summary: String(action.summary || '').slice(0, 200),
           ok: false,
           auto: Boolean(opts?.auto),
+          source: opts?.source ?? 'built-in-assistant',
         });
         return { ok: false, message: guarded.error || 'Disallowed AI action.' };
       }
@@ -2570,6 +2636,7 @@ export function StudyProvider({ children }: { children: React.ReactNode }) {
         summary: String(action.summary || '').slice(0, 200),
         ok: result.ok,
         auto: Boolean(opts?.auto),
+        source: opts?.source ?? 'built-in-assistant',
       });
       return result;
     },
@@ -2579,35 +2646,50 @@ export function StudyProvider({ children }: { children: React.ReactNode }) {
   const applyProposedActionsBatch = useCallback(
     (
       actions: AiProposedAction[],
-      opts?: { autoApply?: boolean }
-    ): { applied: number; failed: number; heldForReview: number; appliedIds: string[] } => {
-      if (actions.length === 0) return { applied: 0, failed: 0, heldForReview: 0, appliedIds: [] };
+      opts?: { autoApply?: boolean; source?: 'built-in-assistant' | 'linked-ai-mcp' }
+    ): {
+      applied: number;
+      failed: number;
+      heldForReview: number;
+      appliedIds: string[];
+      failedIds: string[];
+      results: Array<{ id: string; ok: boolean; message: string }>;
+    } => {
+      if (actions.length === 0) {
+        return { applied: 0, failed: 0, heldForReview: 0, appliedIds: [], failedIds: [], results: [] };
+      }
       captureHeliumUndo();
       let applied = 0;
       let failed = 0;
       let heldForReview = 0;
       const appliedIds: string[] = [];
+      const failedIds: string[] = [];
+      const results: Array<{ id: string; ok: boolean; message: string }> = [];
       for (const act of actions) {
         if (opts?.autoApply && !isAutoApplySafe(act.name)) {
           // Auto-apply never executes high-impact/destructive actions.
           heldForReview += 1;
+          results.push({ id: act.id, ok: false, message: 'Held for your review.' });
           continue;
         }
         const res = applyProposedAction(act, {
           skipUndo: true,
           silent: true,
           auto: Boolean(opts?.autoApply),
+          source: opts?.source,
         });
+        results.push({ id: act.id, ok: res.ok, message: res.message });
         if (res.ok) {
           applied += 1;
           appliedIds.push(act.id);
         } else {
           failed += 1;
+          failedIds.push(act.id);
         }
       }
       if (applied > 0) {
         showToast(
-          `Personal Assistant applied ${applied} action${applied === 1 ? '' : 's'} — Undo available anytime.${
+          `${opts?.source === 'linked-ai-mcp' ? 'Approved linked-AI proposal' : 'Personal Assistant'} applied ${applied} action${applied === 1 ? '' : 's'} — Undo available anytime.${
             heldForReview > 0
               ? ` ${heldForReview} high-impact action${heldForReview === 1 ? '' : 's'} held for your review.`
               : ''
@@ -2620,7 +2702,7 @@ export function StudyProvider({ children }: { children: React.ReactNode }) {
           'info'
         );
       }
-      return { applied, failed, heldForReview, appliedIds };
+      return { applied, failed, heldForReview, appliedIds, failedIds, results };
     },
     [captureHeliumUndo, applyProposedAction, showToast]
   );
@@ -3075,7 +3157,7 @@ export function StudyProvider({ children }: { children: React.ReactNode }) {
             error: 'Backup file is too large (maximum 10 MB).',
           };
         }
-        const parsed = stripDangerousKeys(JSON.parse(rawText));
+        const parsed = stripSecretFields(stripDangerousKeys(JSON.parse(rawText)));
         const validation = validateBackupCandidate(parsed, STATE_VERSION);
         if (!validation.ok || !isValidState(parsed)) {
           return {

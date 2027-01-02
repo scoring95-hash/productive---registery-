@@ -10,6 +10,7 @@ import {
   DEFAULT_AI_CONTEXT_FLAGS,
   PRIVACY_MODE_CONFIGS,
   PrivacyMode,
+  sanitizePlaintextStorageValue,
   stripSecretFields,
 } from './privacy';
 
@@ -41,11 +42,13 @@ const NB_EXPORT_META_KEY = 'productive_registry_nb_export_v1';
 const LOCAL_NOTES_KEY = 'productive_registry_local_notes_v1';
 const OPENJARVIS_CONFIG_KEY = 'productive_registry_openjarvis_v1';
 const GEMINI_KEY_STORAGE_KEY = 'productive_registry_gemini_key_v1';
+const GEMINI_KEY_LEGACY_SESSION_KEY = 'productive_registry_gemini_key_session_v1';
 const PROFILE_USAGE_KEY = 'productive_registry_profile_usage_v1';
 const QUICK_START_DISMISSED_KEY = 'productive_registry_quick_start_dismissed_v1';
 const SURFACE_FINISH_KEY = 'productive_registry_finish_v1';
 const DEPTH_MODE_KEY = 'productive_registry_depth_v1';
 const MODEL_META_KEY = 'pr_web_edge_saved_models_v1';
+export const AGENT_ACCESS_STORAGE_KEY = 'pr_agent_access_v1';
 
 export const VAULT_PROTECTED_KEYS = [
   WORKSPACE_STORAGE_KEY,
@@ -56,6 +59,7 @@ export const VAULT_PROTECTED_KEYS = [
   LOCAL_NOTES_KEY,
   OPENJARVIS_CONFIG_KEY,
   GEMINI_KEY_STORAGE_KEY,
+  AGENT_ACCESS_STORAGE_KEY,
 ] as const;
 
 export const MAX_FAILED_ATTEMPTS = 5;
@@ -120,7 +124,7 @@ export interface EncryptedWorkspaceBackup {
 }
 
 export interface LocalDataBucket {
-  id: 'workspace' | 'chats' | 'notes' | 'config' | 'months' | 'models';
+  id: 'workspace' | 'chats' | 'notes' | 'config' | 'months' | 'models' | 'linked-ai';
   label: string;
   detail: string;
   bytes: number;
@@ -132,6 +136,8 @@ export interface LocalDataBucket {
 
 let activeVaultKey: CryptoKey | null = null;
 const vaultMemoryCache = new Map<string, string>();
+// Session-mode Gemini keys live only here: current page memory, never web storage.
+let memoryOnlyGeminiKey: string | null = null;
 let vaultDirty = false;
 let vaultFlushTimer: number | null = null;
 let pendingFlushPromise: Promise<void> = Promise.resolve();
@@ -599,6 +605,22 @@ function snapshotPlaintextKeysToMap(): Map<string, string> {
       // Ignore
     }
   }
+  // A legacy persistent plaintext key migrates into the encrypted snapshot.
+  // A legacy session copy stays memory-only and is not made persistent.
+  let legacySessionKey: string | null = null;
+  try {
+    legacySessionKey = window.sessionStorage.getItem(GEMINI_KEY_LEGACY_SESSION_KEY);
+  } catch {
+    // Ignore restricted storage
+  }
+  if (legacySessionKey?.trim() && !memoryOnlyGeminiKey && !map.has(GEMINI_KEY_STORAGE_KEY)) {
+    memoryOnlyGeminiKey = legacySessionKey.trim();
+  }
+  try {
+    window.sessionStorage.removeItem(GEMINI_KEY_LEGACY_SESSION_KEY);
+  } catch {
+    // Ignore restricted storage
+  }
   return map;
 }
 
@@ -632,10 +654,110 @@ export function flushVaultNow(): Promise<void> {
   return pendingFlushPromise;
 }
 
+function removeLegacyGeminiKeyCopies(): void {
+  try {
+    window.localStorage.removeItem(GEMINI_KEY_STORAGE_KEY);
+  } catch {
+    // Ignore restricted storage
+  }
+  try {
+    window.sessionStorage.removeItem(GEMINI_KEY_LEGACY_SESSION_KEY);
+  } catch {
+    // Ignore restricted storage
+  }
+}
+
+/**
+ * One-time migration for keys written by older versions. The legacy value is
+ * read once, both web-storage copies are removed, and the key is kept only in
+ * current page memory unless an encrypted-vault copy already takes precedence.
+ */
+function migrateLegacyGeminiKeyToMemory(): string | null {
+  if (memoryOnlyGeminiKey) {
+    removeLegacyGeminiKeyCopies();
+    return memoryOnlyGeminiKey;
+  }
+  let legacy: string | null = null;
+  try {
+    legacy = window.sessionStorage.getItem(GEMINI_KEY_LEGACY_SESSION_KEY);
+  } catch {
+    // Ignore restricted storage
+  }
+  if (!legacy) {
+    try {
+      legacy = window.localStorage.getItem(GEMINI_KEY_STORAGE_KEY);
+    } catch {
+      // Ignore restricted storage
+    }
+  }
+  removeLegacyGeminiKeyCopies();
+  memoryOnlyGeminiKey = legacy?.trim() ? legacy.trim() : null;
+  return memoryOnlyGeminiKey;
+}
+
+export function hasMemoryOnlyGeminiKey(): boolean {
+  return Boolean(memoryOnlyGeminiKey || migrateLegacyGeminiKeyToMemory());
+}
+
+/** Keep a Gemini key for this page session only; removes any persistent copy. */
+export function setMemoryOnlyGeminiKey(value: string): void {
+  memoryOnlyGeminiKey = value.trim() || null;
+  removeLegacyGeminiKeyCopies();
+  if (isVaultEncryptionEnabled() && activeVaultKey && vaultMemoryCache.delete(GEMINI_KEY_STORAGE_KEY)) {
+    scheduleVaultFlush();
+  }
+}
+
+export function clearMemoryOnlyGeminiKey(): void {
+  memoryOnlyGeminiKey = null;
+  removeLegacyGeminiKeyCopies();
+}
+
+/**
+ * Dedicated persistent Gemini-key path. The key is held only in the decrypted
+ * in-memory vault cache and reaches web storage solely inside the AES-GCM
+ * encrypted vault envelope written by persistVaultSnapshot(). It is never
+ * passed through the generic vaultSetItem()/localStorage path.
+ */
+export function savePersistentGeminiKeyToEncryptedVault(
+  value: string
+): { ok: boolean; error?: string } {
+  if (typeof window === 'undefined') return { ok: false, error: 'Browser storage unavailable.' };
+  const clean = value.trim();
+  if (!clean) return { ok: false, error: 'Gemini API key is empty.' };
+  if (!isVaultEncryptionEnabled()) {
+    return {
+      ok: false,
+      error: 'Persistent Gemini API key storage requires the encrypted workspace vault.',
+    };
+  }
+  if (!activeVaultKey) {
+    return { ok: false, error: 'Workspace is locked.' };
+  }
+  vaultMemoryCache.set(GEMINI_KEY_STORAGE_KEY, clean);
+  memoryOnlyGeminiKey = null;
+  removeLegacyGeminiKeyCopies();
+  scheduleVaultFlush();
+  return { ok: true };
+}
+
 // ---------- Synchronous Vault-Backed Storage Accessors ----------
 
 export function vaultGetItem(key: string): string | null {
   if (typeof window === 'undefined') return null;
+  if (key === GEMINI_KEY_STORAGE_KEY) {
+    if (isVaultEncryptionEnabled()) {
+      if (!activeVaultKey) return null;
+      const persistent = vaultMemoryCache.get(key) ?? null;
+      if (persistent) {
+        memoryOnlyGeminiKey = null;
+        removeLegacyGeminiKeyCopies();
+        return persistent;
+      }
+      return migrateLegacyGeminiKeyToMemory();
+    }
+    return migrateLegacyGeminiKeyToMemory();
+  }
   if (isVaultEncryptionEnabled()) {
     if (!activeVaultKey) return null;
     return vaultMemoryCache.get(key) ?? null;
@@ -649,6 +771,15 @@ export function vaultGetItem(key: string): string | null {
 
 export function vaultSetItem(key: string, value: string): { ok: boolean; error?: string } {
   if (typeof window === 'undefined') return { ok: false, error: 'Browser storage unavailable.' };
+  if (key === GEMINI_KEY_STORAGE_KEY) {
+    // Reject rather than redirect: API keys must use
+    // savePersistentGeminiKeyToEncryptedVault() or setMemoryOnlyGeminiKey(),
+    // never this generic storage path.
+    return {
+      ok: false,
+      error: 'Gemini API keys must use dedicated encrypted-vault or memory-only storage.',
+    };
+  }
   if (isVaultEncryptionEnabled()) {
     if (!activeVaultKey) {
       return { ok: false, error: 'Workspace is locked.' };
@@ -663,7 +794,12 @@ export function vaultSetItem(key: string, value: string): { ok: boolean; error?:
     return { ok: true };
   }
   try {
-    window.localStorage.setItem(key, value);
+    const safeValue = sanitizePlaintextStorageValue(value);
+    // codeql[js/clear-text-storage-of-sensitive-data] Generic local-first user
+    // data only: the dedicated Gemini API key is rejected above, secret-like
+    // JSON fields are stripped, and credential-shaped text is redacted before
+    // this plaintext write. Encrypted-vault data uses the separate path above.
+    window.localStorage.setItem(key, safeValue);
     return { ok: true };
   } catch (err) {
     return {
@@ -675,6 +811,7 @@ export function vaultSetItem(key: string, value: string): { ok: boolean; error?:
 
 export function vaultRemoveItem(key: string): void {
   if (typeof window === 'undefined') return;
+  if (key === GEMINI_KEY_STORAGE_KEY) clearMemoryOnlyGeminiKey();
   if (isVaultEncryptionEnabled()) {
     if (!activeVaultKey) return;
     vaultMemoryCache.delete(key);
@@ -804,7 +941,13 @@ export async function setAppPasscode(
     }
     activeVaultKey = vaultKey;
     vaultDirty = false;
+    if (vaultMemoryCache.has(GEMINI_KEY_STORAGE_KEY)) memoryOnlyGeminiKey = null;
     removePlaintextVaultKeys();
+    try {
+      window.sessionStorage.removeItem(GEMINI_KEY_LEGACY_SESSION_KEY);
+    } catch {
+      // Ignore restricted storage
+    }
 
     // Encrypt / re-encrypt monthly archive vault files in OPFS & IndexedDB
     for (const cb of monthVaultCallbacks) {
@@ -887,6 +1030,12 @@ export async function unlockAppVault(
 
       activeVaultKey = vaultKey;
       vaultDirty = false;
+      if (vaultMemoryCache.has(GEMINI_KEY_STORAGE_KEY)) {
+        memoryOnlyGeminiKey = null;
+        removeLegacyGeminiKeyCopies();
+      } else {
+        migrateLegacyGeminiKeyToMemory();
+      }
       removePlaintextVaultKeys();
       window.dispatchEvent(new Event('pr-vault-unlocked'));
       return { ok: true, upgraded: false };
@@ -935,6 +1084,7 @@ export function lockAppVault(options?: { broadcast?: boolean }): void {
 
   activeVaultKey = null;
   vaultMemoryCache.clear();
+  memoryOnlyGeminiKey = null;
   vaultDirty = false;
 
   try {
@@ -972,9 +1122,23 @@ export async function clearAppPasscode(): Promise<void> {
   }
   flushGeneration += 1;
 
-  // Restore decrypted entries back to normal localStorage before removing lock
+  // Restore decrypted entries back to normal localStorage before removing
+  // the lock, except the Gemini API key: without the encrypted vault it
+  // moves to current page memory only and is never restored to web storage.
   if (oldKey) {
-    for (const [k, v] of vaultMemoryCache.entries()) {
+    // Extract the Gemini key to page memory and remove it from the cache
+    // before constructing the entries that will be restored to localStorage,
+    // so the sensitive value is never part of the restore loop.
+    const persistentGeminiKey = vaultMemoryCache.get(GEMINI_KEY_STORAGE_KEY);
+    vaultMemoryCache.delete(GEMINI_KEY_STORAGE_KEY);
+    if (persistentGeminiKey !== undefined) {
+      memoryOnlyGeminiKey = persistentGeminiKey.trim() || null;
+      removeLegacyGeminiKeyCopies();
+    }
+    const restorableEntries = [...vaultMemoryCache.entries()].filter(
+      ([k]) => k !== GEMINI_KEY_STORAGE_KEY
+    );
+    for (const [k, v] of restorableEntries) {
       try {
         window.localStorage.setItem(k, v);
       } catch {
@@ -984,6 +1148,8 @@ export async function clearAppPasscode(): Promise<void> {
     for (const cb of monthVaultCallbacks) {
       await cb(null, oldKey).catch(() => undefined);
     }
+  } else {
+    migrateLegacyGeminiKeyToMemory();
   }
 
   activeVaultKey = null;
@@ -1196,6 +1362,8 @@ export async function getLocalDataInventory(): Promise<LocalDataBucket[]> {
   let configCount = 0;
   let modelBytes = 0;
   let modelCount = 0;
+  let agentBytes = 0;
+  let agentPending = 0;
 
   try {
     wsBytes =
@@ -1233,6 +1401,15 @@ export async function getLocalDataInventory(): Promise<LocalDataBucket[]> {
       byteLen(finishRaw) +
       byteLen(depthRaw);
     configCount = [ojRaw, geminiKeyRaw, usageRaw, qsRaw, finishRaw, depthRaw].filter(Boolean).length;
+
+    const agentRaw = vaultGetItem(AGENT_ACCESS_STORAGE_KEY);
+    agentBytes = byteLen(agentRaw);
+    if (agentRaw) {
+      const parsed = JSON.parse(agentRaw) as { proposals?: Array<{ status?: string }> };
+      agentPending = Array.isArray(parsed.proposals)
+        ? parsed.proposals.filter((p) => p.status === 'pending').length
+        : 0;
+    }
 
     const modelsRaw = window.localStorage.getItem(MODEL_META_KEY);
     if (modelsRaw) {
@@ -1294,6 +1471,14 @@ export async function getLocalDataInventory(): Promise<LocalDataBucket[]> {
       encrypted,
     },
     {
+      id: 'linked-ai',
+      label: 'Linked AI (MCP) Access',
+      detail: `${agentPending} pending proposal${agentPending === 1 ? '' : 's'} · settings, approval queue, and audit ${encrypted ? 'encrypted' : 'on this device'} · never in backups`,
+      bytes: agentBytes,
+      count: agentPending,
+      encrypted,
+    },
+    {
       id: 'models',
       label: 'Cached Local AI Models',
       detail: `${modelCount} downloaded model file${modelCount === 1 ? '' : 's'}`,
@@ -1309,6 +1494,16 @@ export function clearAiChatHistory(): void {
     vaultRemoveItem(AI_THREADS_KEY);
     vaultRemoveItem(AI_CHAT_KEY);
     vaultRemoveItem(NB_EXPORT_META_KEY);
+    window.dispatchEvent(new Event('pr-local-data-cleared'));
+  } catch {
+    // Ignore
+  }
+}
+
+export function clearAgentAccessData(): void {
+  try {
+    vaultRemoveItem(AGENT_ACCESS_STORAGE_KEY);
+    window.dispatchEvent(new Event('pr-agent-access-updated'));
     window.dispatchEvent(new Event('pr-local-data-cleared'));
   } catch {
     // Ignore
@@ -1443,6 +1638,7 @@ export async function wipeAllLocalData(): Promise<void> {
   flushGeneration += 1;
   activeVaultKey = null;
   vaultMemoryCache.clear();
+  memoryOnlyGeminiKey = null;
   vaultDirty = false;
 
   await clearMonthlyVaultFiles();

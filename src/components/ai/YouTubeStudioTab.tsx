@@ -60,7 +60,7 @@ interface YouTubeDraft {
   citations: AiCitation[];
 }
 
-const YT_SESSION_KEY = 'pr_yt_session_draft_v1';
+const YT_LEGACY_SESSION_KEY = 'pr_yt_session_draft_v1';
 
 interface SavedYtSession {
   ytUrl: string;
@@ -76,15 +76,17 @@ interface SavedYtSession {
   ytDraft: YouTubeDraft | null;
 }
 
+// Drafts/transcripts stay in module memory for this SPA page session only.
+// They are never written to sessionStorage/localStorage and are lost on reload.
+let ytSessionMemoryCache: SavedYtSession | null = null;
+
 function loadYtSession(): Partial<SavedYtSession> | null {
   try {
-    const raw = window.sessionStorage.getItem(YT_SESSION_KEY);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw);
-    return parsed && typeof parsed === 'object' ? (parsed as Partial<SavedYtSession>) : null;
+    window.sessionStorage.removeItem(YT_LEGACY_SESSION_KEY);
   } catch {
-    return null;
+    // Ignore restricted storage
   }
+  return ytSessionMemoryCache;
 }
 
 export function YouTubeStudioTab({
@@ -164,26 +166,21 @@ export function YouTubeStudioTab({
   const [ytDraft, setYtDraft] = useState<YouTubeDraft | null>(() => initialSession?.ytDraft || null);
   const [ytAnalyzing, setYtAnalyzing] = useState(false);
 
-  // Persist active draft across AI sub-tabs (Notes / Assistant / YouTube)
+  // Keep the active draft across AI sub-tabs in memory only (lost on reload).
   useEffect(() => {
-    try {
-      const payload: SavedYtSession = {
-        ytUrl,
-        ytSubject,
-        ytChapter,
-        ytTitleEdit,
-        ytTranscript,
-        playerStartSec,
-        watchSec,
-        splitMode,
-        useStandardPlayer,
-        activeLibraryId,
-        ytDraft,
-      };
-      window.sessionStorage.setItem(YT_SESSION_KEY, JSON.stringify(payload));
-    } catch {
-      // Ignore restricted sessionStorage
-    }
+    ytSessionMemoryCache = {
+      ytUrl,
+      ytSubject,
+      ytChapter,
+      ytTitleEdit,
+      ytTranscript,
+      playerStartSec,
+      watchSec,
+      splitMode,
+      useStandardPlayer,
+      activeLibraryId,
+      ytDraft,
+    };
   }, [
     ytUrl,
     ytSubject,

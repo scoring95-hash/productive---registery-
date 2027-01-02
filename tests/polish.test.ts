@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { createDefaultState, STATE_VERSION } from '../src/data/defaults';
 import {
@@ -32,6 +33,7 @@ import {
   pruneByRetention,
   redactSensitiveText,
   sanitizeForAi,
+  sanitizePlaintextStorageValue,
   scopeAiContext,
   stripSecretFields,
 } from '../src/utils/privacy';
@@ -596,7 +598,104 @@ test('privacy retention and checklist are explicit and accurate', () => {
   });
   assert.equal(checklist.find((item) => item.id === 'api-key')?.status, 'attention');
   assert.match(
+    checklist.find((item) => item.id === 'api-key')?.detail ?? '',
+    /Persistent saving requires the encrypted vault/
+  );
+  assert.match(
     checklist.find((item) => item.id === 'linked-ai')?.detail ?? '',
-    /no personal data by default/
+    /Private by default/
+  );
+  const sessionChecklist = buildPrivacyChecklist({
+    vaultEncrypted: false,
+    strictOffline: false,
+    keyMode: 'session',
+    backupDue: false,
+    lastBackupAt: null,
+  });
+  assert.match(
+    sessionChecklist.find((item) => item.id === 'api-key')?.detail ?? '',
+    /current page memory only \(lost on reload\)/
+  );
+});
+
+test('session Gemini key and YouTube draft are memory-only, never web storage', () => {
+  const privacyCrypto = readFileSync('src/utils/privacyCrypto.ts', 'utf8');
+  const gemini = readFileSync('src/utils/geminiHelium.ts', 'utf8');
+  const youtube = readFileSync('src/components/ai/YouTubeStudioTab.tsx', 'utf8');
+  assert.doesNotMatch(privacyCrypto, /sessionStorage\.setItem\(GEMINI_KEY/);
+  assert.doesNotMatch(gemini, /sessionStorage|localStorage/);
+  assert.match(privacyCrypto, /memoryOnlyGeminiKey/);
+  assert.match(privacyCrypto, /migrateLegacyGeminiKeyToMemory/);
+  assert.doesNotMatch(youtube, /sessionStorage\.setItem|localStorage\.setItem/);
+  assert.match(youtube, /ytSessionMemoryCache/);
+  assert.match(youtube, /sessionStorage\.removeItem\(YT_LEGACY_SESSION_KEY\)/);
+});
+
+test('persistent Gemini key bypasses generic vault storage and passcode-clear restore loop', () => {
+  const privacyCrypto = readFileSync('src/utils/privacyCrypto.ts', 'utf8');
+  const gemini = readFileSync('src/utils/geminiHelium.ts', 'utf8');
+
+  // API-key caller uses the dedicated encrypted-vault function only.
+  assert.match(gemini, /savePersistentGeminiKeyToEncryptedVault\(clean\)/);
+  assert.doesNotMatch(gemini, /vaultSetItem\(GEMINI_KEY_STORAGE_KEY/);
+
+  // Generic setter rejects the Gemini key before any storage branch.
+  const genericSetter = privacyCrypto.slice(
+    privacyCrypto.indexOf('export function vaultSetItem'),
+    privacyCrypto.indexOf('export function vaultRemoveItem')
+  );
+  assert.match(genericSetter, /key === GEMINI_KEY_STORAGE_KEY/);
+  assert.ok(
+    genericSetter.indexOf('key === GEMINI_KEY_STORAGE_KEY') <
+      genericSetter.indexOf('window.localStorage.setItem')
+  );
+
+  // Clearing the passcode extracts/deletes the key before building the
+  // entries restored to localStorage.
+  const clearPasscode = privacyCrypto.slice(
+    privacyCrypto.indexOf('export async function clearAppPasscode'),
+    privacyCrypto.indexOf('// ---------- Persistent Cooldown')
+  );
+  assert.ok(
+    clearPasscode.indexOf('vaultMemoryCache.delete(GEMINI_KEY_STORAGE_KEY)') <
+      clearPasscode.indexOf('const restorableEntries')
+  );
+  assert.ok(
+    clearPasscode.indexOf('const restorableEntries') <
+      clearPasscode.indexOf('window.localStorage.setItem(k, v)')
+  );
+  assert.match(clearPasscode, /filter\(\s*\(\[k\]\) => k !== GEMINI_KEY_STORAGE_KEY\s*\)/);
+});
+
+test('generic plaintext storage strips secret fields and redacts credential text', () => {
+  const fakeKey = ['AIza', '1234567890abcdefghij'].join('');
+  const stored = sanitizePlaintextStorageValue(
+    JSON.stringify({
+      title: 'Physics notes',
+      apiKey: fakeKey,
+      nested: { password: 'hidden', note: `remember ${fakeKey}` },
+      messages: [{ content: 'Bearer abcdefghijklmnop', minutes: 25 }],
+    })
+  );
+  assert.deepEqual(JSON.parse(stored), {
+    title: 'Physics notes',
+    nested: { note: 'remember [redacted API key]' },
+    messages: [{ content: 'Bearer [redacted]', minutes: 25 }],
+  });
+  assert.equal(sanitizePlaintextStorageValue('ordinary note'), 'ordinary note');
+  assert.equal(
+    sanitizePlaintextStorageValue(`api_key=${fakeKey}`),
+    'api_key=[redacted]'
+  );
+
+  const privacyCrypto = readFileSync('src/utils/privacyCrypto.ts', 'utf8');
+  const genericSetter = privacyCrypto.slice(
+    privacyCrypto.indexOf('export function vaultSetItem'),
+    privacyCrypto.indexOf('export function vaultRemoveItem')
+  );
+  assert.match(genericSetter, /sanitizePlaintextStorageValue\(value\)/);
+  assert.match(
+    genericSetter,
+    /codeql\[js\/clear-text-storage-of-sensitive-data\][\s\S]*window\.localStorage\.setItem\(key, safeValue\)/
   );
 });

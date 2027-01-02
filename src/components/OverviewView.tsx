@@ -32,6 +32,7 @@ import { subscribeWebEdge } from '../utils/webEdgeAI';
 import { PlanMetaBudgetPanel } from './PlanMetaBudgetPanel';
 import { WeeklyReviewPanel } from './WeeklyReviewPanel';
 import { ConfirmDialog } from './ConfirmDialog';
+import { loadAgentAccessStore } from '../utils/agentAccess';
 import {
   computeDayTotals,
   computeStreak,
@@ -120,7 +121,21 @@ export function OverviewView() {
     getQuickProfileIds(WORKSPACE_BLUEPRINTS.map((b) => b.id), 3)
   );
   const [activeAi, setActiveAi] = useState(() => getActiveAiInfo());
+  const [pendingLinkedAi, setPendingLinkedAi] = useState(
+    () => loadAgentAccessStore().proposals.filter((p) => p.status === 'pending').length
+  );
   const trackMenuRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    const syncLinked = () =>
+      setPendingLinkedAi(loadAgentAccessStore().proposals.filter((p) => p.status === 'pending').length);
+    window.addEventListener('pr-agent-access-updated', syncLinked);
+    window.addEventListener('storage', syncLinked);
+    return () => {
+      window.removeEventListener('pr-agent-access-updated', syncLinked);
+      window.removeEventListener('storage', syncLinked);
+    };
+  }, []);
 
   useEffect(() => {
     return () => {
@@ -980,6 +995,29 @@ export function OverviewView() {
           {isRechargeToday ? ' · Recharge day' : ''}
         </p>
       </header>
+
+      {pendingLinkedAi > 0 && (
+        <button
+          type="button"
+          onClick={() => {
+            try {
+              window.sessionStorage.setItem('pr-customize-section', 'privacy');
+            } catch {
+              // Ignore storage restrictions
+            }
+            setActiveTab('customize');
+            window.dispatchEvent(new Event('pr-customize-navigate'));
+          }}
+          className="flex min-h-[44px] w-full flex-wrap items-center justify-between gap-2 rounded-2xl bg-surface-muted/60 px-4 py-3 text-left cursor-pointer"
+        >
+          <span className="text-xs font-semibold text-ink">
+            {pendingLinkedAi} linked-AI proposal{pendingLinkedAi === 1 ? '' : 's'} waiting for your approval
+          </span>
+          <span className="inline-flex items-center gap-1 text-xs font-bold text-primary">
+            Review in Privacy <ArrowRight className="h-4 w-4" aria-hidden="true" />
+          </span>
+        </button>
+      )}
 
       {/* One-tap entry first: a lazy or low-energy user can begin before
           reading anything else. Targets remain visible inside the bar. */}

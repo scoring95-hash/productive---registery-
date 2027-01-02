@@ -53,22 +53,33 @@ keys are handled, and how to deploy the optional server safely.
 | Catch-up | A minimized pace summary (metrics, next blocks, limited titles/goals/milestones), not the full workspace | App server → Google Gemini, or directly with your key |
 | On-device AI model download | Nothing personal; downloads the model file | Hugging Face / jsDelivr (HTTPS only) |
 | Local/LAN AI server | Prompts + enabled context | The local address **you** configured (public addresses are refused) |
-| MCP `analyze_workspace_snapshot` | **The entire object you explicitly pass**; credential-like fields are rejected | The MCP server you connected to — only use a deployment you trust; prefer a minimized summary |
+| Linked AI (MCP) scoped summary | Only the categories you enable and explicitly copy/download; notes/recall answers/secrets excluded | The MCP client/chatbot you paste it into |
+| Linked AI action packet | Proposal JSON you paste back into the app for validation/preview/approval | Stays in this browser's approval queue/audit; nothing auto-applies |
+| MCP packet tools | Packet JSON you pass to stateless create/validate helpers | The MCP server you connected to; no storage or application |
+| MCP `analyze_workspace_snapshot` (legacy, off by default) | **The entire object you explicitly pass**, only if deployment sets `MCP_ENABLE_SNAPSHOT_ANALYSIS=1`; credential-like fields rejected | The MCP server you connected to — only use a deployment you trust |
 
 AI-proposed actions are allowlisted, argument-sanitized, previewed for
-confirmation, and undoable. Auto-apply is off by default and, when enabled,
-only executes low-impact additive actions; moves/completions/removals always
-wait for review. Applied actions are recorded in a small local audit trail.
+confirmation, and undoable. Built-in Assistant auto-apply is off by default
+and, when enabled in Connected mode, only executes low-impact additive
+actions; moves/completions/removals always wait for review. Linked-AI
+packets are stricter: scoped by proposal permission, capped (20 KB / 10
+actions), fingerprinted against duplicates, expired after 7 days, and
+**never auto-applied**. Private Mode (linked or global) blocks sharing/import
+and cancels pending proposals. Applied actions are recorded in small local
+audit trails with their source.
 
 ## API-key handling
 
-- **Your browser key (BYOK):** **session-only by default** (removed when
-  the tab closes) or persistently on the device if you choose it. Persistent
-  storage is AES-256-GCM encrypted when the workspace lock is on, and
-  **plaintext localStorage when it is off** — the UI warns about this
-  explicitly. A saved key is not prefilled into the settings form, can be
-  deleted in Privacy or Engines, is never included in backups/exports, and
-  is sent only to `generativelanguage.googleapis.com`.
+- **Your browser key (BYOK):** **session-only by default** — kept in
+  current page memory only and lost on reload or when the tab closes.
+  Persistent storage is available only as AES-256-GCM ciphertext inside the
+  workspace passcode vault; without the lock, saving falls back to memory
+  only and the key is **never written to sessionStorage or localStorage**.
+  Legacy web-storage copies are migrated to memory or the encrypted vault
+  and removed. Removing the passcode moves the key to page memory only.
+  A saved key is not prefilled into the settings form, can be deleted in
+  Privacy or Engines, is never included in backups/exports, and is sent
+  only to `generativelanguage.googleapis.com`.
 - **Server key (`GEMINI_API_KEY`):** read from the server environment only.
   Never commit it; `.env` is git-ignored and `.env.example` contains
   placeholders only.
@@ -128,9 +139,11 @@ content from assistive technology or someone controlling the device.
 - There is no account system or authenticated per-user server workspace.
   Live linked-AI access to personal data therefore cannot be safely offered
   by the public MCP endpoint yet; it needs scoped agent identity/auth,
-  consent, revocation, and an encrypted sync or local-bridge design. Until
-  then MCP personal-data analysis is manual snapshot-only and receives
-  nothing by default.
+  consent, revocation, and an encrypted sync or local-bridge design. Phase 1
+  is deliberately manual/local-first and receives nothing by default. Once a
+  user copies a scoped summary to an external client, that client's privacy
+  policy controls its copy; the app cannot enforce Private Mode retroactively
+  on text already shared.
 
 ## Reporting
 

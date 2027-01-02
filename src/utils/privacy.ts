@@ -92,6 +92,7 @@ export function pruneByRetention<T extends { updatedAt?: string; createdAt?: str
 const SECRET_KEY_PATTERN =
   /^(?:.*[_-])?(api[_-]?key|access[_-]?token|refresh[_-]?token|auth[_-]?token|bearer|password|passphrase|passcode|secret|credential|private[_-]?key|session[_-]?key|gemini.*key)$/i;
 const DANGEROUS_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+const AGENT_STORE_KEYS = new Set(['pr_agent_access_v1', 'agentAccess', 'agent_access']);
 
 export function isSecretLikeKey(key: string): boolean {
   return SECRET_KEY_PATTERN.test(key.trim());
@@ -107,7 +108,7 @@ export function redactSensitiveText(input: string): string {
     .replace(/\bxox[baprs]-[A-Za-z0-9-]{10,}\b/g, '[redacted token]')
     .replace(/\bBearer\s+[A-Za-z0-9._~+/=-]{8,}/gi, 'Bearer [redacted]')
     .replace(
-      /\b(api[_-]?key|access[_-]?token|password|passphrase|secret)\s*[:=]\s*[^\s,;]+/gi,
+      /\b(api[_-]?key|access[_-]?token|password|passphrase|secret)\s*[:=]\s*(?:\[[^\]]+\]|[^\s,;]+)/gi,
       '$1=[redacted]'
     )
     .replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi, '[redacted email]')
@@ -149,7 +150,7 @@ export function sanitizeForAi<T>(value: T, options: SanitizeOptions = {}): T {
     if (current && typeof current === 'object') {
       const out: Record<string, unknown> = {};
       for (const [key, child] of Object.entries(current as Record<string, unknown>)) {
-        if (DANGEROUS_KEYS.has(key) || isSecretLikeKey(key)) continue;
+        if (DANGEROUS_KEYS.has(key) || AGENT_STORE_KEYS.has(key) || isSecretLikeKey(key)) continue;
         const clean = walk(child, depth + 1);
         if (clean !== undefined) out[key] = clean;
       }
@@ -200,10 +201,43 @@ export function stripSecretFields<T>(value: T, depth = 0): T {
   }
   const out: Record<string, unknown> = {};
   for (const [key, child] of Object.entries(value as Record<string, unknown>)) {
-    if (DANGEROUS_KEYS.has(key) || isSecretLikeKey(key)) continue;
+    if (DANGEROUS_KEYS.has(key) || AGENT_STORE_KEYS.has(key) || isSecretLikeKey(key)) continue;
     out[key] = stripSecretFields(child, depth + 1);
   }
   return out as T;
+}
+
+function redactStoredStrings(value: unknown, depth = 0): unknown {
+  if (typeof value === 'string') return redactSensitiveText(value);
+  if (!value || typeof value !== 'object') return value;
+  if (depth > 32) return '[redacted]';
+  if (Array.isArray(value)) return value.map((item) => redactStoredStrings(item, depth + 1));
+  return Object.fromEntries(
+    Object.entries(value as Record<string, unknown>).map(([key, child]) => [
+      key,
+      redactStoredStrings(child, depth + 1),
+    ])
+  );
+}
+
+/**
+ * Prepare a generic local-first value for plaintext browser storage.
+ * JSON objects/arrays lose secret-like fields and credential-shaped text;
+ * ordinary workspace/chat/note content and non-JSON values are preserved
+ * apart from credential redaction. Dedicated API-key storage bypasses the
+ * generic path entirely and is rejected there.
+ */
+export function sanitizePlaintextStorageValue(value: string): string {
+  const trimmed = value.trim();
+  if (trimmed.startsWith('{') || trimmed.startsWith('[') || trimmed.startsWith('"')) {
+    try {
+      const parsed: unknown = JSON.parse(value);
+      return JSON.stringify(redactStoredStrings(stripSecretFields(parsed)));
+    } catch {
+      // Fall through to text redaction for malformed JSON-like content.
+    }
+  }
+  return redactSensitiveText(value);
 }
 
 export interface PrivacyChecklistItem {
@@ -219,6 +253,7 @@ export function buildPrivacyChecklist(input: {
   keyMode: 'session' | 'persistent' | null;
   backupDue: boolean;
   lastBackupAt: string | null;
+  linkedAi?: { mode: string; paused: boolean; readScopes: number; proposalScopes: number; pending: number };
 }): PrivacyChecklistItem[] {
   return [
     {
@@ -246,10 +281,10 @@ export function buildPrivacyChecklist(input: {
         input.keyMode === null
           ? 'No browser API key is saved. Backups never include API keys.'
           : input.keyMode === 'session'
-            ? 'Kept for this browser session only and never included in backups.'
+            ? 'Kept in current page memory only (lost on reload) and never included in backups.'
             : input.vaultEncrypted
               ? 'Saved in the encrypted browser vault and never included in backups.'
-              : 'Saved persistently without vault encryption. Use session-only or enable the passcode lock.',
+              : 'Persistent saving requires the encrypted vault; without the passcode lock the key stays in page memory only.',
     },
     {
       id: 'backup',
@@ -262,9 +297,12 @@ export function buildPrivacyChecklist(input: {
     {
       id: 'linked-ai',
       label: 'Linked AI (MCP)',
-      status: 'good',
-      detail:
-        'Separate from the built-in Assistant. It receives no personal data by default; never paste a full backup into an untrusted MCP server.',
+      status: input.linkedAi && input.linkedAi.pending > 0 ? 'attention' : 'good',
+      detail: input.linkedAi
+        ? input.strictOffline || input.linkedAi.mode === 'private' || input.linkedAi.paused
+          ? 'Private — linked AI gets nothing. Separate from the built-in Assistant; pending proposals are cancelled in Private Mode.'
+          : `Separate from the built-in Assistant. Mode: ${input.linkedAi.mode}; ${input.linkedAi.readScopes} read scope(s), ${input.linkedAi.proposalScopes} proposal scope(s), ${input.linkedAi.pending} pending approval(s). It only sees summaries you copy; packets never auto-apply.`
+        : 'Separate from the built-in Assistant. Private by default; it only sees scoped summaries you explicitly copy, and packets require approval.',
     },
   ];
 }
