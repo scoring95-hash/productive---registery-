@@ -34,7 +34,10 @@ test('assistant trust copy appears once per screen, scope copy elsewhere', () =>
   assert.equal(assistant.split('Changes preview first. You confirm.').length - 1, 1);
   assert.match(assistant, /ASSISTANT_SCOPE_COPY/);
   assert.doesNotMatch(hub, /Changes preview first\. You confirm\./);
-  assert.match(hub, /Built-in central manager: plan · log · review · quiz · rebalance\./);
+  // Scope list lives once, in the Assistant card; the hub help keeps
+  // the central-manager framing without repeating the list.
+  assert.match(hub, /Built-in central manager for your whole workspace\./);
+  assert.doesNotMatch(hub, /plan · log · review · quiz · rebalance/);
 });
 
 test('proposed changes have grouped headings and sticky waiting bar', () => {
@@ -66,4 +69,32 @@ test('grouping parity in command head and quick assistant, workflow outcomes sho
   assert.match(assistant, /Outcome: a realistic day plan · effort stays yours/);
   assert.match(assistant, /Outcome: active recall, one question at a time/);
   assert.match(assistant, /\{workflow\.outcome\}/);
+});
+
+test('wave4: overview quick-start, trust dedupe, server-ai copy, toast, composer', () => {
+  const overview = read('src/components/OverviewView.tsx');
+  const momentum = read('src/components/MomentumHub.tsx');
+  const helium = read('src/components/HeliumCommandHead.tsx');
+  const gemini = read('src/utils/geminiHelium.ts');
+  const toast = read('src/components/Toast.tsx');
+  const css = read('src/index.css');
+  // Existing starter plan: optional switch, no numbered steps.
+  assert.match(overview, /const hasExistingPlan = planCounts\.focusTotal > 0/);
+  assert.match(overview, /const showQuickStartSteps = isFirstRun && !hasExistingPlan/);
+  assert.match(overview, /Optional: switch template/);
+  assert.match(overview, /\{showQuickStartSteps && \(/);
+  // Repeated trust line removed from MomentumHub, kept in Helium.
+  assert.doesNotMatch(momentum, /Changes preview first\. You confirm\./);
+  assert.match(helium, /Changes preview first\. You confirm\./);
+  // Header copy: Server AI default, key optional, Setup tab named;
+  // API setup itself remains (asserted in the setup test above).
+  assert.doesNotMatch(gemini, /Personal Assistant · Add Key/);
+  assert.match(gemini, /Server AI is the default when configured/);
+  assert.match(gemini, /Optionally add your own Gemini\/API key in Assistant → Setup/);
+  // Toast no longer top-anchored over the page title.
+  assert.doesNotMatch(toast, /4\.75rem/);
+  assert.match(css, /\.pr-toast-mobile-offset\{\s*top:auto!important;/);
+  // Phone composer in flow, opaque, workflows fully in page flow.
+  assert.match(css, /@media \(max-width:430px\)\{[\s\S]*\.pr-assistant-composer\{\s*position:static!important;/);
+  assert.match(css, /\.pr-assistant-workflows\{max-height:none!important;overflow:visible!important\}/);
 });

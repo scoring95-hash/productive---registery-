@@ -60,12 +60,10 @@ export function Toast() {
 
   return (
     <div
+      // Bottom-anchored above the floating actions (see
+      // .pr-toast-mobile-offset in index.css): a top offset covered
+      // the page title on Overview.
       className="pr-toast-mobile-offset fixed left-4 right-4 z-50 max-h-[calc(100dvh-7rem)] overflow-y-auto animate-soft-in sm:left-auto sm:right-6 sm:max-w-sm"
-      style={{
-        // Sit below the top bar instead of over bottom composers/actions.
-        top: 'calc(4.75rem + env(safe-area-inset-top, 0px))',
-        bottom: 'auto',
-      }}
       role="status"
       aria-live="polite"
       onMouseEnter={pauseAutoDismiss}

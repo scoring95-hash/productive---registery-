@@ -439,7 +439,7 @@ export function AiAssistantTab({
           role: 'assistant',
           provider: 'local-coach',
           content: geminiNeedsKey
-            ? `Answered privately with Local Coach — add a free Gemini key in Assistant → Engines anytime for deeper reasoning.\n\n${localRes.reply}`
+            ? `Answered privately with Local Coach — Server AI is the default when configured, or optionally add your own Gemini key in Assistant → Setup for deeper reasoning.\n\n${localRes.reply}`
             : localRes.reply,
           actions: localRes.actions,
           artifact: localRes.artifact,

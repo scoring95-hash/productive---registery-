@@ -341,6 +341,11 @@ export function OverviewView() {
     () => getDailyPlanCounts(state, selectedDate, activeLog),
     [state, selectedDate, activeLog]
   );
+  // Starter focus blocks are already a real plan, even before a template
+  // is chosen: the strip is then an optional switch, not a first step,
+  // and the numbered setup steps would contradict the visible plan.
+  const hasExistingPlan = planCounts.focusTotal > 0;
+  const showQuickStartSteps = isFirstRun && !hasExistingPlan;
 
   const mvdTaskIds = useMemo(
     () => state.settings.mvdTasks.map((t) => t.id),
@@ -1236,17 +1241,25 @@ export function OverviewView() {
           ref={templateChooserRef}
           id="template-chooser"
           tabIndex={-1}
-          aria-label="Quick start: choose a template"
+          aria-label={
+            hasExistingPlan
+              ? 'Optional: switch template'
+              : 'Quick start: choose a template'
+          }
           className="pr-panel scroll-mt-24 px-4 py-3.5 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 sm:px-5 sm:py-4"
         >
           <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between md:gap-6">
             <div className="flex flex-wrap items-center gap-x-3 gap-y-2 min-w-0">
               <span className="min-w-0">
                 <span className="block text-xs font-semibold text-ink">
-                  Start with a template
+                  {hasExistingPlan
+                    ? 'Optional: switch template'
+                    : 'Start with a template'}
                 </span>{' '}
                 <span className="block text-[11px] text-ink-muted">
-                  Sets up subjects, focus blocks and labels. Change anything later.
+                  {hasExistingPlan
+                    ? 'Your current plan stays until you choose one. Switching replaces subjects, focus blocks and labels.'
+                    : 'Sets up subjects, focus blocks and labels. Change anything later.'}
                 </span>
               </span>
               <div className="flex flex-wrap items-center gap-1">
@@ -1339,7 +1352,7 @@ export function OverviewView() {
               </button>
             </div>
           </div>
-          {isFirstRun && (
+          {showQuickStartSteps && (
             <ol className="mt-3 grid gap-2 border-t border-line/60 pt-3 text-xs text-ink-secondary sm:grid-cols-3">
               <li>
                 <span className="font-semibold text-ink">1. Pick a template</span>{' '}

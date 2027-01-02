@@ -48,10 +48,14 @@ test('recall cannot start an empty round', () => {
   assert.match(grill, /No cards match this filter yet/);
 });
 
-test('toast auto-dismisses and sits below the top bar', () => {
+test('toast auto-dismisses and sits above the floating actions, not over the title', () => {
   const toast = read('src/components/Toast.tsx');
+  const css = read('src/index.css');
   assert.match(toast, /setTimeout\(\(\) => dismissRef\.current\(\), durationMs\)/);
-  assert.match(toast, /bottom: 'auto'/);
+  // Wave4: the old top offset covered the Overview page title.
+  assert.doesNotMatch(toast, /4\.75rem|bottom: 'auto'/);
+  assert.match(css, /\.pr-toast-mobile-offset\{\s*top:auto!important;/);
+  assert.match(css, /bottom:calc\(var\(--pr-mobile-dock-clearance/);
   assert.match(toast, /aria-label="Dismiss notification"/);
 });
 

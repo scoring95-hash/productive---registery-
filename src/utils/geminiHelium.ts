@@ -556,11 +556,15 @@ export function getGeminiStatusMeta(status = getGeminiHeliumStatus()): {
       };
     case 'needs-key':
     default:
+      // Server AI is the default when configured; a personal key is
+      // optional, and the Assistant answers locally meanwhile. Copy
+      // only — the status presentation itself is unchanged.
       return {
-        label: 'Personal Assistant · Add Key',
-        shortLabel: 'Add key',
+        label: 'Personal Assistant · Local fallback',
+        shortLabel: 'Local fallback',
         tone: 'warning',
-        detail: 'Paste a free Google AI Studio key in Assistant → Engines to activate Personal Assistant.',
+        detail:
+          'Server AI is the default when configured; until then the Assistant answers locally. Optionally add your own Gemini/API key in Assistant → Setup.',
       };
   }
 }
