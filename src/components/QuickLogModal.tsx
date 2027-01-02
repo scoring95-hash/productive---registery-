@@ -1,7 +1,9 @@
-import React, { useEffect, useRef, useState } from 'react';
-import { AlertTriangle, X } from 'lucide-react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { AlertTriangle, Mic, X } from 'lucide-react';
 import { MistakeType, Subject, TrackCategory } from '../types/study';
 import { useStudy } from '../context/StudyContext';
+import { parseVoiceQuickLog } from '../utils/momentum';
+import { getSpeechRecognitionCtor, SpeechRecognitionInstance } from './ai/shared';
 import { NumberInput } from './NumberInput';
 
 export function QuickLogModal() {
@@ -15,6 +17,7 @@ export function QuickLogModal() {
     addPwLecture,
     togglePwLectureCheck,
     addErrorLog,
+    showToast,
   } = useStudy();
 
   const dialogRef = useRef<HTMLDialogElement | null>(null);
@@ -38,6 +41,26 @@ export function QuickLogModal() {
   const [errSummary, setErrSummary] = useState('');
   const [errType, setErrType] = useState<MistakeType>(mistakeTypes[0] || 'Lesson');
   const [errTakeaway, setErrTakeaway] = useState('');
+  const [listening, setListening] = useState(false);
+  const recognitionRef = useRef<SpeechRecognitionInstance | null>(null);
+
+  const recentLectures = useMemo(
+    () =>
+      Object.values(state.dailyLogs)
+        .flatMap((log) => log.pwLectures ?? [])
+        .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+        .filter(
+          (lecture, index, all) =>
+            all.findIndex(
+              (candidate) =>
+                candidate.subject === lecture.subject &&
+                candidate.chapter === lecture.chapter &&
+                candidate.track === lecture.track
+            ) === index
+        )
+        .slice(0, 3),
+    [state.dailyLogs]
+  );
 
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -53,12 +76,74 @@ export function QuickLogModal() {
     if (quickLogOpen) {
       setMode(quickLogMode);
       setOverrideGate(false);
-      setLecDuration(ws.defaultSessionDurationMin || 60);
+      const recent = recentLectures[0];
+      if (recent && !lecChapter.trim()) {
+        if (subjects.includes(recent.subject)) setLecSubject(recent.subject);
+        setLecChapter(recent.chapter);
+        setLecTopic(recent.topic === ws.sessionSingular ? '' : recent.topic);
+        setLecDuration(recent.durationMin || ws.defaultSessionDurationMin || 60);
+        setLecTrack(recent.track);
+      } else {
+        setLecDuration(ws.defaultSessionDurationMin || 60);
+      }
       if (!subjects.includes(lecSubject) && subjects[0]) setLecSubject(subjects[0]);
       if (!subjects.includes(errSubject) && subjects[0]) setErrSubject(subjects[0]);
       if (!mistakeTypes.includes(errType) && mistakeTypes[0]) setErrType(mistakeTypes[0]);
     }
-  }, [quickLogOpen, quickLogMode, subjects, mistakeTypes, ws.defaultSessionDurationMin]);
+    // lecChapter is intentionally read only when the sheet opens.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [quickLogOpen, quickLogMode, subjects, mistakeTypes, ws.defaultSessionDurationMin, ws.sessionSingular, recentLectures]);
+
+  useEffect(
+    () => () => {
+      try {
+        recognitionRef.current?.stop();
+      } catch {
+        // Ignore restricted speech APIs.
+      }
+    },
+    []
+  );
+
+  const startVoiceLog = () => {
+    const Ctor = getSpeechRecognitionCtor();
+    if (!Ctor) {
+      showToast('Voice logging is not supported in this browser. Type it instead.', 'info');
+      return;
+    }
+    try {
+      const recognition = new Ctor();
+      recognitionRef.current = recognition;
+      recognition.lang = 'en-IN';
+      recognition.interimResults = false;
+      recognition.maxAlternatives = 1;
+      recognition.onresult = (event) => {
+        const transcript = event.results[0]?.[0]?.transcript ?? '';
+        const draft = parseVoiceQuickLog(transcript, subjects);
+        if (draft.subject && subjects.includes(draft.subject)) {
+          setLecSubject(draft.subject);
+        }
+        if (draft.chapter) setLecChapter(draft.chapter);
+        if (draft.durationMin) setLecDuration(draft.durationMin);
+        showToast(
+          transcript
+            ? `Heard: “${transcript}”. Check it, then save.`
+            : 'I could not hear that clearly. Try again or type it.',
+          transcript ? 'success' : 'info'
+        );
+      };
+      recognition.onerror = () => {
+        setListening(false);
+        showToast('Voice logging stopped. You can type the session instead.', 'info');
+      };
+      recognition.onend = () => setListening(false);
+      setListening(true);
+      recognition.start();
+    } catch {
+      setListening(false);
+      showToast('Voice logging could not start in this browser.', 'info');
+    }
+  };
 
   if (!quickLogOpen) return null;
 
@@ -181,6 +266,36 @@ export function QuickLogModal() {
                   {ws.sessionPlural}
                 </span>
               )}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={startVoiceLog}
+                disabled={listening}
+                className="pr-pill inline-flex min-h-[44px] items-center gap-1.5 border border-line bg-surface px-3.5 py-2 text-xs font-semibold text-ink-secondary transition-colors hover:border-line-strong hover:text-ink disabled:opacity-60 cursor-pointer"
+              >
+                <Mic className="h-4 w-4" aria-hidden="true" />
+                {listening ? 'Listening…' : 'Say it: “Physics, 40 minutes”'}
+              </button>
+              {recentLectures.map((lecture) => (
+                <button
+                  key={lecture.id}
+                  type="button"
+                  onClick={() => {
+                    if (subjects.includes(lecture.subject)) setLecSubject(lecture.subject);
+                    setLecChapter(lecture.chapter);
+                    setLecTopic(lecture.topic === ws.sessionSingular ? '' : lecture.topic);
+                    setLecDuration(lecture.durationMin);
+                    setLecTrack(lecture.track);
+                  }}
+                  className="pr-pill inline-flex min-h-[44px] max-w-full items-center px-3 py-2 text-xs font-medium text-ink-muted transition-colors hover:bg-surface-muted hover:text-ink cursor-pointer"
+                >
+                  <span className="truncate">
+                    Recent: {lecture.subject} · {lecture.chapter} · {lecture.durationMin}m
+                  </span>
+                </button>
+              ))}
             </div>
 
             {showGateWarning && (

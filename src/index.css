@@ -2414,3 +2414,142 @@ body,
     transform: none;
   }
 }
+
+/* --------------------------------------------------------------------------
+   Momentum hub + mobile quick actions: comeback, brief, rewards, trust.
+   -------------------------------------------------------------------------- */
+.pr-momentum-eyebrow {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.3rem 0.7rem;
+  border: 1px solid color-mix(in oklab, var(--accent-primary) 28%, transparent);
+  border-radius: var(--radius-pill);
+  background: var(--accent-primary-soft);
+  color: var(--accent-primary);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+}
+
+.pr-comeback-card {
+  border-color: color-mix(in oklab, var(--accent-boards) 34%, var(--border-subtle));
+  background-image:
+    radial-gradient(70% 140% at 100% 0%, var(--accent-boards-soft) 0%, transparent 58%),
+    radial-gradient(55% 120% at 0% 110%, var(--accent-primary-soft) 0%, transparent 55%);
+}
+
+.pr-momentum-progress {
+  height: 9px;
+  margin-top: 1rem;
+  overflow: hidden;
+  border-radius: var(--radius-pill);
+  background: color-mix(in oklab, var(--accent-primary) 14%, transparent);
+  box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.14);
+}
+
+.pr-momentum-progress > span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: linear-gradient(
+    90deg,
+    color-mix(in oklab, var(--accent-primary) 72%, white),
+    var(--accent-primary)
+  );
+  transition: width 700ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.pr-floating-actions {
+  position: fixed;
+  right: max(0.75rem, env(safe-area-inset-right));
+  bottom: calc(0.75rem + env(safe-area-inset-bottom));
+  z-index: 40;
+  display: flex;
+  gap: 0.45rem;
+  padding: 0.4rem;
+  border: 1px solid var(--border-subtle);
+  border-radius: 999px;
+  background: color-mix(in oklab, var(--bg-surface) 88%, transparent);
+  box-shadow: 0 18px 42px -18px rgba(0, 0, 0, 0.42);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+}
+
+.pr-floating-action {
+  display: inline-flex;
+  min-height: 48px;
+  min-width: 64px;
+  align-items: center;
+  justify-content: center;
+  gap: 0.35rem;
+  padding: 0.65rem 0.85rem;
+  border-radius: 999px;
+  color: var(--text-secondary);
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+  transition:
+    transform 160ms cubic-bezier(0.16, 1, 0.3, 1),
+    background-color 160ms ease,
+    color 160ms ease;
+}
+
+.pr-floating-action:hover {
+  background: var(--bg-surface-muted);
+  color: var(--text-primary);
+}
+
+.pr-floating-action:active {
+  transform: scale(0.97);
+}
+
+.pr-floating-action:focus-visible {
+  outline: 2px solid var(--accent-primary);
+  outline-offset: 2px;
+}
+
+.pr-floating-action-primary {
+  background: var(--accent-primary);
+  color: var(--accent-primary-ink);
+  box-shadow: 0 12px 26px -14px color-mix(in oklab, var(--accent-primary) 70%, transparent);
+}
+
+.pr-floating-action-primary:hover {
+  background: var(--accent-primary-hover);
+  color: var(--accent-primary-ink);
+}
+
+@media (max-width: 380px) {
+  .pr-floating-actions {
+    left: max(0.75rem, env(safe-area-inset-left));
+    right: max(0.75rem, env(safe-area-inset-right));
+    justify-content: space-between;
+  }
+
+  .pr-floating-action {
+    flex: 1;
+    min-width: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pr-momentum-progress > span,
+  .pr-floating-action {
+    transition: none;
+  }
+
+  .pr-floating-action:active {
+    transform: none;
+  }
+}
+
+@media (max-width: 1023px) {
+  .pr-back-to-top {
+    bottom: calc(5.75rem + env(safe-area-inset-bottom, 0px));
+  }
+
+  .pr-toast-mobile-offset {
+    bottom: calc(5.75rem + env(safe-area-inset-bottom, 0px));
+  }
+}

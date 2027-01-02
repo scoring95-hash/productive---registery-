@@ -27,6 +27,7 @@ import {
 import { getActiveAiInfo, runUnifiedCatchUp } from '../utils/localCatchUp';
 import { HeliumCommandHead } from './HeliumCommandHead';
 import { EasyStartBar } from './EasyStartBar';
+import { MomentumHub } from './MomentumHub';
 import { subscribeWebEdge } from '../utils/webEdgeAI';
 import { PlanMetaBudgetPanel } from './PlanMetaBudgetPanel';
 import { WeeklyReviewPanel } from './WeeklyReviewPanel';
@@ -972,6 +973,9 @@ export function OverviewView() {
       {/* One-tap entry first: a lazy or low-energy user can begin before
           reading anything else. Targets remain visible inside the bar. */}
       <EasyStartBar />
+
+      {/* Comeback, time-aware assistant brief, rewards, and trust status. */}
+      <MomentumHub />
 
       {/* Personal Assistant command head */}
       <HeliumCommandHead

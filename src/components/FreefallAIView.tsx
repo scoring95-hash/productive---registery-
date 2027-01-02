@@ -11,11 +11,13 @@ import { useStudy } from '../context/StudyContext';
 import { getActiveAiInfo } from '../utils/localCatchUp';
 import { subscribeWebEdge } from '../utils/webEdgeAI';
 import { HeliumOrb3D } from './HeliumOrb3D';
-import { AiAssistantTab } from './ai/AiAssistantTab';
 import { getNextBestAction } from '../utils/nextAction';
 import { getTodayKey } from '../utils/storage';
 
-// Heavy studios load only when opened.
+// Heavy assistant and studios load only when opened.
+const AiAssistantTab = lazy(() =>
+  import('./ai/AiAssistantTab').then((m) => ({ default: m.AiAssistantTab }))
+);
 const YouTubeStudioTab = lazy(() =>
   import('./ai/YouTubeStudioTab').then((m) => ({ default: m.YouTubeStudioTab }))
 );
@@ -234,6 +236,11 @@ export function FreefallAIView() {
         </div>
       </div>
 
+      <Suspense
+        fallback={
+          <div aria-busy="true" className="pr-panel h-44 animate-pulse bg-surface-muted/50" />
+        }
+      >
       {mode === 'chat' && (
         <AiAssistantTab
           briefingSignal={briefingSignal}
@@ -242,11 +249,6 @@ export function FreefallAIView() {
           onOpenNotebookLM={() => setMode('notebooklm')}
         />
       )}
-      <Suspense
-        fallback={
-          <div aria-busy="true" className="pr-panel h-44 animate-pulse bg-surface-muted/50" />
-        }
-      >
       {mode === 'youtube' && (
         <YouTubeStudioTab
           onOpenNotebookLM={() => setMode('notebooklm')}

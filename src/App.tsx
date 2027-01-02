@@ -9,14 +9,26 @@ import { NavTab } from './types/study';
 import { StudyProvider, useStudy } from './context/StudyContext';
 import { SidebarNav, TopBar } from './components/TopBar';
 import { ScrollFreshness } from './components/ScrollFreshness';
-import { FocusModeOverlay } from './components/FocusModeOverlay';
-import { OverviewView } from './components/OverviewView';
+import { FloatingQuickActions } from './components/FloatingQuickActions';
 import { Toast } from './components/Toast';
 import { AppLockGate } from './components/AppLockGate';
 import { getBackupStatus } from './utils/backup';
-import { exportStateAsJson, getTodayKey } from './utils/storage';
+import {
+  exportStateAsJson,
+  getBlockLog,
+  getExecutionBlocks,
+  getTodayKey,
+} from './utils/storage';
 
-// Heavy tabs and modals load on demand so first paint stays light.
+// Heavy tabs, Focus Mode, and modals load on demand so first paint stays light.
+const OverviewView = lazy(() =>
+  import('./components/OverviewView').then((m) => ({ default: m.OverviewView }))
+);
+const FocusModeOverlay = lazy(() =>
+  import('./components/FocusModeOverlay').then((m) => ({
+    default: m.FocusModeOverlay,
+  }))
+);
 const TodayView = lazy(() =>
   import('./components/TodayView').then((m) => ({ default: m.TodayView }))
 );
@@ -90,6 +102,10 @@ function StudyShell() {
     markBackupExported,
     quickLogOpen,
     planImportOpen,
+    timer,
+    startTimer,
+    focusModeOpen,
+    openFocusMode,
   } = useStudy();
   const [backupBannerDismissed, setBackupBannerDismissed] = useState<boolean>(() => {
     try {
@@ -246,6 +262,25 @@ function StudyShell() {
         if (tag === 'input' || tag === 'textarea' || tag === 'select' || target?.isContentEditable) {
           return;
         }
+        if (e.key.toLowerCase() === 'f') {
+          e.preventDefault();
+          if (timer) {
+            openFocusMode();
+          } else {
+            const todayKey = getTodayKey();
+            const log = state.dailyLogs[todayKey];
+            const nextBlock = getExecutionBlocks(state.settings)
+              .filter((block) => !block.isRecovery)
+              .find((block) => !(log && getBlockLog(log, block.id).completed));
+            if (nextBlock) {
+              startTimer(nextBlock.id);
+              openFocusMode('two-minute');
+            } else {
+              setActiveTab('today');
+            }
+          }
+          return;
+        }
         if (e.key.toLowerCase() === 'p') {
           e.preventDefault();
           const current = getPrivacyPrefs().discreetMode;
@@ -265,7 +300,7 @@ function StudyShell() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [isLocked, setActiveTab, showToast]);
+  }, [isLocked, openFocusMode, setActiveTab, showToast, startTimer, state, timer]);
 
   if (isLocked) {
     return (
@@ -346,7 +381,7 @@ function StudyShell() {
         <main
           id="main-content"
           tabIndex={-1}
-          className="mx-auto w-full max-w-[1360px] flex-1 px-4 pb-8 pt-5 sm:px-8 sm:pt-8 lg:px-11 lg:pb-20"
+          className="mx-auto w-full max-w-[1360px] flex-1 px-4 pb-28 pt-5 sm:px-8 sm:pt-8 lg:px-11 lg:pb-20"
         >
           <Suspense fallback={<ViewLoading />}>
             {activeTab === 'overview' && <OverviewView />}
@@ -362,7 +397,7 @@ function StudyShell() {
         <footer className="hidden lg:block px-11 pb-8 pt-2">
           <div className="mx-auto flex max-w-[1360px] items-center justify-between gap-4 border-t border-line/55 pt-4 text-[11px] tracking-[0.01em] text-ink-muted">
             <span>{appName} · Private &amp; local-first</span>
-            <span className="tabular-nums">⌘K search · ⌘J quick AI · Alt+L log · Alt+1–7 views · Alt+P discreet</span>
+            <span className="tabular-nums">⌘K search · ⌘J quick AI · Alt+F focus · Alt+L log · Alt+1–7 views · Alt+P discreet</span>
           </div>
         </footer>
       </div>
@@ -392,7 +427,10 @@ function StudyShell() {
           />
         )}
       </Suspense>
-      <FocusModeOverlay />
+      {!quickAiOpen && !commandOpen && <FloatingQuickActions />}
+      <Suspense fallback={null}>
+        {focusModeOpen && <FocusModeOverlay />}
+      </Suspense>
       <Toast />
     </div>
   );

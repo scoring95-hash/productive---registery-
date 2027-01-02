@@ -6,6 +6,7 @@ import {
   Eye,
   EyeOff,
   FileArchive,
+  History,
   LayoutGrid,
   Lock,
   Map,
@@ -18,6 +19,7 @@ import {
   SlidersHorizontal,
   Sparkles,
   Sun,
+  Sunrise,
   Upload,
   WifiOff,
   Brain,
@@ -26,7 +28,8 @@ import {
 import { NavTab } from '../types/study';
 import { useStudy } from '../context/StudyContext';
 import { THEMES, isDarkTheme, normalizeThemeId } from '../data/themes';
-import { getBlockLog, getExecutionBlocks } from '../utils/storage';
+import { getBlockLog, getExecutionBlocks, getTodayKey } from '../utils/storage';
+import { getAssistantBrief, getComebackSummary } from '../utils/momentum';
 import {
   getPrivacyPrefs,
   hasAppPasscode,
@@ -112,6 +115,8 @@ export function CommandPalette({
     setTheme,
     toggleTheme,
     startTimer,
+    timer,
+    openFocusMode,
     showToast,
   } = useStudy();
 
@@ -155,6 +160,8 @@ export function CommandPalette({
       allBlocks.find((b) => !b.isRecovery) ||
       allBlocks[0];
     const ctxPrompt = getContextPrompt(activeTab);
+    const brief = getAssistantBrief(state, getTodayKey(), new Date().getHours());
+    const comeback = getComebackSummary(state, getTodayKey());
 
     const list: CommandItem[] = [
       {
@@ -167,6 +174,28 @@ export function CommandPalette({
         icon: Sparkles,
         onSelect: () => onOpenQuickAi(ctxPrompt),
       },
+      {
+        id: 'ai-brief',
+        group: 'Ask Assistant',
+        label: brief.title,
+        subtitle: brief.facts.join(' · '),
+        keywords: 'morning brief evening wrap up assistant plan today tomorrow',
+        icon: Sunrise,
+        onSelect: () => onOpenQuickAi(brief.prompt),
+      },
+      ...(comeback.relevant
+        ? [
+            {
+              id: 'ai-comeback',
+              group: 'Ask Assistant' as const,
+              label: 'Rebalance missed work',
+              subtitle: `Welcome back after ${comeback.missedDays} missed day${comeback.missedDays === 1 ? '' : 's'}`,
+              keywords: 'comeback missed days restart rebalance catch up',
+              icon: History,
+              onSelect: () => onOpenQuickAi(comeback.rebalancePrompt),
+            },
+          ]
+        : []),
       {
         id: 'ai-engines',
         group: 'Ask Assistant',
@@ -199,13 +228,16 @@ export function CommandPalette({
             {
               id: 'act-start-focus',
               group: 'Quick Actions' as const,
-              label: `Start Focus · ${nextBlock.title.split('·')[0]?.trim() || 'Next Block'}`,
-              subtitle: 'Launch the live session timer',
-              keywords: 'timer focus start pomodoro block',
+              label: timer
+                ? 'Open Focus Mode'
+                : `Start Focus · ${nextBlock.title.split('·')[0]?.trim() || 'Next Block'}`,
+              subtitle: 'One calm task, real timer, visible target',
+              keywords: 'timer focus start pomodoro block two minutes',
+              shortcut: 'Alt+F',
               icon: Play,
               onSelect: () => {
-                startTimer(nextBlock.id);
-                setActiveTab('today');
+                if (!timer) startTimer(nextBlock.id);
+                openFocusMode(timer ? 'standard' : 'two-minute');
               },
             },
           ]
@@ -228,6 +260,24 @@ export function CommandPalette({
         keywords: 'import schedule paste plan',
         icon: Upload,
         onSelect: () => setPlanImportOpen(true),
+      },
+      {
+        id: 'act-log-mistake',
+        group: 'Quick Actions',
+        label: 'Log a Mistake or Lesson',
+        subtitle: 'Capture it now so spaced review can fix it later',
+        keywords: 'error mistake lesson review log',
+        icon: ClipboardCheck,
+        onSelect: () => openQuickLog('error'),
+      },
+      {
+        id: 'act-protected-backup',
+        group: 'Quick Actions',
+        label: 'Protected Backup & Privacy',
+        subtitle: 'Last backup, encrypted export, restore, and local-data controls',
+        keywords: 'backup export restore encrypted privacy data device api key',
+        icon: ShieldCheck,
+        onSelect: () => openCustomizeSection(setActiveTab, 'privacy'),
       },
 
       // Navigation
@@ -422,13 +472,13 @@ export function CommandPalette({
     activeAi.shortLabel,
     aiLabel,
     activeLog,
-    state.settings,
-    state.chapters,
-    state.tests,
+    state,
     ws.navLabels,
     dark,
     openQuickLog,
     startTimer,
+    timer,
+    openFocusMode,
     setActiveTab,
     onOpenQuickAi,
     setPlanImportOpen,
