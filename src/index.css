@@ -3131,3 +3131,16 @@ main :where(textarea) {
 html[data-native-platform] button[aria-label*="voice" i],
 html[data-native-platform] button[aria-label*="Voice" i] { display: none !important; }
 @media (max-width:1023px){ body.pr-scrolling-down .pr-floating-actions{transform:translateY(140%);opacity:0;pointer-events:none} .pr-floating-actions{transition:transform .22s ease,opacity .22s ease} }
+
+/* Glass UI pass — premium translucent surfaces across the app */
+:root{--pr-glass-bg:color-mix(in srgb,var(--color-surface) 72%,transparent);--pr-glass-border:color-mix(in srgb,var(--color-line) 58%,rgba(255,255,255,.55));--pr-glass-shadow:0 18px 45px rgba(18,24,38,.12),inset 0 1px 0 rgba(255,255,255,.55)}
+.pr-glass,header,aside,nav,.pr-floating-actions,.pr-theme-widget,dialog,[role="dialog"]{backdrop-filter:blur(22px) saturate(1.45);-webkit-backdrop-filter:blur(22px) saturate(1.45)}
+@media (max-width:1023px){
+  body{background:radial-gradient(900px 520px at 15% -5%,color-mix(in srgb,var(--color-accent) 18%,transparent),transparent 60%),radial-gradient(800px 520px at 105% 8%,color-mix(in srgb,var(--color-primary) 16%,transparent),transparent 62%),var(--color-canvas)}
+  main section,main article{border-color:var(--pr-glass-border)}
+  .pr-floating-actions{background:var(--pr-glass-bg);border:1px solid var(--pr-glass-border);box-shadow:var(--pr-glass-shadow);border-radius:999px}
+  dialog,[role="dialog"]{background:var(--pr-glass-bg);border:1px solid var(--pr-glass-border);box-shadow:var(--pr-glass-shadow)}
+  button{transition:transform .16s ease,box-shadow .16s ease,background-color .16s ease}
+  button:active{transform:scale(.975)}
+}
+@media (prefers-reduced-motion:reduce){button{transition:none}button:active{transform:none}}
