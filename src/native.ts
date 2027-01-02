@@ -6,18 +6,21 @@ import { StatusBar, Style } from '@capacitor/status-bar';
 const NATIVE_API_ORIGIN = 'https://productive-registry.cloud.run';
 let initialized = false;
 
-/**
- * Native shell setup for Android/iOS.
- * Web/PWA behavior is unchanged: this is a no-op in a browser.
- */
+function syncStatusBar() {
+  const dark =
+    document.documentElement.dataset.theme === 'night' ||
+    document.documentElement.classList.contains('dark');
+  const meta = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
+  const color = meta?.content || (dark ? '#0B0B0E' : '#F6F4F0');
+  void StatusBar.setStyle({ style: dark ? Style.Dark : Style.Light }).catch(() => undefined);
+  void StatusBar.setBackgroundColor({ color }).catch(() => undefined);
+}
+
 export async function initNativeApp(): Promise<void> {
   if (initialized || !Capacitor.isNativePlatform()) return;
   initialized = true;
   document.documentElement.dataset.nativePlatform = Capacitor.getPlatform();
 
-  // The bundled app has no same-origin server. Route only Productive
-  // Registry API calls to the production origin; local-first data and
-  // Private Mode behavior remain inside the app.
   const originalFetch = window.fetch.bind(window);
   window.fetch = (input: RequestInfo | URL, init?: RequestInit) => {
     const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
@@ -28,28 +31,60 @@ export async function initNativeApp(): Promise<void> {
     return originalFetch(input, init);
   };
 
-  try {
-    await StatusBar.setStyle({ style: Style.Light });
-    await StatusBar.setBackgroundColor({ color: '#F6F4F0' });
-  } catch {
-    // Status bar styling is cosmetic; never block app startup.
-  }
+  // Keyboard-aware layout: expose the covered height to CSS and let the
+  // dock/composers react instead of being trapped under the keyboard.
+  const viewport = window.visualViewport;
+  const syncKeyboard = () => {
+    const covered = viewport
+      ? Math.max(0, window.innerHeight - viewport.height - viewport.offsetTop)
+      : 0;
+    document.documentElement.style.setProperty('--pr-keyboard-inset', `${covered}px`);
+    document.body.classList.toggle('pr-keyboard-open', covered > 120);
+  };
+  viewport?.addEventListener('resize', syncKeyboard);
+  viewport?.addEventListener('scroll', syncKeyboard);
+  syncKeyboard();
 
-  // Android hardware back: close the topmost dialog/drawer if one is open,
-  // otherwise let the OS background the app instead of destroying state.
+  // External links open in the system browser/YouTube app, never replacing
+  // the app WebView and losing the user's place.
+  document.addEventListener('click', (event) => {
+    const anchor = (event.target as HTMLElement | null)?.closest<HTMLAnchorElement>('a[href]');
+    if (!anchor) return;
+    const url = new URL(anchor.href, window.location.href);
+    if (url.protocol !== 'https:' && url.protocol !== 'http:') return;
+    if (url.origin === window.location.origin && anchor.target !== '_blank') return;
+    event.preventDefault();
+    window.open(url.href, '_system');
+  }, true);
+
+  let lastScrollY = window.scrollY;
+  window.addEventListener('scroll', () => {
+    const y = window.scrollY;
+    document.body.classList.toggle('pr-scrolling-down', y > lastScrollY + 8 && y > 160);
+    if (Math.abs(y - lastScrollY) > 8) lastScrollY = y;
+  }, { passive: true });
+
+  syncStatusBar();
+  new MutationObserver(syncStatusBar).observe(document.documentElement, {
+    attributes: true,
+    attributeFilter: ['data-theme', 'class'],
+  });
+
   await App.addListener('backButton', ({ canGoBack }) => {
-    const openDialog = document.querySelector<HTMLElement>('[role="dialog"][aria-modal="true"]');
-    if (openDialog) {
+    const overlay = document.querySelector<HTMLElement>(
+      '#pr-mobile-navigation-drawer, [role="dialog"][aria-modal="true"], dialog[open]'
+    );
+    if (overlay) {
       window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      return;
+    }
+    if (document.documentElement.dataset.activeTab && document.documentElement.dataset.activeTab !== 'overview') {
+      window.dispatchEvent(new Event('pr-native-back-overview'));
       return;
     }
     if (canGoBack) window.history.back();
     else void App.minimizeApp();
   });
 
-  try {
-    await SplashScreen.hide();
-  } catch {
-    // Splash auto-hides from config as a fallback.
-  }
+  try { await SplashScreen.hide(); } catch { /* auto-hide fallback */ }
 }

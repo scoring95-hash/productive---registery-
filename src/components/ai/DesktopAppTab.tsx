@@ -53,7 +53,7 @@ import { subscribeWebEdge, getWebEdgeSnapshot } from '../../utils/webEdgeAI';
 import { HeliumOrb3D } from '../HeliumOrb3D';
 import { TiltCard3D } from '../TiltCard3D';
 import { SimpleMarkdown } from '../SimpleMarkdown';
-import { buildUnifiedContextMarkdown, downloadTextFile } from './shared';
+import { buildUnifiedContextMarkdown, copyTextWithFallback, downloadTextFile } from './shared';
 import { WebEdgePanel } from './WebEdgePanel';
 
 const OJ_INSTALL_MAC_LINUX =
@@ -163,7 +163,7 @@ export function DesktopAppTab({
 
   const copyText = async (key: string, text: string, label: string) => {
     try {
-      await navigator.clipboard.writeText(text);
+      if (!(await copyTextWithFallback(text))) throw new Error("copy failed");
       setCopiedKey(key);
       showToast(label, 'success');
       window.setTimeout(() => setCopiedKey((c) => (c === key ? null : c)), 1600);

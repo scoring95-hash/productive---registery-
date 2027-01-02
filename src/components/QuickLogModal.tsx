@@ -273,7 +273,7 @@ export function QuickLogModal() {
           <button
             type="button"
             onClick={() => setQuickLogOpen(false)}
-            className="inline-flex h-10 w-10 items-center justify-center rounded-full text-ink-secondary hover:bg-surface-muted hover:text-ink cursor-pointer sm:h-8 sm:w-8"
+            className="inline-flex h-11 w-11 items-center justify-center rounded-full text-ink-secondary hover:bg-surface-muted hover:text-ink cursor-pointer sm:h-8 sm:w-8"
             aria-label="Close quick log"
           >
             <X className="h-4 w-4" />
@@ -295,6 +295,7 @@ export function QuickLogModal() {
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
+              {getSpeechRecognitionCtor() && (
               <button
                 type="button"
                 onClick={startVoiceLog}
@@ -304,6 +305,7 @@ export function QuickLogModal() {
                 <Mic className="h-4 w-4" aria-hidden="true" />
                 {listening ? 'Listening…' : 'Say it: “Physics, 40 minutes”'}
               </button>
+              )}
               {recentLectures.map((lecture) => (
                 <button
                   key={lecture.id}
