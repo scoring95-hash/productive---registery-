@@ -3,7 +3,7 @@ import { ArrowRight, CheckCircle2, Maximize2, NotebookPen, Play } from 'lucide-r
 import { useStudy } from '../context/StudyContext';
 import { getNextBestAction } from '../utils/nextAction';
 import { PersonalAssistantButton } from './PersonalAssistantButton';
-import { getBlockLog, getExecutionBlocks } from '../utils/storage';
+import { getDailyPlanCounts } from '../utils/planCounts';
 
 /**
  * Calm Today hero: one clear next step, why it matters, and a contextual
@@ -27,19 +27,29 @@ export function NextBestActionCard() {
   );
   const { action, alternatives } = summary;
 
+  // Task/block counts and the next block come from the shared plan-count
+  // source (rest slots and recovery blocks excluded), matching the
+  // Today's Plan header and Overview.
+  const dayLog = state.dailyLogs[selectedDate];
+  const planCounts = getDailyPlanCounts(state, selectedDate, dayLog);
+
   // The primary CTA performs the next action instead of navigating to
   // the page the user is already on: it starts the focus timer for the
-  // first unfinished block.
-  const blocks = getExecutionBlocks(state.settings);
-  const dayLog = state.dailyLogs[selectedDate];
-  const nextBlock =
-    blocks.find(
-      (b) => !b.isRecovery && !(dayLog && getBlockLog(dayLog, b.id).completed)
-    ) || blocks.find((b) => !b.isRecovery);
+  // first unfinished block. When every focus block is done there is no
+  // next block — never fall back to restarting a completed one. A
+  // focus-block action must also name this exact block; a mismatch
+  // means the action is stale, so do not start the wrong block.
+  const nextBlock = planCounts.nextFocusBlock;
+  const actionMatchesBlock =
+    action.kind !== 'focus-block' || action.entityId === nextBlock?.id;
+  const startsFocus =
+    action.tab === 'today' && Boolean(nextBlock) && actionMatchesBlock;
+  // A running timer only takes over the CTA for a focus action. For a
+  // template, test, topic, or all-done action the button must keep
+  // matching the title above it (and what clicking it actually does).
   const timerRunningHere = Boolean(
-    timer?.running && timer.dateKey === selectedDate
+    timer?.running && timer.dateKey === selectedDate && action.tab === 'today'
   );
-  const startsFocus = action.tab === 'today' && Boolean(nextBlock);
   const blockShort = nextBlock
     ? nextBlock.title.split('·')[0]?.trim() || 'focus block'
     : 'focus block';
@@ -47,8 +57,29 @@ export function NextBestActionCard() {
     ? 'Open Focus Mode'
     : startsFocus
       ? `Start ${blockShort}`
-      : action.ctaLabel;
+      : action.tab === 'today'
+        ? // Open task but no unfinished block to time it in: label the
+          // navigation honestly instead of promising a focus start.
+          'View today’s plan'
+        : action.ctaLabel;
+  // "Choose a template" must land on the template chooser itself, not the
+  // top of Overview. Overview consumes this flag on mount (and via the
+  // event when already mounted), reveals the setup strip if it was hidden,
+  // opens the template menu, and scrolls it into view.
+  const openTemplateChooser = () => {
+    try {
+      window.sessionStorage.setItem('pr-overview-section', 'template-chooser');
+    } catch {
+      // Ignore restricted storage; the event covers a mounted Overview.
+    }
+    setActiveTab('overview');
+    window.dispatchEvent(new Event('pr-overview-navigate'));
+  };
   const handleCta = () => {
+    if (action.kind === 'plan') {
+      openTemplateChooser();
+      return;
+    }
     if (timerRunningHere) {
       openFocusMode();
       return;
@@ -63,8 +94,8 @@ export function NextBestActionCard() {
   };
 
   const quietStats = [
-    summary.tasksToday > 0
-      ? `${summary.tasksDoneToday}/${summary.tasksToday} tasks done`
+    planCounts.tasksTotal > 0
+      ? `${planCounts.tasksDone}/${planCounts.tasksTotal} tasks done`
       : null,
     summary.dueReviews > 0
       ? `${summary.dueReviews} review${summary.dueReviews === 1 ? '' : 's'} due`
@@ -80,7 +111,9 @@ export function NextBestActionCard() {
       className="pr-panel pr-next-step px-5 py-5 sm:px-6 sm:py-6"
     >
       <p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-boards">
-        Start here — one step only
+        {action.kind === 'all-done'
+          ? 'All done — plan ahead'
+          : 'Start here — one step only'}
       </p>
       <div className="mt-2 flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
         <div className="min-w-0 max-w-xl">
@@ -114,7 +147,7 @@ export function NextBestActionCard() {
           </button>
           <PersonalAssistantButton
             prompt={action.assistantPrompt}
-            label="Help me start"
+            label={action.kind === 'all-done' ? 'Plan with Assistant' : 'Help me start'}
           />
           <button
             type="button"
@@ -135,14 +168,16 @@ export function NextBestActionCard() {
           </summary>
           <ul className="mt-2.5 space-y-1.5">
             {alternatives.map((alt) => (
-              <li key={`${alt.kind}-${alt.title}`}>
+              <li key={`${alt.kind}-${alt.entityId}`}>
                 <button
                   type="button"
-                  onClick={() => setActiveTab(alt.tab)}
+                  onClick={() =>
+                    alt.kind === 'plan' ? openTemplateChooser() : setActiveTab(alt.tab)
+                  }
                   className="flex min-h-[44px] w-full items-center justify-between gap-3 rounded-xl px-3 py-2 text-left text-xs transition-colors hover:bg-surface-muted/70 cursor-pointer"
                 >
                   <span className="min-w-0">
-                    <span className="block truncate font-medium text-ink">{alt.title}</span>
+                    <span className="block truncate font-medium text-ink">{alt.title}</span>{' '}
                     <span className="block truncate text-ink-muted">{alt.detail}</span>
                   </span>
                   <ArrowRight className="h-3.5 w-3.5 shrink-0 text-ink-muted" aria-hidden="true" />

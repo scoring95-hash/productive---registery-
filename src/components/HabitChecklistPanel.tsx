@@ -366,7 +366,7 @@ export function HabitChecklistPanel() {
         <>
           {/* Mobile: Day scroller + large tappable habit rows (no horizontal table scroll) */}
           <div className="space-y-3 sm:hidden">
-            <div className="grid grid-cols-7 gap-1" aria-label="Select day">
+            <div className="pr-day-selector grid grid-cols-7 gap-1" aria-label="Select day">
               {weekKeys.map((key) => {
                 const dt = new Date(`${key}T12:00:00`);
                 const dayShort = dt.toLocaleDateString(undefined, { weekday: 'narrow' });
@@ -379,7 +379,8 @@ export function HabitChecklistPanel() {
                     type="button"
                     onClick={() => setSelectedDate(key)}
                     aria-pressed={isSelected}
-                    className={`flex min-h-[46px] flex-col items-center justify-center rounded-xl border text-[11px] transition-colors cursor-pointer ${
+                    aria-label={`Select ${key}${dayIsRecharge ? ' (planned recharge day)' : ''}`}
+                    className={`flex min-h-[46px] w-full min-w-0 flex-col items-center justify-center rounded-xl border text-[11px] transition-colors cursor-pointer ${
                       isSelected
                         ? 'border-primary bg-primary text-primary-ink font-semibold'
                         : dayIsRecharge
@@ -464,6 +465,8 @@ export function HabitChecklistPanel() {
                         <button
                           type="button"
                           onClick={() => setSelectedDate(key)}
+                          aria-pressed={isSelected}
+                          aria-label={`Select ${key}${dayIsRecharge ? ' (planned recharge day)' : ''}`}
                           title={`Jump to ${key}${dayIsRecharge ? ' (Recharge day)' : ''}`}
                           className={`mx-auto flex w-9 flex-col items-center rounded-xl py-1 transition-colors cursor-pointer ${
                             isSelected

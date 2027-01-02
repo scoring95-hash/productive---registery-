@@ -78,10 +78,22 @@ export function AgentAccessPanel({ privacyMode, strictOffline }: AgentAccessPane
 
   useEffect(() => {
     const sync = () => setStore(loadAgentAccessStore());
+    const onErased = () => {
+      sync();
+      setPacketText('');
+      setPacketError(null);
+      setConfirmAction(null);
+      setEditingId(null);
+      setEditSummaries({});
+      setRemovedActionIds(new Set());
+      setLastApprovedId(null);
+    };
     window.addEventListener('pr-agent-access-updated', sync);
+    window.addEventListener('pr-workspace-erased', onErased);
     window.addEventListener('storage', sync);
     return () => {
       window.removeEventListener('pr-agent-access-updated', sync);
+      window.removeEventListener('pr-workspace-erased', onErased);
       window.removeEventListener('storage', sync);
     };
   }, []);
@@ -95,6 +107,12 @@ export function AgentAccessPanel({ privacyMode, strictOffline }: AgentAccessPane
 
   const settings = store.settings;
   const blockedReason = agentBlockReason(settings, gate);
+  const globalBlocked = privacyMode === 'private' || strictOffline;
+  const isBlocked = Boolean(blockedReason);
+  // Saved scope choices are preserved while blocked, but they are inactive:
+  // nothing is shared or proposed until the block is lifted.
+  const readScopesDisabled = isBlocked;
+  const proposalScopesDisabled = isBlocked || settings.mode !== 'ask';
   const summary = useMemo(
     () => buildAgentSummary(state, settings, getTodayKey(), gate),
     [state, settings, gate]
@@ -103,6 +121,11 @@ export function AgentAccessPanel({ privacyMode, strictOffline }: AgentAccessPane
   const mcpUrl = typeof window !== 'undefined' ? `${window.location.origin}/mcp` : '/mcp';
   const instruction = buildAgentInstructionPrompt(settings, mcpUrl);
   const pending = store.proposals.filter((p) => p.status === 'pending');
+  const alreadyDisconnected =
+    settings.mode === 'private' &&
+    settings.readScopes.length === 0 &&
+    settings.proposalScopes.length === 0 &&
+    pending.length === 0;
 
   const updateSettings = (patch: Partial<AgentAccessStore['settings']>) => {
     persist({
@@ -140,7 +163,9 @@ export function AgentAccessPanel({ privacyMode, strictOffline }: AgentAccessPane
   };
 
   const handleImport = () => {
-    const result = importAgentPacket(store, packetText, gate, state);
+    // Base decisions on the freshest store so another tab's changes are
+    // not overwritten by this panel's snapshot.
+    const result = importAgentPacket(loadAgentAccessStore(), packetText, gate, state);
     persist(result.store);
     if (result.error) {
       setPacketError(result.error);
@@ -153,6 +178,20 @@ export function AgentAccessPanel({ privacyMode, strictOffline }: AgentAccessPane
   };
 
   const handleApprove = (proposal: AgentProposal) => {
+    const freshStore = loadAgentAccessStore();
+    const freshProposal = freshStore.proposals.find((p) => p.id === proposal.id);
+    if (!freshProposal || freshProposal.status !== 'pending') {
+      setStore(freshStore);
+      showToast('This proposal is no longer pending. The queue has been refreshed.', 'warning');
+      return;
+    }
+    if (Date.parse(freshProposal.expiresAt) <= Date.now()) {
+      // Persisting renormalizes the expired proposal to closed.
+      persist(freshStore);
+      showToast('This proposal has expired. Ask your linked AI for a fresh packet.', 'warning');
+      return;
+    }
+    proposal = freshProposal;
     const packet = JSON.stringify({
       format: AGENT_PACKET_FORMAT,
       version: 1,
@@ -160,7 +199,7 @@ export function AgentAccessPanel({ privacyMode, strictOffline }: AgentAccessPane
       reason: proposal.reason,
       actions: proposal.actions.map((a) => ({ name: a.name, args: a.args, summary: a.summary })),
     });
-    const parsed = parseAgentPacket(packet, settings, gate, state);
+    const parsed = parseAgentPacket(packet, freshStore.settings, gate, state);
     if (!parsed.ok) {
       setPacketError(parsed.error);
       showToast(parsed.error, 'warning');
@@ -181,7 +220,7 @@ export function AgentAccessPanel({ privacyMode, strictOffline }: AgentAccessPane
       (result.results.some((r) => !r.ok)
         ? ` ${result.results.filter((r) => !r.ok).map((r) => r.message).join(' ')}`
         : '');
-    persist(decideProposal(store, proposal.id, decision, summaryLine, result.appliedIds, result.failedIds));
+    persist(decideProposal(freshStore, proposal.id, decision, summaryLine, result.appliedIds, result.failedIds));
     setLastApprovedId(result.applied > 0 ? proposal.id : null);
     showToast(summaryLine, decision === 'failed' ? 'warning' : 'success');
   };
@@ -196,7 +235,7 @@ export function AgentAccessPanel({ privacyMode, strictOffline }: AgentAccessPane
     const actions = proposal.actions
       .filter((a) => !removedActionIds.has(a.id))
       .map((a) => ({ ...a, summary: editSummaries[a.id]?.trim() || a.summary }));
-    const result = editPendingProposal(store, proposal.id, actions, gate, state);
+    const result = editPendingProposal(loadAgentAccessStore(), proposal.id, actions, gate, state);
     if (result.error) {
       showToast(result.error, 'warning');
       return;
@@ -228,20 +267,33 @@ export function AgentAccessPanel({ privacyMode, strictOffline }: AgentAccessPane
       {blockedReason && (
         <p className="flex items-center gap-2 rounded-xl bg-surface/80 p-3 text-xs font-semibold text-ink" role="status">
           <ShieldCheck className="h-4 w-4 shrink-0 text-primary" aria-hidden="true" />
-          {blockedReason}
+          <span>
+            {blockedReason} Checked scopes below are your saved choices only — they stay
+            inactive and share/propose nothing while this block is on.
+            {globalBlocked
+              ? ' Leave global Private / turn off Strict Offline Shield above before choosing Read-only or Ask.'
+              : ''}
+          </span>
         </p>
       )}
 
       <div className="grid grid-cols-1 gap-2 sm:grid-cols-3" role="group" aria-label="Linked AI mode">
         {MODE_COPY.map((mode) => {
           const active = settings.mode === mode.id;
+          const modeDisabled = globalBlocked && mode.id !== 'private';
           return (
             <button
               key={mode.id}
               type="button"
               aria-pressed={active}
+              disabled={modeDisabled}
+              title={
+                modeDisabled
+                  ? 'Global Private / Strict Offline Shield overrides Linked AI — change the privacy mode above first'
+                  : undefined
+              }
               onClick={() => persist(setAgentAccessMode(store, mode.id))}
-              className={`min-h-[44px] rounded-xl p-3 text-left cursor-pointer ${active ? 'bg-primary text-primary-ink' : 'bg-surface/70 text-ink hover:bg-surface'}`}
+              className={`min-h-[44px] rounded-xl p-3 text-left disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer ${active ? 'bg-primary text-primary-ink' : 'bg-surface/70 text-ink hover:bg-surface'}`}
             >
               <span className="block text-xs font-bold">{mode.label}</span>
               <span className={`mt-1 block text-[11px] leading-relaxed ${active ? 'text-primary-ink/85' : 'text-ink-muted'}`}>{mode.detail}</span>
@@ -253,8 +305,14 @@ export function AgentAccessPanel({ privacyMode, strictOffline }: AgentAccessPane
       <div className="flex flex-wrap gap-2">
         <button
           type="button"
+          disabled={globalBlocked || settings.mode === 'private'}
+          title={
+            globalBlocked || settings.mode === 'private'
+              ? 'Linked AI is already blocked in Private mode — pause/resume applies in Read-only or Ask mode'
+              : undefined
+          }
           onClick={() => persist(setAgentAccessPaused(store, !settings.paused))}
-          className="inline-flex min-h-[44px] items-center gap-2 rounded-full border border-line bg-surface px-4 py-2 text-xs font-semibold text-ink cursor-pointer"
+          className="inline-flex min-h-[44px] items-center gap-2 rounded-full border border-line bg-surface px-4 py-2 text-xs font-semibold text-ink disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
         >
           {settings.paused ? <Play className="h-4 w-4" aria-hidden="true" /> : <Pause className="h-4 w-4" aria-hidden="true" />}
           {settings.paused ? 'Resume linked AI' : 'Pause linked AI'}
@@ -268,8 +326,10 @@ export function AgentAccessPanel({ privacyMode, strictOffline }: AgentAccessPane
         </button>
         <button
           type="button"
+          disabled={isBlocked}
+          title={isBlocked ? 'Instructions are unavailable while Linked AI is private, paused, or blocked' : undefined}
           onClick={async () => showToast(await copyText(instruction) ? 'Linked-AI instructions copied.' : 'Copy failed.', 'info')}
-          className="inline-flex min-h-[44px] items-center gap-2 rounded-full border border-line bg-surface px-4 py-2 text-xs font-semibold text-ink cursor-pointer"
+          className="inline-flex min-h-[44px] items-center gap-2 rounded-full border border-line bg-surface px-4 py-2 text-xs font-semibold text-ink disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
         >
           <ClipboardCopy className="h-4 w-4" aria-hidden="true" /> Copy instructions
         </button>
@@ -277,13 +337,24 @@ export function AgentAccessPanel({ privacyMode, strictOffline }: AgentAccessPane
       <p className="break-all text-[11px] text-ink-muted">MCP endpoint: {mcpUrl} · Stateless Phase 1 tools only; no account, token, or live personal-data access.</p>
 
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-        <fieldset className="space-y-2">
+        <fieldset className="space-y-2" disabled={readScopesDisabled}>
           <legend className="text-xs font-bold text-ink">What linked AI may see</legend>
+          {readScopesDisabled && (
+            <p className="text-[11px] leading-relaxed text-ink-muted">
+              Inactive while Linked AI is blocked — checked items are saved choices, not current sharing.
+            </p>
+          )}
+          {!readScopesDisabled && settings.readScopes.length === 0 && (
+            <p className="text-[11px] leading-relaxed text-ink-muted">
+              No read scopes selected — no summary can be copied or downloaded until you choose at least one.
+            </p>
+          )}
           {AGENT_READ_SCOPES.map((scope) => (
-            <label key={scope.id} className="flex min-h-[44px] cursor-pointer items-start gap-3 rounded-xl bg-surface/70 p-3">
+            <label key={scope.id} className={`flex min-h-[44px] items-start gap-3 rounded-xl bg-surface/70 p-3 ${readScopesDisabled ? 'cursor-not-allowed opacity-60' : 'cursor-pointer'}`}>
               <input
                 type="checkbox"
                 checked={settings.readScopes.includes(scope.id)}
+                disabled={readScopesDisabled}
                 onChange={() => toggleScope('readScopes', scope.id)}
                 className="mt-0.5 h-5 w-5 shrink-0"
               />
@@ -295,13 +366,26 @@ export function AgentAccessPanel({ privacyMode, strictOffline }: AgentAccessPane
           ))}
         </fieldset>
 
-        <fieldset className="space-y-2">
+        <fieldset className="space-y-2" disabled={proposalScopesDisabled}>
           <legend className="text-xs font-bold text-ink">What linked AI may propose</legend>
+          {proposalScopesDisabled && (
+            <p className="text-[11px] leading-relaxed text-ink-muted">
+              {isBlocked
+                ? 'Inactive while Linked AI is blocked — checked items are saved choices, not current permission.'
+                : 'Inactive in Read-only mode — switch to Ask Before Writing to use proposal scopes.'}
+            </p>
+          )}
+          {!proposalScopesDisabled && settings.proposalScopes.length === 0 && (
+            <p className="text-[11px] leading-relaxed text-ink-muted">
+              No proposal scopes selected — action packets cannot be imported until you choose at least one.
+            </p>
+          )}
           {AGENT_PROPOSAL_SCOPES.map((scope) => (
-            <label key={scope.id} className="flex min-h-[44px] cursor-pointer items-start gap-3 rounded-xl bg-surface/70 p-3">
+            <label key={scope.id} className={`flex min-h-[44px] items-start gap-3 rounded-xl bg-surface/70 p-3 ${proposalScopesDisabled ? 'cursor-not-allowed opacity-60' : 'cursor-pointer'}`}>
               <input
                 type="checkbox"
                 checked={settings.proposalScopes.includes(scope.id)}
+                disabled={proposalScopesDisabled}
                 onChange={() => toggleScope('proposalScopes', scope.id)}
                 className="mt-0.5 h-5 w-5 shrink-0"
               />
@@ -331,7 +415,12 @@ export function AgentAccessPanel({ privacyMode, strictOffline }: AgentAccessPane
         </div>
         <textarea
           readOnly
-          value={summaryText || 'Private — no summary is generated while linked AI is blocked.'}
+          value={
+            summaryText ||
+            (isBlocked
+              ? 'Private / paused — no summary is generated while linked AI is blocked.'
+              : 'No read scopes selected — choose at least one scope above to generate a scoped summary.')
+          }
           aria-label="Scoped summary preview"
           className="pr-control min-h-36 w-full resize-y p-3 font-mono text-[11px] leading-relaxed text-ink"
         />
@@ -345,7 +434,19 @@ export function AgentAccessPanel({ privacyMode, strictOffline }: AgentAccessPane
           value={packetText}
           onChange={(e) => { setPacketText(e.target.value); setPacketError(null); }}
           disabled={!canImportAgentPacket(settings, gate)}
-          placeholder={canImportAgentPacket(settings, gate) ? 'Paste the JSON action packet from your linked AI…' : 'Switch to Ask Before Writing (and leave global Private) to import proposals.'}
+          placeholder={
+            canImportAgentPacket(settings, gate)
+              ? 'Paste the JSON action packet from your linked AI…'
+              : globalBlocked
+                ? 'Leave global Private / turn off Strict Offline Shield, then use Ask Before Writing to import proposals.'
+                : settings.mode === 'private'
+                  ? 'Switch Linked AI from Private to Ask Before Writing to import proposals.'
+                  : settings.paused
+                    ? 'Resume Linked AI to import proposals.'
+                    : settings.mode !== 'ask'
+                      ? 'Switch to Ask Before Writing to import proposals.'
+                      : 'Select at least one proposal scope above to import proposals.'
+          }
           className="pr-control min-h-32 w-full resize-y p-3 font-mono text-[11px] leading-relaxed text-ink disabled:opacity-50"
         />
         {packetError && <p className="text-xs font-medium text-alert" role="alert">{packetError}</p>}
@@ -357,13 +458,13 @@ export function AgentAccessPanel({ privacyMode, strictOffline }: AgentAccessPane
       <div className="space-y-2" aria-live="polite">
         <h4 className="text-xs font-bold text-ink">Approval queue ({pending.length} pending)</h4>
         {store.proposals.length === 0 && <p className="text-xs text-ink-muted">No linked-AI proposals yet.</p>}
-        {store.proposals.slice(0, 10).map((proposal) => (
+        {[...pending, ...store.proposals.filter((p) => p.status !== 'pending')].map((proposal) => (
           <article key={proposal.id} className="space-y-2 rounded-xl bg-surface/80 p-3">
             <div className="flex flex-wrap items-start justify-between gap-2">
               <div className="min-w-0">
                 <p className="break-words text-xs font-bold text-ink">{proposal.source} · {proposal.actions.length} action(s)</p>
                 <p className="text-[11px] text-ink-muted">
-                  {proposal.status} · expires {new Date(proposal.expiresAt).toLocaleDateString()}
+                  {proposal.status} · expires {new Date(proposal.expiresAt).toLocaleString()}
                   {proposal.reason ? ` · ${proposal.reason}` : ''}
                 </p>
                 {proposal.resultSummary && <p className="mt-1 break-words text-[11px] text-ink-secondary">{proposal.resultSummary}</p>}
@@ -398,9 +499,20 @@ export function AgentAccessPanel({ privacyMode, strictOffline }: AgentAccessPane
                         />
                         Remove
                       </label>
+                      <span className="block w-full break-all font-mono text-[11px] leading-relaxed text-ink-muted">
+                        {action.name} {JSON.stringify(action.args)}
+                      </span>
                     </span>
                   ) : (
-                    <><span className="font-semibold text-ink">{action.summary}</span> <span className="text-ink-muted">({action.name})</span></>
+                    <>
+                      <span className="font-semibold text-ink">{action.summary}</span>{' '}
+                      <span className="text-ink-muted">({action.name})</span>
+                      {/* The summary is written by the linked AI; the validated
+                          arguments below are exactly what approval applies. */}
+                      <span className="mt-1 block break-all font-mono text-[11px] leading-relaxed text-ink-muted">
+                        {JSON.stringify(action.args)}
+                      </span>
+                    </>
                   )}
                 </li>
               ))}
@@ -414,11 +526,11 @@ export function AgentAccessPanel({ privacyMode, strictOffline }: AgentAccessPane
                   </>
                 ) : (
                   <>
-                    <button type="button" disabled={Boolean(blockedReason)} onClick={() => handleApprove(proposal)} className="inline-flex min-h-[44px] items-center gap-1 rounded-full bg-primary px-4 py-2 text-xs font-bold text-primary-ink disabled:opacity-40 cursor-pointer">
+                    <button type="button" disabled={Boolean(blockedReason) || settings.mode !== 'ask'} title={settings.mode !== 'ask' && !blockedReason ? 'Switch Linked AI to Ask Before Writing to approve proposals' : undefined} onClick={() => handleApprove(proposal)} className="inline-flex min-h-[44px] items-center gap-1 rounded-full bg-primary px-4 py-2 text-xs font-bold text-primary-ink disabled:opacity-40 cursor-pointer">
                       <Check className="h-4 w-4" aria-hidden="true" /> Approve &amp; apply
                     </button>
-                    <button type="button" onClick={() => startEdit(proposal)} className="min-h-[44px] rounded-full border border-line px-4 py-2 text-xs font-semibold text-ink cursor-pointer">Edit</button>
-                    <button type="button" onClick={() => persist(decideProposal(store, proposal.id, 'rejected', `Rejected proposal from ${proposal.source}.`))} className="inline-flex min-h-[44px] items-center gap-1 rounded-full border border-line px-4 py-2 text-xs font-semibold text-ink cursor-pointer">
+                    <button type="button" disabled={isBlocked} title={isBlocked ? 'Editing is unavailable while Linked AI is blocked; you can still reject this proposal' : undefined} onClick={() => startEdit(proposal)} className="min-h-[44px] rounded-full border border-line px-4 py-2 text-xs font-semibold text-ink disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer">Edit</button>
+                    <button type="button" onClick={() => persist(decideProposal(loadAgentAccessStore(), proposal.id, 'rejected', `Rejected proposal from ${proposal.source}.`))} className="inline-flex min-h-[44px] items-center gap-1 rounded-full border border-line px-4 py-2 text-xs font-semibold text-ink cursor-pointer">
                       <X className="h-4 w-4" aria-hidden="true" /> Reject
                     </button>
                   </>
@@ -462,7 +574,7 @@ export function AgentAccessPanel({ privacyMode, strictOffline }: AgentAccessPane
           </>
         ) : (
           <>
-            <button type="button" onClick={() => setConfirmAction('disconnect')} className="min-h-[44px] rounded-full border border-line bg-surface px-4 py-2 text-xs font-semibold text-ink cursor-pointer">Disconnect all agents</button>
+            <button type="button" disabled={alreadyDisconnected} title={alreadyDisconnected ? 'Linked AI is already private with no scopes selected' : undefined} onClick={() => setConfirmAction('disconnect')} className="min-h-[44px] rounded-full border border-line bg-surface px-4 py-2 text-xs font-semibold text-ink disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer">Disconnect all agents</button>
             <button type="button" onClick={() => setConfirmAction('reset')} className="inline-flex min-h-[44px] items-center gap-1 rounded-full border border-line bg-surface px-4 py-2 text-xs font-semibold text-ink cursor-pointer">
               <Trash2 className="h-4 w-4" aria-hidden="true" /> Reset linked AI
             </button>

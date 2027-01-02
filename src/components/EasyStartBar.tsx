@@ -1,7 +1,7 @@
 import React, { useMemo } from 'react';
 import { CheckCircle2, Feather, NotebookPen, Play, Timer } from 'lucide-react';
 import { useStudy } from '../context/StudyContext';
-import { getBlockLog, getExecutionBlocks } from '../utils/storage';
+import { getDailyPlanCounts } from '../utils/planCounts';
 
 /**
  * One-tap entry for low-energy moments. The targets stay fully visible —
@@ -13,6 +13,7 @@ export function EasyStartBar() {
   const {
     state,
     selectedDate,
+    activeLog,
     setActiveTab,
     startTimer,
     timer,
@@ -21,34 +22,24 @@ export function EasyStartBar() {
     showToast,
   } = useStudy();
 
-  const { nextBlock, doneMin, targetMin, blocksDone, blocksTotal, habitsDone, habitsTotal } =
+  // Same count source as Overview/Today: focus blocks only (recovery is
+  // separate) and canonical study minutes (incl. extra/session minutes).
+  const { nextBlock, doneMin, targetMin, blocksDone, blocksTotal, pct, habitsDone, habitsTotal } =
     useMemo(() => {
-      const blocks = getExecutionBlocks(state.settings).filter((b) => !b.isRecovery);
-      const dayLog = state.dailyLogs[selectedDate];
-      let done = 0;
-      let target = 0;
-      let completed = 0;
-      for (const block of blocks) {
-        const log = dayLog ? getBlockLog(dayLog, block.id) : null;
-        done += log?.minutesLogged ?? 0;
-        target += block.targetHours * 60;
-        if (log?.completed) completed += 1;
-      }
+      const counts = getDailyPlanCounts(state, selectedDate, activeLog);
       const habits = state.habits ?? [];
       const marks = state.habitLogs?.[selectedDate] ?? {};
       return {
-        nextBlock:
-          blocks.find((b) => !(dayLog && getBlockLog(dayLog, b.id).completed)) ?? null,
-        doneMin: done,
-        targetMin: target,
-        blocksDone: completed,
-        blocksTotal: blocks.length,
+        nextBlock: counts.nextFocusBlock,
+        doneMin: counts.doneMin,
+        targetMin: counts.targetMin,
+        blocksDone: counts.focusDone,
+        blocksTotal: counts.focusTotal,
+        pct: counts.pct,
         habitsDone: habits.filter((h) => marks[h.id] === 'done').length,
         habitsTotal: habits.length,
       };
-    }, [state, selectedDate]);
-
-  const pct = targetMin > 0 ? Math.min(100, Math.round((doneMin / targetMin) * 100)) : 0;
+    }, [state, selectedDate, activeLog]);
   const allBlocksDone = blocksTotal > 0 && blocksDone === blocksTotal;
   const timerRunning = Boolean(timer?.running);
   const blockShort = nextBlock
@@ -85,12 +76,12 @@ export function EasyStartBar() {
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0">
           <p className="pr-easy-eyebrow">
-            <Feather className="h-3.5 w-3.5" aria-hidden="true" />
+            <Feather className="h-3.5 w-3.5" aria-hidden="true" />{' '}
             {greeting} — starting is the hard part
           </p>
           <h2 className="pr-heading mt-1.5 text-[22px] font-semibold leading-tight sm:text-[26px]">
             {allBlocksDone
-              ? 'All blocks done. Nicely finished.'
+              ? 'All focus blocks done. Nicely finished.'
               : doneMin > 0
                 ? 'You already started. Keep the thread.'
                 : 'One tap. That is the whole decision.'}
@@ -137,7 +128,7 @@ export function EasyStartBar() {
         </span>
         <span aria-hidden="true">·</span>
         <span>
-          {blocksDone}/{blocksTotal} blocks
+          {blocksDone}/{blocksTotal} focus blocks
         </span>
         {habitsTotal > 0 && (
           <>
@@ -160,17 +151,17 @@ export function EasyStartBar() {
           ) : (
             <Play className="h-5 w-5" aria-hidden="true" />
           )}
-          <span>{timer ? 'Open Focus Mode' : allBlocksDone ? 'Open Today' : 'Start next block'}</span>
+          <span>{timer ? 'Open Focus Mode' : allBlocksDone ? 'Open Today' : 'Start next block'}</span>{' '}
           <small>{timerRunning ? 'Timer is running' : timer ? 'Session paused' : blockShort}</small>
         </button>
         <button type="button" onClick={() => startBlock(true)} className="pr-start-tile">
           <Timer className="h-5 w-5" aria-hidden="true" />
-          <span>Just 2 minutes</span>
+          <span>Just 2 minutes</span>{' '}
           <small>Low-energy start</small>
         </button>
         <button type="button" onClick={() => openQuickLog()} className="pr-start-tile">
           <NotebookPen className="h-5 w-5" aria-hidden="true" />
-          <span>Log in seconds</span>
+          <span>Log in seconds</span>{' '}
           <small>Done something? Note it</small>
         </button>
       </div>

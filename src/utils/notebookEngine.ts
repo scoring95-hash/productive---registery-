@@ -27,6 +27,21 @@ export interface LocalCustomNote {
 }
 
 export const LOCAL_NOTES_KEY = 'productive_registry_local_notes_v1';
+export const MAX_LOCAL_NOTES = 50;
+export const MAX_LOCAL_NOTE_CHARS = 24000;
+export const MAX_NOTE_IMPORT_BYTES = 1_000_000;
+
+let localNoteIdCounter = 0;
+
+/** Collision-proof note id (Date.now() alone collides within one millisecond). */
+export function createLocalNoteId(): string {
+  localNoteIdCounter += 1;
+  const random =
+    typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+      ? crypto.randomUUID().slice(0, 8)
+      : Math.random().toString(36).slice(2, 10);
+  return `n-${Date.now().toString(36)}-${localNoteIdCounter.toString(36)}-${random}`;
+}
 
 export function loadLocalCustomNotes(): LocalCustomNote[] {
   try {
@@ -34,24 +49,108 @@ export function loadLocalCustomNotes(): LocalCustomNote[] {
     if (!raw) return [];
     const parsed = JSON.parse(raw);
     if (!Array.isArray(parsed)) return [];
-    return parsed.filter(
-      (n): n is LocalCustomNote =>
-        Boolean(n) &&
-        typeof n.id === 'string' &&
-        typeof n.title === 'string' &&
-        typeof n.content === 'string'
-    );
+    const byId = new Map<string, LocalCustomNote>();
+    for (const n of parsed) {
+      if (
+        !n ||
+        typeof n.id !== 'string' ||
+        !n.id ||
+        typeof n.title !== 'string' ||
+        typeof n.content !== 'string'
+      ) {
+        continue;
+      }
+      const note: LocalCustomNote = {
+        id: n.id,
+        title: n.title,
+        subject: typeof n.subject === 'string' && n.subject ? n.subject : 'General',
+        content: n.content,
+        createdAt: typeof n.createdAt === 'string' ? n.createdAt : new Date(0).toISOString(),
+        updatedAt: typeof n.updatedAt === 'string' ? n.updatedAt : undefined,
+        pinned: Boolean(n.pinned),
+      };
+      // Duplicate ids (legacy same-ms creation) would make edit/delete hit
+      // several notes at once; keep the most recently updated copy.
+      const existing = byId.get(note.id);
+      if (
+        !existing ||
+        (note.updatedAt || note.createdAt) > (existing.updatedAt || existing.createdAt)
+      ) {
+        byId.set(note.id, note);
+      }
+    }
+    return Array.from(byId.values());
   } catch {
     return [];
   }
 }
 
-export function saveLocalCustomNotes(notes: LocalCustomNote[]): void {
+export interface SaveLocalNotesResult {
+  ok: boolean;
+  error?: string;
+  /** Notes omitted because of MAX_LOCAL_NOTES (pinned/most-recent are kept). */
+  droppedCount: number;
+  keptCount: number;
+}
+
+export function saveLocalCustomNotes(notes: LocalCustomNote[]): SaveLocalNotesResult {
+  const ranked = [...notes].sort((a, b) => {
+    if (Boolean(b.pinned) !== Boolean(a.pinned)) return Number(Boolean(b.pinned)) - Number(Boolean(a.pinned));
+    return (b.updatedAt || b.createdAt).localeCompare(a.updatedAt || a.createdAt);
+  });
+  const kept = ranked.slice(0, MAX_LOCAL_NOTES);
+  const droppedCount = Math.max(0, notes.length - kept.length);
   try {
-    vaultSetItem(LOCAL_NOTES_KEY, JSON.stringify(notes.slice(0, 50)));
-  } catch {
-    // Non-fatal quota limit
+    const result = vaultSetItem(LOCAL_NOTES_KEY, JSON.stringify(kept));
+    return { ok: result.ok, error: result.error, droppedCount, keptCount: kept.length };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : 'Browser storage quota reached.',
+      droppedCount,
+      keptCount: kept.length,
+    };
   }
+}
+
+export function truncateNoteContent(text: string): {
+  content: string;
+  truncated: boolean;
+  originalLength: number;
+} {
+  return {
+    content: text.slice(0, MAX_LOCAL_NOTE_CHARS),
+    truncated: text.length > MAX_LOCAL_NOTE_CHARS,
+    originalLength: text.length,
+  };
+}
+
+export function normalizeDedupeText(text: string): string {
+  return text.trim().toLowerCase().replace(/\s+/g, ' ');
+}
+
+export function flashcardFingerprint(question: string, answer: string): string {
+  return `${normalizeDedupeText(question)}\u0000${normalizeDedupeText(answer)}`;
+}
+
+export function taskFingerprint(title: string, subject: string): string {
+  return `${normalizeDedupeText(subject)}\u0000${normalizeDedupeText(title)}`;
+}
+
+/** Exact duplicate (same title, subject and content) already in the notebook. */
+export function findDuplicateCustomNote(
+  notes: LocalCustomNote[],
+  candidate: { title: string; subject: string; content: string }
+): LocalCustomNote | undefined {
+  const title = normalizeDedupeText(candidate.title);
+  const subject = normalizeDedupeText(candidate.subject);
+  const content = candidate.content.trim();
+  return notes.find(
+    (n) =>
+      normalizeDedupeText(n.title) === title &&
+      normalizeDedupeText(n.subject) === subject &&
+      n.content.trim() === content
+  );
 }
 
 const STOPWORDS = new Set([

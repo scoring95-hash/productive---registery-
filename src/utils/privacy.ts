@@ -254,7 +254,16 @@ export function buildPrivacyChecklist(input: {
   backupDue: boolean;
   lastBackupAt: string | null;
   linkedAi?: { mode: string; paused: boolean; readScopes: number; proposalScopes: number; pending: number };
+  aiContextFlags?: AiContextFlags;
 }): PrivacyChecklistItem[] {
+  const enabledContext = input.aiContextFlags
+    ? [
+        input.aiContextFlags.roadmap ? 'roadmap titles' : null,
+        input.aiContextFlags.errors ? 'mistake summaries' : null,
+        input.aiContextFlags.youtube ? 'saved-video titles' : null,
+        input.aiContextFlags.notes ? 'shortened notes' : null,
+      ].filter(Boolean)
+    : null;
   return [
     {
       id: 'local-data',
@@ -269,8 +278,12 @@ export function buildPrivacyChecklist(input: {
       label: 'Built-in Assistant sharing',
       status: input.strictOffline ? 'good' : 'info',
       detail: input.strictOffline
-        ? 'Strict Offline Shield is on — cloud AI and external requests are blocked.'
-        : 'Cloud AI receives only your message, recent chat, and enabled context categories. Notes, mistakes, and videos are off by default.',
+        ? 'Strict Offline Shield is on — cloud AI and external requests are blocked, so any checked context categories stay inactive and nothing is sent.'
+        : enabledContext
+          ? `Cloud AI receives your message, recent chat, today’s core summary${
+              enabledContext.length ? `, and enabled categories: ${enabledContext.join(', ')}` : ' only — no optional context categories are enabled'
+            }.`
+          : 'Cloud AI receives only your message, recent chat, and enabled context categories. Notes, mistakes, and videos are off by default.',
     },
     {
       id: 'api-key',
@@ -291,17 +304,19 @@ export function buildPrivacyChecklist(input: {
       label: 'Backup',
       status: input.backupDue ? 'attention' : 'good',
       detail: input.lastBackupAt
-        ? `Last export recorded ${new Date(input.lastBackupAt).toLocaleString()}. Protected backups are password-encrypted.`
-        : 'No backup export recorded yet. Use a protected backup before moving devices.',
+        ? `Last export recorded ${new Date(input.lastBackupAt).toLocaleString()}. Protected backups are password-encrypted and contain the workspace plan/logs only — not chats, notes, monthly files, Linked AI data, passcodes, or API keys.`
+        : 'No backup export recorded yet. Use a protected backup before moving devices; it contains the workspace plan/logs only, not chats, notes, monthly files, Linked AI data, passcodes, or API keys.',
     },
     {
       id: 'linked-ai',
       label: 'Linked AI (MCP)',
       status: input.linkedAi && input.linkedAi.pending > 0 ? 'attention' : 'good',
       detail: input.linkedAi
-        ? input.strictOffline || input.linkedAi.mode === 'private' || input.linkedAi.paused
-          ? 'Private — linked AI gets nothing. Separate from the built-in Assistant; pending proposals are cancelled in Private Mode.'
-          : `Separate from the built-in Assistant. Mode: ${input.linkedAi.mode}; ${input.linkedAi.readScopes} read scope(s), ${input.linkedAi.proposalScopes} proposal scope(s), ${input.linkedAi.pending} pending approval(s). It only sees summaries you copy; packets never auto-apply.`
+        ? input.strictOffline || input.linkedAi.mode === 'private'
+          ? 'Private — linked AI gets nothing. Separate from the built-in Assistant; pending proposals are cancelled in Private Mode, and checked scopes stay inactive.'
+          : input.linkedAi.paused
+            ? 'Paused — linked AI gets nothing until you resume. Separate from the built-in Assistant; pending proposals stay queued but cannot be approved while paused, and checked scopes stay inactive.'
+            : `Separate from the built-in Assistant. Mode: ${input.linkedAi.mode}; ${input.linkedAi.readScopes} read scope(s), ${input.linkedAi.proposalScopes} proposal scope(s), ${input.linkedAi.pending} pending approval(s). It only sees summaries you copy; packets never auto-apply.`
         : 'Separate from the built-in Assistant. Private by default; it only sees scoped summaries you explicitly copy, and packets require approval.',
     },
   ];

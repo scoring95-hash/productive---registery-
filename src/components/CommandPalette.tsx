@@ -1,8 +1,10 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowUpRight,
+  BookOpen,
   CalendarCheck,
   ClipboardCheck,
+  Cpu,
   Eye,
   EyeOff,
   FileArchive,
@@ -24,6 +26,7 @@ import {
   WifiOff,
   Brain,
   X,
+  Youtube,
 } from 'lucide-react';
 import { NavTab } from '../types/study';
 import { useStudy } from '../context/StudyContext';
@@ -87,6 +90,28 @@ function openCustomizeSection(
   }
   setActiveTab('customize');
   window.dispatchEvent(new Event('pr-customize-navigate'));
+}
+
+type AssistantSection = 'chat' | 'youtube' | 'notebooklm' | 'openjarvis';
+
+/**
+ * Open a specific Personal Assistant sub-tab (Assistant / YouTube /
+ * Notebook / Setup). Uses the existing mechanism FreefallAIView already
+ * listens for: the target section in sessionStorage plus a
+ * 'pr-ai-navigate' event, so it works whether the Assistant view is
+ * already mounted (event) or mounts fresh (stored section).
+ */
+function openAssistantSection(
+  setActiveTab: (tab: NavTab) => void,
+  section: AssistantSection
+) {
+  try {
+    window.sessionStorage.setItem('pr-ai-section', section);
+  } catch {
+    // Ignore restricted storage; the event still covers a mounted view.
+  }
+  setActiveTab('ai');
+  window.dispatchEvent(new Event('pr-ai-navigate'));
 }
 
 
@@ -207,18 +232,11 @@ export function CommandPalette({
         id: 'ai-engines',
         group: 'Ask Assistant',
         label: 'Setup · Assistant API key & engine',
-        subtitle: 'Connect Gemini/API, choose local/server, or keep the local fallback',
-        keywords: 'gemini helium api key byok engines local coach ollama webgpu',
-        icon: Sparkles,
-        onSelect: () => {
-          try {
-            window.sessionStorage.setItem('pr-ai-section', 'openjarvis');
-          } catch {
-            // Ignore
-          }
-          setActiveTab('ai');
-          window.dispatchEvent(new Event('pr-ai-navigate'));
-        },
+        subtitle: 'Opens the Setup tab: connect Gemini/API, choose local/server, or keep the local fallback',
+        keywords:
+          'setup settings configure gemini helium api key byok engines local coach ollama webgpu assistant',
+        icon: Cpu,
+        onSelect: () => openAssistantSection(setActiveTab, 'openjarvis'),
       },
       {
         id: 'act-quick-log',
@@ -328,9 +346,27 @@ export function CommandPalette({
         group: 'Go To',
         label: aiLabel,
         shortcut: 'Alt+6',
-        keywords: 'notes youtube local ai assistant',
+        keywords: 'assistant chat ai personal manager plan',
         icon: Sparkles,
         onSelect: () => setActiveTab('ai'),
+      },
+      {
+        id: 'nav-ai-youtube',
+        group: 'Go To',
+        label: 'YouTube',
+        subtitle: `${aiLabel} · turn videos into notes and recall cards`,
+        keywords: 'youtube video videos studio assistant watch lecture notes recall',
+        icon: Youtube,
+        onSelect: () => openAssistantSection(setActiveTab, 'youtube'),
+      },
+      {
+        id: 'nav-ai-notebook',
+        group: 'Go To',
+        label: 'Notebook',
+        subtitle: `${aiLabel} · study guides from your own notes`,
+        keywords: 'notebook notebooklm notes study guide assistant sources',
+        icon: BookOpen,
+        onSelect: () => openAssistantSection(setActiveTab, 'notebooklm'),
       },
       {
         id: 'nav-files',
@@ -356,7 +392,9 @@ export function CommandPalette({
         id: 'priv-discreet',
         group: 'Privacy',
         label: privacy.discreetMode ? 'Turn Off Discreet Mode' : 'Turn On Discreet Mode',
-        subtitle: 'Blur screen content on shared displays',
+        subtitle: privacy.discreetMode
+          ? 'Stop blurring screen content on shared displays'
+          : 'Blur screen content on shared displays',
         shortcut: 'Alt+P',
         keywords: 'blur privacy hide discreet screen',
         icon: privacy.discreetMode ? Eye : EyeOff,
@@ -374,7 +412,9 @@ export function CommandPalette({
         label: privacy.strictOffline
           ? 'Turn Off Strict Offline Shield'
           : 'Turn On Strict Offline Shield',
-        subtitle: 'Block external thumbnails, embeds, and downloads',
+        subtitle: privacy.strictOffline
+          ? 'Allow external thumbnails, embeds, and downloads again'
+          : 'Block external thumbnails, embeds, and downloads',
         keywords: 'offline shield network block privacy',
         icon: WifiOff,
         onSelect: () => {
@@ -491,7 +531,9 @@ export function CommandPalette({
     const trimmed = query.trim();
     const q = trimmed.toLowerCase();
     if (!q) {
-      return commands.filter((c) => c.group !== 'Your Items').slice(0, 18);
+      // Enough room for Ask/Quick Actions/Go To (incl. Assistant sub-tabs)
+      // and Privacy before Appearance themes; the list scrolls.
+      return commands.filter((c) => c.group !== 'Your Items').slice(0, 24);
     }
     const tokens = q.split(/\s+/).filter(Boolean);
     const matches = commands
@@ -593,9 +635,9 @@ export function CommandPalette({
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div ref={panelRef} className="pr-command-palette-panel pr-panel w-full max-w-xl overflow-hidden shadow-2xl animate-soft-in">
+      <div ref={panelRef} className="pr-command-palette-panel pr-panel flex max-h-[80dvh] w-full max-w-xl flex-col overflow-hidden shadow-2xl animate-soft-in">
         {/* Search Input */}
-        <div className="flex items-center gap-3 border-b border-line/70 px-4 py-3.5">
+        <div className="flex shrink-0 items-center gap-3 border-b border-line/70 px-4 py-3.5">
           <Search className="h-4 w-4 shrink-0 text-ink-muted" aria-hidden="true" />
           <label htmlFor="command-palette-search" className="sr-only">
             Search commands or ask your Personal Assistant
@@ -613,7 +655,7 @@ export function CommandPalette({
             aria-autocomplete="list"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Search, jump to a view, or ask Assistant…"
+            placeholder="Search commands or ask your Personal Assistant"
             className="min-h-[44px] min-w-0 flex-1 bg-transparent text-base text-ink placeholder:text-ink-muted focus:outline-none sm:text-sm"
           />
           {query && (
@@ -638,7 +680,7 @@ export function CommandPalette({
         </div>
 
         {/* Results */}
-        <div ref={listRef} id="command-palette-list" role="listbox" aria-label="Commands" className="pr-command-palette-list max-h-[54dvh] overflow-y-auto p-2 space-y-2 pr-scroll-subtle">
+        <div ref={listRef} id="command-palette-list" role="listbox" aria-label="Commands" className="pr-command-palette-list max-h-[54dvh] min-h-0 flex-1 overflow-y-auto p-2 space-y-2 pr-scroll-subtle">
           {filtered.length === 0 ? (
             <p className="px-4 py-8 text-center text-xs text-ink-muted">
               No matching commands. Press Enter to ask your Personal Assistant instead.
@@ -704,9 +746,9 @@ export function CommandPalette({
         </div>
 
         {/* Footer hint */}
-        <div className="pr-keyboard-hint flex items-center justify-between border-t border-line/60 bg-surface-muted/30 px-4 py-2 text-[11px] text-ink-muted">
-          <span>↑↓ navigate · Enter to open or ask Assistant</span>
-          <span>Central Assistant · changes preview first</span>
+        <div className="pr-keyboard-hint flex shrink-0 flex-wrap items-center justify-between gap-x-3 gap-y-1 border-t border-line/60 bg-surface-muted/30 px-4 py-2 text-[11px] leading-snug text-ink-muted">
+          <span className="min-w-0">↑↓ navigate · Enter to open or ask Assistant</span>
+          <span className="min-w-0">Central Assistant · changes preview first</span>
         </div>
       </div>
     </div>

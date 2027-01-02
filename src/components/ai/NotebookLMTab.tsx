@@ -50,13 +50,21 @@ import {
   buildGlossary,
   buildStudyGuide,
   countWords,
+  createLocalNoteId,
+  findDuplicateCustomNote,
+  flashcardFingerprint,
   generateSuggestedQuestions,
   GroundedAnswer,
   loadLocalCustomNotes,
   LocalCustomNote,
+  MAX_LOCAL_NOTE_CHARS,
+  MAX_LOCAL_NOTES,
+  MAX_NOTE_IMPORT_BYTES,
   NotebookCitation,
   NotebookSourceItem,
   saveLocalCustomNotes,
+  taskFingerprint,
+  truncateNoteContent,
 } from '../../utils/notebookEngine';
 import { SimpleMarkdown } from '../SimpleMarkdown';
 import {
@@ -140,19 +148,55 @@ export function NotebookLMTab({
 
   // Durable custom notebook sources
   const [customNotes, setCustomNotes] = useState<LocalCustomNote[]>(() => loadLocalCustomNotes());
+  const [noteSaveWarning, setNoteSaveWarning] = useState<string | null>(null);
+  // Only locally-mutated notes are written back. Saving on mount (or after an
+  // external sync) used to silently truncate stored notes to the cap and
+  // could overwrite another tab's newer copy with this tab's stale one.
+  const notesDirtyRef = useRef(false);
+  const customNotesRef = useRef(customNotes);
+  useEffect(() => {
+    customNotesRef.current = customNotes;
+  });
+  const markNotesDirty = () => {
+    notesDirtyRef.current = true;
+  };
 
   useEffect(() => {
-    const syncNotes = () => setCustomNotes(loadLocalCustomNotes());
-    window.addEventListener('pr-local-data-cleared', syncNotes);
+    const syncNotes = () => {
+      // Unsaved local edits win over another tab's copy until they persist.
+      if (notesDirtyRef.current) return;
+      setCustomNotes(loadLocalCustomNotes());
+    };
+    const cleared = () => {
+      notesDirtyRef.current = false;
+      setCustomNotes([]);
+      setNoteSaveWarning(null);
+    };
+    window.addEventListener('pr-local-data-cleared', cleared);
     window.addEventListener('storage', syncNotes);
     return () => {
-      window.removeEventListener('pr-local-data-cleared', syncNotes);
+      window.removeEventListener('pr-local-data-cleared', cleared);
       window.removeEventListener('storage', syncNotes);
     };
   }, []);
 
   useEffect(() => {
-    saveLocalCustomNotes(customNotes);
+    if (!notesDirtyRef.current) return;
+    const result = saveLocalCustomNotes(customNotes);
+    if (!result.ok) {
+      setNoteSaveWarning(
+        `Notes could not be saved on this device${result.error ? ` (${result.error})` : ''}. ` +
+          'Keep this tab open and download important notes as .md until saving works again.'
+      );
+      return;
+    }
+    notesDirtyRef.current = false;
+    setNoteSaveWarning(
+      result.droppedCount > 0
+        ? `${result.droppedCount} note${result.droppedCount === 1 ? '' : 's'} over the ${MAX_LOCAL_NOTES}-note limit could not be kept on this device. ` +
+            'Pinned and most recently edited notes were kept — download or delete notes to make room.'
+        : null
+    );
   }, [customNotes]);
 
   // Source filters & active note/source reader-editor
@@ -169,8 +213,11 @@ export function NotebookLMTab({
   const [studioBusy, setStudioBusy] = useState(false);
   const [studioMessages, setStudioMessages] = useState<ChatTurn[]>([]);
   const [highlightedCitation, setHighlightedCitation] = useState<NotebookCitation | null>(null);
-  const [studioCardsSent, setStudioCardsSent] = useState(false);
-  const [revealedCards, setRevealedCards] = useState<Record<number, boolean>>({});
+  // Keyed by card content, not list index, so revealed state never migrates
+  // to a different card when sources change.
+  const [revealedCards, setRevealedCards] = useState<Record<string, boolean>>({});
+  const studioBusyRef = useRef(false);
+  const askGenRef = useRef(0);
 
   // Voice input + TTS read-aloud
   const [listening, setListening] = useState(false);
@@ -183,6 +230,7 @@ export function NotebookLMTab({
   const [audioStatus, setAudioStatus] = useState<'idle' | 'playing' | 'paused'>('idle');
   const [activeTurnIdx, setActiveTurnIdx] = useState<number>(-1);
   const stopFlagRef = useRef(false);
+  const audioGenRef = useRef(0);
 
   // Export & Import view state
   const nbFileInputRef = useRef<HTMLInputElement | null>(null);
@@ -200,13 +248,20 @@ export function NotebookLMTab({
   const [nbChapter, setNbChapter] = useState('Imported Notes');
   const [nbParsing, setNbParsing] = useState(false);
   const [nbError, setNbError] = useState<string | null>(null);
+  const [nbImportWarning, setNbImportWarning] = useState<string | null>(null);
   const [nbResult, setNbResult] = useState<ParsedNotebookResult | null>(null);
-  const [nbCardsImported, setNbCardsImported] = useState(false);
-  const [nbTasksImported, setNbTasksImported] = useState(false);
+  const parseGenRef = useRef(0);
+  const uploadGenRef = useRef(0);
+  const nbUploadGenRef = useRef(0);
 
   useEffect(() => {
     return () => {
       stopFlagRef.current = true;
+      audioGenRef.current += 1;
+      askGenRef.current += 1;
+      parseGenRef.current += 1;
+      uploadGenRef.current += 1;
+      nbUploadGenRef.current += 1;
       stopLocalSpeech();
       try {
         recRef.current?.stop();
@@ -365,10 +420,40 @@ export function NotebookLMTab({
     [ws.appName, activeSources]
   );
 
+  // Prune state that points at sources which no longer exist (deleted here
+  // or in another tab) so the editor/citation never shows a ghost source.
   useEffect(() => {
-    setStudioCardsSent(false);
-    setRevealedCards({});
-  }, [activeSources.length]);
+    const ids = new Set(allSources.map((s) => s.id));
+    if (selectedSourceId && !ids.has(selectedSourceId)) {
+      setSelectedSourceId(null);
+      setConfirmDeleteNoteId(null);
+      setCenterMode('ask');
+    }
+    if (highlightedCitation && !activeSources.some((s) => s.id === highlightedCitation.sourceId)) {
+      setHighlightedCitation(null);
+    }
+    setUncheckedIds((prev) => {
+      const stale = Object.keys(prev).filter((id) => !ids.has(id));
+      if (stale.length === 0) return prev;
+      const next = { ...prev };
+      stale.forEach((id) => delete next[id]);
+      return next;
+    });
+  }, [allSources, activeSources, selectedSourceId, highlightedCitation]);
+
+  // Generated cards already in Grill are never re-sent, whatever changed.
+  const unsentStudioCards = useMemo(() => {
+    const existing = new Set(
+      (state.customGrillCards ?? []).map((c) => flashcardFingerprint(c.question, c.answer))
+    );
+    const seen = new Set<string>();
+    return flashcards.filter((fc) => {
+      const key = flashcardFingerprint(fc.question, fc.answer);
+      if (existing.has(key) || seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+  }, [flashcards, state.customGrillCards]);
 
   const toggleSource = (id: string) => {
     setUncheckedIds((prev) => ({ ...prev, [id]: !prev[id] }));
@@ -385,10 +470,49 @@ export function NotebookLMTab({
     });
   };
 
+  const openNoteInEditor = (id: string) => {
+    setSelectedSourceId(`note:${id}`);
+    setEditorPreview(false);
+    setCenterMode('editor');
+    setMobilePane('chat');
+  };
+
+  /** Returns false (with a warning) when the on-device note cap is reached. */
+  const ensureNoteCapacity = (): boolean => {
+    if (customNotesRef.current.length < MAX_LOCAL_NOTES) return true;
+    showToast(
+      `Notebook is full (${MAX_LOCAL_NOTES} notes on this device). Download or delete a note before adding another — nothing was overwritten.`,
+      'warning'
+    );
+    return false;
+  };
+
+  /** If an exact copy exists, open it instead of creating a duplicate. */
+  const openDuplicateIfExists = (candidate: {
+    title: string;
+    subject: string;
+    content: string;
+  }): boolean => {
+    const existing = findDuplicateCustomNote(customNotesRef.current, candidate);
+    if (!existing) return false;
+    openNoteInEditor(existing.id);
+    showToast(`"${existing.title}" is already in your Notebook — opened the existing note.`, 'info');
+    return true;
+  };
+
+  const validateNoteFile = (file: File): string | null => {
+    if (!/\.(md|txt)$/i.test(file.name)) return 'Use a .txt or .md file.';
+    if (file.size > MAX_NOTE_IMPORT_BYTES) {
+      return `"${file.name}" is too large to import safely (over ${Math.round(MAX_NOTE_IMPORT_BYTES / 1000)} KB). Split it into smaller files.`;
+    }
+    return null;
+  };
+
   const handleCreateNewNote = () => {
+    if (!ensureNoteCapacity()) return;
     const now = new Date().toISOString();
     const item: LocalCustomNote = {
-      id: `n-${Date.now().toString(36)}`,
+      id: createLocalNoteId(),
       title: 'Untitled Note',
       subject: sourceSubjectFilter !== 'all' ? sourceSubjectFilter : subjects[0],
       content: '',
@@ -396,22 +520,22 @@ export function NotebookLMTab({
       updatedAt: now,
       pinned: false,
     };
+    markNotesDirty();
     setCustomNotes((prev) => [item, ...prev]);
-    setSelectedSourceId(`note:${item.id}`);
-    setEditorPreview(false);
-    setCenterMode('editor');
-    setMobilePane('chat');
+    openNoteInEditor(item.id);
     showToast('Created new note — start typing to auto-save.', 'info');
   };
 
   const updateNoteField = (id: string, patch: Partial<LocalCustomNote>) => {
     const now = new Date().toISOString();
+    markNotesDirty();
     setCustomNotes((prev) =>
       prev.map((n) => (n.id === id ? { ...n, ...patch, updatedAt: now } : n))
     );
   };
 
   const deleteCustomNote = (id: string) => {
+    markNotesDirty();
     setCustomNotes((prev) => prev.filter((n) => n.id !== id));
     if (selectedSourceId === `note:${id}`) {
       setSelectedSourceId(null);
@@ -430,55 +554,81 @@ export function NotebookLMTab({
 
   const handleUploadCustomSource = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
+    e.target.value = '';
     if (!file) return;
+    const invalid = validateNoteFile(file);
+    if (invalid) {
+      showToast(invalid, 'warning');
+      return;
+    }
+    const gen = ++uploadGenRef.current;
     try {
-      const content = (await file.text()).slice(0, 24000);
-      const now = new Date().toISOString();
-      const item: LocalCustomNote = {
-        id: `n-${Date.now().toString(36)}`,
+      const raw = await file.text();
+      // A newer upload supersedes this one; don't jump to the older file.
+      if (gen !== uploadGenRef.current) return;
+      const { content, truncated, originalLength } = truncateNoteContent(raw);
+      const candidate = {
         title: file.name.replace(/\.(md|txt)$/i, ''),
         subject: sourceSubjectFilter !== 'all' ? sourceSubjectFilter : subjects[0],
         content,
+      };
+      if (openDuplicateIfExists(candidate)) return;
+      if (!ensureNoteCapacity()) return;
+      const now = new Date().toISOString();
+      const item: LocalCustomNote = {
+        id: createLocalNoteId(),
+        ...candidate,
         createdAt: now,
         updatedAt: now,
       };
+      markNotesDirty();
       setCustomNotes((prev) => [item, ...prev]);
-      setSelectedSourceId(`note:${item.id}`);
-      setEditorPreview(false);
-      setCenterMode('editor');
-      setMobilePane('chat');
-      showToast(`Imported "${file.name}".`, 'success');
+      openNoteInEditor(item.id);
+      if (truncated) {
+        showToast(
+          `Imported the first ${MAX_LOCAL_NOTE_CHARS.toLocaleString()} of ${originalLength.toLocaleString()} characters from "${file.name}" — the rest was not saved. Split the file to keep it all.`,
+          'warning'
+        );
+      } else {
+        showToast(`Imported "${file.name}".`, 'success');
+      }
     } catch {
-      showToast('Could not read file. Use a .txt or .md file.', 'warning');
-    } finally {
-      e.target.value = '';
+      if (gen === uploadGenRef.current) {
+        showToast('Could not read file. Use a .txt or .md file.', 'warning');
+      }
     }
   };
 
   const handleStudioAsk = async (overrideQ?: string) => {
     const q = (overrideQ ?? studioQuery).trim();
-    if (!q || studioBusy) return;
+    // Busy ref (not just state) so voice callbacks with a stale closure
+    // cannot start a second concurrent ask.
+    if (!q || studioBusyRef.current) return;
     if (!overrideQ) setStudioQuery('');
     setCenterMode('ask');
     setMobilePane('chat');
 
-    const userMsg: ChatTurn = { id: `sq-${Date.now()}`, role: 'user', text: q };
+    const gen = ++askGenRef.current;
+    const sourcesSnapshot = activeSources;
+    const historySnapshot = studioMessages.slice(-4).map((m) => ({ role: m.role, content: m.text }));
+    const userMsg: ChatTurn = { id: `sq-${createLocalNoteId()}`, role: 'user', text: q };
     setStudioMessages((prev) => [...prev, userMsg]);
+    studioBusyRef.current = true;
     setStudioBusy(true);
 
     try {
-      const grounded: GroundedAnswer = answerQuestionFromSources(q, activeSources);
+      const grounded: GroundedAnswer = answerQuestionFromSources(q, sourcesSnapshot);
       let finalText = grounded.text;
       let engineLabel = 'Local Grounded';
 
       // Upgrade answer with active WebGPU / Local Server LLM when ready & online
       const cfg = loadOpenJarvisConfig();
-      const sourceContext = activeSources
+      const sourceContext = sourcesSnapshot
         .map((s, i) => `[${i + 1}] ${s.title}: ${s.content.slice(0, 900)}`)
         .join('\n\n')
         .slice(0, 4800);
 
-      if (cfg.provider === 'gemini' && activeSources.length > 0) {
+      if (cfg.provider === 'gemini' && sourcesSnapshot.length > 0) {
         try {
           const res = await sendGeminiHeliumChat({
             message: [
@@ -489,10 +639,10 @@ export function NotebookLMTab({
               '',
               `Question: ${q}`,
             ].join('\n'),
-            history: studioMessages.slice(-4).map((m) => ({ role: m.role, content: m.text })),
+            history: historySnapshot,
             workspaceContext: {
               mode: 'notebook_grounded_qa',
-              sourceTitles: activeSources.map((s) => s.title),
+              sourceTitles: sourcesSnapshot.map((s) => s.title),
             },
             assistantMode: 'general',
             dryRun: true,
@@ -502,11 +652,11 @@ export function NotebookLMTab({
         } catch {
           // Graceful fallback to grounded extractor
         }
-      } else if (cfg.provider === 'browser-edge' && getWebEdgeSnapshot().status === 'ready' && activeSources.length > 0) {
+      } else if (cfg.provider === 'browser-edge' && getWebEdgeSnapshot().status === 'ready' && sourcesSnapshot.length > 0) {
         try {
           const res = await streamWebEdgeChat({
             systemPrompt: `Answer strictly using the numbered sources below. Cite sources inline as [1], [2]. Keep answers concise.\n\n${sourceContext}`,
-            history: studioMessages.slice(-4).map((m) => ({ role: m.role, content: m.text })),
+            history: historySnapshot,
             prompt: q,
           });
           finalText = res.reply;
@@ -514,14 +664,14 @@ export function NotebookLMTab({
         } catch {
           // Graceful fallback to grounded extractor
         }
-      } else if (cfg.provider === 'openjarvis' && activeSources.length > 0) {
+      } else if (cfg.provider === 'openjarvis' && sourcesSnapshot.length > 0) {
         try {
           const res = await sendOpenJarvisChat({
             baseUrl: cfg.baseUrl,
             model: cfg.model,
             systemPrompt: `Answer strictly using the numbered sources below. Cite sources inline as [1], [2]. Keep answers concise.\n\n${sourceContext}`,
             messages: [
-              ...studioMessages.slice(-4).map((m) => ({ role: m.role, content: m.text })),
+              ...historySnapshot,
               { role: 'user', content: q },
             ],
           });
@@ -532,10 +682,13 @@ export function NotebookLMTab({
         }
       }
 
+      // Discard if the chat was cleared (or a newer ask superseded this one)
+      // while the answer was being generated.
+      if (gen !== askGenRef.current) return;
       setStudioMessages((prev) => [
         ...prev,
         {
-          id: `sa-${Date.now() + 1}`,
+          id: `sa-${createLocalNoteId()}`,
           role: 'assistant',
           text: finalText,
           engineLabel,
@@ -544,9 +697,17 @@ export function NotebookLMTab({
       ]);
       if (grounded.citations[0]) setHighlightedCitation(grounded.citations[0]);
     } finally {
-      setStudioBusy(false);
+      if (gen === askGenRef.current) {
+        studioBusyRef.current = false;
+        setStudioBusy(false);
+      }
     }
   };
+
+  const handleStudioAskRef = useRef(handleStudioAsk);
+  useEffect(() => {
+    handleStudioAskRef.current = handleStudioAsk;
+  });
 
   const handleVoiceAsk = () => {
     if (listening) {
@@ -570,11 +731,16 @@ export function NotebookLMTab({
     rec.interimResults = false;
     rec.maxAlternatives = 1;
     rec.onresult = (ev) => {
+      if (recRef.current !== rec) return;
       const text = ev.results?.[0]?.[0]?.transcript?.trim();
-      if (text) void handleStudioAsk(text);
+      if (text) void handleStudioAskRef.current(text);
     };
-    rec.onerror = () => setListening(false);
-    rec.onend = () => setListening(false);
+    rec.onerror = () => {
+      if (recRef.current === rec) setListening(false);
+    };
+    rec.onend = () => {
+      if (recRef.current === rec) setListening(false);
+    };
     recRef.current = rec;
     try {
       rec.start();
@@ -584,13 +750,30 @@ export function NotebookLMTab({
     }
   };
 
-  // Web Speech API 2-host podcast player
+  // Web Speech API 2-host podcast player. Each play/stop bumps a generation
+  // so a cancelled utterance's late onend can never advance a newer script.
   const stopAudio = () => {
+    audioGenRef.current += 1;
     stopFlagRef.current = true;
     stopLocalSpeech();
     setAudioStatus('idle');
     setActiveTurnIdx(-1);
   };
+
+  // If checked sources change mid-playback the script (and turn indices)
+  // change under the player; stop rather than highlight the wrong turn.
+  const audioScriptKey = useMemo(
+    () => audioScript.map((t) => `${t.speaker}:${t.text}`).join('\n'),
+    [audioScript]
+  );
+  const prevAudioScriptKeyRef = useRef(audioScriptKey);
+  useEffect(() => {
+    if (prevAudioScriptKeyRef.current === audioScriptKey) return;
+    prevAudioScriptKeyRef.current = audioScriptKey;
+    if (audioStatus !== 'idle') stopAudio();
+    // stopAudio is stable enough for this guard; audioStatus read is current.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [audioScriptKey]);
 
   const playAudioFrom = (startIndex: number) => {
     if (!ttsSupported) {
@@ -599,6 +782,8 @@ export function NotebookLMTab({
     }
     if (audioScript.length === 0) return;
 
+    const gen = ++audioGenRef.current;
+    const scriptSnapshot = audioScript;
     window.speechSynthesis.cancel();
     stopFlagRef.current = false;
     setAudioStatus('playing');
@@ -609,22 +794,24 @@ export function NotebookLMTab({
     const samVoice = enVoices[1] || enVoices[0] || voices[0];
 
     const speakTurn = (idx: number) => {
-      if (stopFlagRef.current || idx >= audioScript.length) {
+      if (gen !== audioGenRef.current) return;
+      if (stopFlagRef.current || idx >= scriptSnapshot.length) {
         setAudioStatus('idle');
         setActiveTurnIdx(-1);
         return;
       }
       setActiveTurnIdx(idx);
-      const turn = audioScript[idx];
+      const turn = scriptSnapshot[idx];
       const utt = new SpeechSynthesisUtterance(turn.text);
       utt.rate = speechRate;
       utt.pitch = turn.speaker === 'Alex' ? 1.02 : 0.94;
       const chosen = turn.speaker === 'Alex' ? alexVoice : samVoice;
       if (chosen) utt.voice = chosen;
       utt.onend = () => {
-        if (!stopFlagRef.current) speakTurn(idx + 1);
+        if (gen === audioGenRef.current && !stopFlagRef.current) speakTurn(idx + 1);
       };
       utt.onerror = () => {
+        if (gen !== audioGenRef.current) return;
         setAudioStatus('idle');
         setActiveTurnIdx(-1);
       };
@@ -707,21 +894,25 @@ export function NotebookLMTab({
   const packReadMin = Math.max(1, Math.round(packWordCount / 220));
   const lastExportLabel = formatShortTimestamp(lastExportIso || undefined);
 
-  const copyText = async (key: string, text: string, label: string) => {
+  const copyText = async (key: string, text: string, label: string): Promise<boolean> => {
     try {
       await navigator.clipboard.writeText(text);
       setCopiedKey(key);
       showToast(label, 'success');
       window.setTimeout(() => setCopiedKey((c) => (c === key ? null : c)), 1600);
+      return true;
     } catch {
       showToast('Copy failed.', 'warning');
+      return false;
     }
   };
 
-  const handleExportPack = (kind: 'copy' | 'md' | 'txt') => {
+  const handleExportPack = async (kind: 'copy' | 'md' | 'txt') => {
     const slug = nbSubjectFilter === 'all' ? 'all' : nbSubjectFilter.toLowerCase().replace(/\s+/g, '-');
-    if (kind === 'copy') void copyText('nb-pack', packMarkdown, 'Source Pack copied.');
-    else if (kind === 'md') {
+    if (kind === 'copy') {
+      // Only record an export when the copy actually succeeded.
+      if (!(await copyText('nb-pack', packMarkdown, 'Source Pack copied.'))) return;
+    } else if (kind === 'md') {
       downloadTextFile(`notes-pack-${slug}-${selectedDate}.md`, packMarkdown, 'text/markdown');
       showToast('Downloaded Markdown source pack.', 'success');
     } else {
@@ -731,26 +922,71 @@ export function NotebookLMTab({
     setLastExportIso(markNotebookExportedNow());
   };
 
+  /** Editing import inputs invalidates any earlier extraction result. */
+  const invalidateNbResult = () => {
+    parseGenRef.current += 1;
+    setNbParsing(false);
+    setNbResult(null);
+  };
+
   const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
+    e.target.value = '';
     if (!file) return;
-    try {
-      setNbPasteText((await file.text()).slice(0, 24000));
-      setNbError(null);
-      showToast(`Loaded "${file.name}".`, 'success');
-    } catch {
-      setNbError('Could not read file. Use a .txt or .md file.');
-    } finally {
-      e.target.value = '';
+    const invalid = validateNoteFile(file);
+    if (invalid) {
+      setNbError(invalid);
+      return;
     }
+    const gen = ++nbUploadGenRef.current;
+    try {
+      const raw = await file.text();
+      if (gen !== nbUploadGenRef.current) return;
+      const { content, truncated, originalLength } = truncateNoteContent(raw);
+      invalidateNbResult();
+      setNbPasteText(content);
+      setNbError(null);
+      setNbImportWarning(
+        truncated
+          ? `"${file.name}" was truncated to the first ${MAX_LOCAL_NOTE_CHARS.toLocaleString()} of ${originalLength.toLocaleString()} characters. Split the file to import the rest.`
+          : null
+      );
+      showToast(`Loaded "${file.name}".`, truncated ? 'warning' : 'success');
+    } catch {
+      if (gen === nbUploadGenRef.current) {
+        setNbError('Could not read file. Use a .txt or .md file.');
+      }
+    }
+  };
+
+  const dedupeParsedResult = (result: ParsedNotebookResult): ParsedNotebookResult => {
+    const seenCards = new Set<string>();
+    const seenTasks = new Set<string>();
+    return {
+      takeaways: result.takeaways,
+      flashcards: result.flashcards.filter((c) => {
+        const key = flashcardFingerprint(c.question, c.answer);
+        if (seenCards.has(key)) return false;
+        seenCards.add(key);
+        return true;
+      }),
+      tasks: result.tasks.filter((t) => {
+        const key = taskFingerprint(t.title, t.subject);
+        if (seenTasks.has(key)) return false;
+        seenTasks.add(key);
+        return true;
+      }),
+    };
   };
 
   const handleParse = async () => {
     const text = nbPasteText.trim();
-    if (text.length < 20) return;
+    if (text.length < 20 || nbParsing) return;
+    const subjectSnapshot = nbSubject;
+    const chapterSnapshot = nbChapter.trim() || 'Imported Notes';
+    const gen = ++parseGenRef.current;
     setNbError(null);
-    setNbCardsImported(false);
-    setNbTasksImported(false);
+    setNbResult(null);
     setNbParsing(true);
     try {
       const cfg = loadOpenJarvisConfig();
@@ -758,82 +994,121 @@ export function NotebookLMTab({
         try {
           const res = await parseNotebookWithGeminiHelium({
             text,
-            defaultSubject: nbSubject,
-            defaultChapter: nbChapter.trim() || 'Imported Notes',
+            defaultSubject: subjectSnapshot,
+            defaultChapter: chapterSnapshot,
           });
-          setNbResult({
-            takeaways: res.takeaways,
-            flashcards: res.flashcards.map((c) => ({
-              subject: c.subject || nbSubject,
-              chapter: c.chapter || nbChapter.trim() || 'Imported Notes',
-              level: c.level || ws.grillLevels[0] || 'Core',
-              question: c.question,
-              answer: c.answer,
-              formulaCue: c.formulaCue,
-            })),
-            tasks: res.tasks.map((t) => ({
-              title: t.title,
-              subject: t.subject || nbSubject,
-              status: t.status || 'Needs Practice',
-            })),
-          });
+          // Inputs changed mid-parse: this result no longer matches them.
+          if (gen !== parseGenRef.current) return;
+          setNbResult(
+            dedupeParsedResult({
+              takeaways: res.takeaways,
+              flashcards: res.flashcards.map((c) => ({
+                subject: c.subject || subjectSnapshot,
+                chapter: c.chapter || chapterSnapshot,
+                level: c.level || ws.grillLevels[0] || 'Core',
+                question: c.question,
+                answer: c.answer,
+                formulaCue: c.formulaCue,
+              })),
+              tasks: res.tasks.map((t) => ({
+                title: t.title,
+                subject: t.subject || subjectSnapshot,
+                status: t.status || 'Needs Practice',
+              })),
+            })
+          );
           showToast(`Extracted with ${GEMINI_HELIUM_LABEL}.`, 'success');
           return;
         } catch {
+          if (gen !== parseGenRef.current) return;
           // Graceful fallback to local parser below
         }
       }
 
       const src: NotebookSourceItem = {
         id: 'paste-local',
-        title: nbChapter.trim() || 'Pasted Notes',
+        title: chapterSnapshot,
         kind: 'note',
         content: text,
-        meta: nbSubject,
-        subject: nbSubject,
+        meta: subjectSnapshot,
+        subject: subjectSnapshot,
       };
       const guide = buildStudyGuide(src.title, [src]);
       const localCards = buildFlashcards([src]);
-      setNbResult({
-        takeaways: guide.takeaways.slice(0, 4).map((t) => t.text),
-        flashcards: localCards.map((c) => ({
-          subject: nbSubject,
-          chapter: nbChapter.trim() || 'Imported Notes',
-          level: ws.grillLevels[0] || 'Core',
-          question: c.question,
-          answer: c.answer,
-        })),
-        tasks: guide.keyTerms.slice(0, 3).map((k) => ({
-          title: `Revise "${k.term}" notes & problems`,
-          subject: nbSubject,
-          status: 'Needs Practice',
-        })),
-      });
+      if (gen !== parseGenRef.current) return;
+      setNbResult(
+        dedupeParsedResult({
+          takeaways: guide.takeaways.slice(0, 4).map((t) => t.text),
+          flashcards: localCards.map((c) => ({
+            subject: subjectSnapshot,
+            chapter: chapterSnapshot,
+            level: ws.grillLevels[0] || 'Core',
+            question: c.question,
+            answer: c.answer,
+          })),
+          tasks: guide.keyTerms.slice(0, 3).map((k) => ({
+            title: `Revise "${k.term}" notes & problems`,
+            subject: subjectSnapshot,
+            status: 'Needs Practice',
+          })),
+        })
+      );
       showToast('Extracted locally — 100% private.', 'success');
     } finally {
-      setNbParsing(false);
+      if (gen === parseGenRef.current) setNbParsing(false);
     }
   };
 
   const handleSaveImportAsNote = () => {
     const text = nbPasteText.trim();
     if (!text) return;
-    const now = new Date().toISOString();
-    const item: LocalCustomNote = {
-      id: `n-${Date.now().toString(36)}`,
+    const { content, truncated, originalLength } = truncateNoteContent(text);
+    const candidate = {
       title: nbChapter.trim() || 'Imported Note',
       subject: nbSubject,
-      content: text.slice(0, 24000),
+      content,
+    };
+    if (openDuplicateIfExists(candidate)) {
+      setViewMode('studio');
+      return;
+    }
+    if (!ensureNoteCapacity()) return;
+    const now = new Date().toISOString();
+    const item: LocalCustomNote = {
+      id: createLocalNoteId(),
+      ...candidate,
       createdAt: now,
       updatedAt: now,
     };
+    markNotesDirty();
     setCustomNotes((prev) => [item, ...prev]);
-    setSelectedSourceId(`note:${item.id}`);
     setViewMode('studio');
-    setCenterMode('editor');
-    setEditorPreview(false);
-    showToast(`Saved "${item.title}" to Notebook.`, 'success');
+    openNoteInEditor(item.id);
+    if (truncated) {
+      showToast(
+        `Saved the first ${MAX_LOCAL_NOTE_CHARS.toLocaleString()} of ${originalLength.toLocaleString()} characters — the rest was not saved.`,
+        'warning'
+      );
+    } else {
+      showToast(`Saved "${item.title}" to Notebook.`, 'success');
+    }
   };
+
+  // Import buttons act only on items not already in Grill / the roadmap.
+  const unsentNbCards = useMemo(() => {
+    if (!nbResult) return [];
+    const existing = new Set(
+      (state.customGrillCards ?? []).map((c) => flashcardFingerprint(c.question, c.answer))
+    );
+    return nbResult.flashcards.filter(
+      (c) => !existing.has(flashcardFingerprint(c.question, c.answer))
+    );
+  }, [nbResult, state.customGrillCards]);
+  const newNbTasks = useMemo(() => {
+    if (!nbResult) return [];
+    const existing = new Set(state.chapters.map((c) => taskFingerprint(c.title, c.subject)));
+    return nbResult.tasks.filter((t) => !existing.has(taskFingerprint(t.title, t.subject)));
+  }, [nbResult, state.chapters]);
 
   return (
     <section className="space-y-4">
@@ -881,8 +1156,14 @@ export function NotebookLMTab({
         </div>
       </div>
 
+      {noteSaveWarning && (
+        <p role="alert" className="pr-card border-alert/40 bg-alert-soft px-3 py-2 text-xs text-alert">
+          {noteSaveWarning}
+        </p>
+      )}
+
       {viewMode === 'studio' ? (
-        <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
+        <div className="grid min-w-0 grid-cols-1 gap-4 lg:grid-cols-12">
           {/* Mobile pane switcher */}
           <div className="grid grid-cols-3 gap-1 rounded-xl border border-line bg-surface p-1 lg:hidden">
             {(
@@ -908,7 +1189,7 @@ export function NotebookLMTab({
           </div>
 
           {/* Pane 1: Sources Rail */}
-          <aside className={`${mobilePane === 'sources' ? 'block' : 'hidden'} lg:block pr-panel p-4 space-y-3 lg:col-span-3`}>
+          <aside className={`${mobilePane === 'sources' ? 'block' : 'hidden'} lg:block pr-panel min-w-0 p-4 space-y-3 lg:col-span-4 xl:col-span-3`}>
             <div className="flex items-center justify-between gap-2">
               <h2 className="pr-heading-sm text-sm font-bold text-ink">
                 Sources ({allSources.length})
@@ -983,7 +1264,7 @@ export function NotebookLMTab({
 
             {allSources.length === 0 ? (
               <p className="pr-card bg-canvas p-3 text-xs leading-relaxed text-ink-secondary">
-                Tap <strong className="text-ink">+ New Note</strong> to start writing, upload a <code className="font-mono">.md/.txt</code> file, or save videos in the <strong className="text-ink">YouTube</strong> tab.
+                Tap <strong className="text-ink">+ New Note</strong> to start writing, upload a <code className="font-mono">.md/.txt</code> file, or save YouTube videos in the <strong className="text-ink">YouTube</strong> tab.
               </p>
             ) : filteredSources.length === 0 ? (
               <p className="py-4 text-center text-xs text-ink-muted">No matching sources.</p>
@@ -1065,7 +1346,7 @@ export function NotebookLMTab({
           </aside>
 
           {/* Pane 2: Ask Sources OR Read/Edit Note */}
-          <div className={`${mobilePane === 'chat' ? 'flex' : 'hidden'} lg:flex pr-panel pr-short-panel min-h-[500px] lg:min-h-[560px] flex-col p-4 lg:col-span-5`}>
+          <div className={`${mobilePane === 'chat' ? 'flex' : 'hidden'} lg:flex pr-panel pr-short-panel min-h-[500px] min-w-0 lg:min-h-[560px] flex-col p-4 lg:col-span-8 xl:col-span-5`}>
             {/* Center Mode Toggle */}
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line pb-2.5">
               <div className="inline-flex items-center gap-1 rounded-full bg-surface-muted/85 p-0.5">
@@ -1098,6 +1379,11 @@ export function NotebookLMTab({
                 <button
                   type="button"
                   onClick={() => {
+                    // Invalidate any in-flight answer so it cannot reappear
+                    // in the freshly cleared chat.
+                    askGenRef.current += 1;
+                    studioBusyRef.current = false;
+                    setStudioBusy(false);
                     setStudioMessages([]);
                     setHighlightedCitation(null);
                   }}
@@ -1126,6 +1412,12 @@ export function NotebookLMTab({
                   </button>
                   <button
                     type="button"
+                    disabled={!selectedSource.content.trim()}
+                    title={
+                      selectedSource.content.trim()
+                        ? undefined
+                        : 'Write something first to download this note'
+                    }
                     onClick={() =>
                       downloadTextFile(
                         `${selectedSource.title.toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 40) || 'note'}.md`,
@@ -1133,9 +1425,9 @@ export function NotebookLMTab({
                         'text/markdown'
                       )
                     }
-                    className="pr-pill inline-flex min-h-[44px] items-center gap-1 border border-line bg-surface px-3 py-1 text-[11px] text-ink-secondary hover:text-ink cursor-pointer"
+                    className="pr-pill inline-flex min-h-[44px] items-center gap-1 border border-line bg-surface px-3 py-1 text-[11px] text-ink-secondary hover:text-ink cursor-pointer disabled:cursor-not-allowed disabled:opacity-50"
                   >
-                    <Download className="h-3 w-3" /> .md
+                    <Download className="h-3 w-3" /> Download .md
                   </button>
                 </div>
               )}
@@ -1158,6 +1450,9 @@ export function NotebookLMTab({
                       aria-label="Note subject"
                       className="pr-control px-2.5 py-1.5 text-xs text-ink"
                     >
+                      {!subjects.includes(selectedCustomNote.subject) && (
+                        <option value={selectedCustomNote.subject}>{selectedCustomNote.subject}</option>
+                      )}
                       {subjects.map((s) => (
                         <option key={s} value={s}>
                           {s}
@@ -1215,6 +1510,14 @@ export function NotebookLMTab({
                     </div>
                   </div>
 
+                  {selectedCustomNote.content.length > MAX_LOCAL_NOTE_CHARS && (
+                    <p className="pr-card border-primary/40 bg-primary-soft/25 px-3 py-2 text-[11px] text-ink-secondary">
+                      Long note ({selectedCustomNote.content.length.toLocaleString()} characters).
+                      Imports keep only the first {MAX_LOCAL_NOTE_CHARS.toLocaleString()} characters,
+                      so download a .md copy as a backup before moving this note elsewhere.
+                    </p>
+                  )}
+
                   {editorPreview ? (
                     <div className="flex-1 overflow-y-auto rounded-2xl border border-line bg-canvas p-4 pr-scroll-subtle max-h-[52dvh] lg:max-h-[400px]">
                       {selectedCustomNote.content.trim() ? (
@@ -1244,19 +1547,32 @@ export function NotebookLMTab({
                   <button
                     type="button"
                     onClick={() => {
-                      const now = new Date().toISOString();
-                      const copy: LocalCustomNote = {
-                        id: `n-${Date.now().toString(36)}`,
+                      const { content, truncated, originalLength } = truncateNoteContent(
+                        selectedSource.content
+                      );
+                      const candidate = {
                         title: `${selectedSource.title} (Copy)`,
                         subject: selectedSource.subject || subjects[0],
-                        content: selectedSource.content.slice(0, 24000),
+                        content,
+                      };
+                      if (openDuplicateIfExists(candidate)) return;
+                      if (!ensureNoteCapacity()) return;
+                      const now = new Date().toISOString();
+                      const copy: LocalCustomNote = {
+                        id: createLocalNoteId(),
+                        ...candidate,
                         createdAt: now,
                         updatedAt: now,
                       };
+                      markNotesDirty();
                       setCustomNotes((prev) => [copy, ...prev]);
-                      setSelectedSourceId(`note:${copy.id}`);
-                      setEditorPreview(false);
-                      showToast('Copied into an editable note.', 'success');
+                      openNoteInEditor(copy.id);
+                      showToast(
+                        truncated
+                          ? `Copied the first ${MAX_LOCAL_NOTE_CHARS.toLocaleString()} of ${originalLength.toLocaleString()} characters into an editable note — the rest was not copied.`
+                          : 'Copied into an editable note.',
+                        truncated ? 'warning' : 'success'
+                      );
                     }}
                     className="pr-pill self-start inline-flex items-center gap-1.5 border border-line bg-surface px-3 py-1.5 text-xs font-medium text-ink hover:border-line-strong cursor-pointer"
                   >
@@ -1430,7 +1746,7 @@ export function NotebookLMTab({
           </div>
 
           {/* Pane 3: Studio Output Dock */}
-          <aside className={`${mobilePane === 'dock' ? 'flex' : 'hidden'} lg:flex pr-panel p-4 flex-col gap-3 lg:col-span-4 max-h-[68dvh] lg:max-h-[600px]`}>
+          <aside className={`${mobilePane === 'dock' ? 'flex' : 'hidden'} lg:flex pr-panel min-w-0 overflow-hidden p-4 flex-col gap-3 lg:col-span-12 xl:col-span-4 max-h-[68dvh] lg:max-h-[600px]`}>
             <div className="flex items-center gap-1 overflow-x-auto border-b border-line pb-2.5">
               {(
                 [
@@ -1456,7 +1772,7 @@ export function NotebookLMTab({
               ))}
             </div>
 
-            <div className="flex-1 overflow-y-auto pr-1 space-y-3 pr-scroll-subtle">
+            <div className="min-w-0 flex-1 overflow-x-hidden overflow-y-auto pr-1 space-y-3 pr-scroll-subtle [overflow-wrap:anywhere]">
               {dockTab === 'guide' && (
                 <>
                   <div className="flex items-center justify-between gap-2">
@@ -1464,25 +1780,42 @@ export function NotebookLMTab({
                     <div className="flex gap-2">
                       <button
                         type="button"
+                        disabled={activeSources.length === 0}
+                        title={
+                          activeSources.length === 0
+                            ? 'Check at least one source to copy the study guide'
+                            : undefined
+                        }
                         onClick={() =>
                           void copyText('guide-md', studyGuide.markdown, 'Study guide copied.')
                         }
-                        className="text-[11px] font-medium text-primary cursor-pointer"
+                        className="text-[11px] font-medium text-primary cursor-pointer disabled:cursor-not-allowed disabled:text-ink-muted disabled:opacity-50"
                       >
-                        {copiedKey === 'guide-md' ? 'Copied' : 'Copy'}
+                        {copiedKey === 'guide-md' ? 'Copied guide' : 'Copy guide'}
                       </button>
                       <button
                         type="button"
+                        disabled={activeSources.length === 0}
+                        title={
+                          activeSources.length === 0
+                            ? 'Check at least one source to download the study guide'
+                            : undefined
+                        }
                         onClick={() =>
                           downloadTextFile(`study-guide-${selectedDate}.md`, studyGuide.markdown)
                         }
-                        className="text-[11px] font-medium text-ink-secondary hover:text-ink cursor-pointer"
+                        className="text-[11px] font-medium text-ink-secondary hover:text-ink cursor-pointer disabled:cursor-not-allowed disabled:text-ink-muted disabled:opacity-50"
                       >
-                        .md
+                        Guide .md
                       </button>
                     </div>
                   </div>
-                  <div className="pr-card bg-canvas p-3">
+                  {activeSources.length === 0 && (
+                    <p className="text-xs text-ink-muted">
+                      No sources checked yet. Check a note or a saved YouTube video to build the study guide.
+                    </p>
+                  )}
+                  <div className="pr-card min-w-0 bg-canvas p-3">
                     <SimpleMarkdown content={studyGuide.markdown} className="text-xs" />
                   </div>
                 </>
@@ -1513,9 +1846,10 @@ export function NotebookLMTab({
                     <div className="flex items-center gap-2">
                       <button
                         type="button"
-                        disabled={studioCardsSent}
+                        disabled={unsentStudioCards.length === 0}
                         onClick={() => {
-                          flashcards.forEach((fc) =>
+                          if (unsentStudioCards.length === 0) return;
+                          unsentStudioCards.forEach((fc) =>
                             addGrillCard({
                               subject: fc.sourceSubject || subjects[0],
                               chapter: fc.sourceTitle.slice(0, 40),
@@ -1524,43 +1858,52 @@ export function NotebookLMTab({
                               answer: fc.answer,
                             })
                           );
-                          setStudioCardsSent(true);
-                          showToast(`Sent ${flashcards.length} cards to ${ws.navLabels.grill}.`, 'success');
+                          const skipped = flashcards.length - unsentStudioCards.length;
+                          showToast(
+                            `Sent ${unsentStudioCards.length} cards to ${ws.navLabels.grill}${
+                              skipped > 0 ? ` (${skipped} already there)` : ''
+                            }.`,
+                            'success'
+                          );
                         }}
                         className="pr-pill flex-1 inline-flex items-center justify-center gap-1.5 border border-primary bg-primary px-3 py-2 text-xs font-semibold text-primary-ink disabled:opacity-60 cursor-pointer"
                       >
-                        {studioCardsSent ? (
+                        {unsentStudioCards.length === 0 ? (
                           <>
                             <CheckCircle2 className="h-3.5 w-3.5" /> Sent to {ws.navLabels.grill}
                           </>
                         ) : (
                           <>
-                            <Plus className="h-3.5 w-3.5" /> Send All ({flashcards.length})
+                            <Plus className="h-3.5 w-3.5" /> Send All ({unsentStudioCards.length})
                           </>
                         )}
                       </button>
                       <button
                         type="button"
                         onClick={() => {
-                          const allOpen = faqs.every((_, i) => revealedCards[i]);
-                          const next: Record<number, boolean> = {};
-                          if (!allOpen) faqs.forEach((_, i) => { next[i] = true; });
+                          const keys = faqs.map((f) => flashcardFingerprint(f.question, f.answer));
+                          const allOpen = keys.every((k) => revealedCards[k]);
+                          const next: Record<string, boolean> = {};
+                          if (!allOpen) keys.forEach((k) => { next[k] = true; });
                           setRevealedCards(next);
                         }}
                         className="pr-pill border border-line bg-surface px-2.5 py-2 text-[11px] font-medium text-ink-secondary hover:text-ink cursor-pointer whitespace-nowrap"
                       >
-                        {faqs.every((_, i) => revealedCards[i]) ? 'Hide all' : 'Reveal all'}
+                        {faqs.every((f) => revealedCards[flashcardFingerprint(f.question, f.answer)])
+                          ? 'Hide all'
+                          : 'Reveal all'}
                       </button>
                     </div>
                   )}
-                  {faqs.map((faq, i) => {
-                    const shown = Boolean(revealedCards[i]);
+                  {faqs.map((faq) => {
+                    const cardKey = flashcardFingerprint(faq.question, faq.answer);
+                    const shown = Boolean(revealedCards[cardKey]);
                     return (
                       <button
-                        key={i}
+                        key={cardKey}
                         type="button"
                         onClick={() =>
-                          setRevealedCards((prev) => ({ ...prev, [i]: !prev[i] }))
+                          setRevealedCards((prev) => ({ ...prev, [cardKey]: !prev[cardKey] }))
                         }
                         className="pr-card block w-full bg-canvas p-3 text-left text-xs space-y-1.5 hover:border-line-strong cursor-pointer"
                       >
@@ -1644,15 +1987,16 @@ export function NotebookLMTab({
                       )}
                       <button
                         type="button"
+                        disabled={audioScript.length === 0}
                         onClick={() => {
                           const md = audioScript
                             .map((t) => `**${t.speaker}:** ${t.text}`)
                             .join('\n\n');
                           downloadTextFile(`audio-overview-${selectedDate}.md`, md);
                         }}
-                        className="pr-pill ml-auto inline-flex items-center gap-1 border border-line bg-surface px-2.5 py-1.5 text-[11px] text-ink-secondary cursor-pointer"
+                        className="pr-pill ml-auto inline-flex items-center gap-1 border border-line bg-surface px-2.5 py-1.5 text-[11px] text-ink-secondary cursor-pointer disabled:cursor-not-allowed disabled:opacity-50"
                       >
-                        <Download className="h-3 w-3" /> Script
+                        <Download className="h-3 w-3" /> Download script
                       </button>
                     </div>
                   </div>
@@ -1688,8 +2032,8 @@ export function NotebookLMTab({
       ) : (
         /* Export & Import View */
         <div className="space-y-4">
-          <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
-            <div className="pr-panel p-4 space-y-4 lg:col-span-7 sm:p-5">
+          <div className="grid min-w-0 grid-cols-1 gap-4 lg:grid-cols-12">
+            <div className="pr-panel min-w-0 p-4 space-y-4 lg:col-span-7 sm:p-5">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <h2 className="pr-heading-sm text-sm font-bold text-ink">1. Build Unified Source Pack</h2>
@@ -1764,7 +2108,7 @@ export function NotebookLMTab({
                 ))}
               </div>
 
-              <pre className="pr-control max-h-72 overflow-y-auto whitespace-pre-wrap p-3 font-sans text-xs leading-relaxed text-ink-secondary pr-scroll-subtle">
+              <pre className="pr-control max-h-72 min-w-0 overflow-x-hidden overflow-y-auto whitespace-pre-wrap p-3 font-sans text-xs leading-relaxed text-ink-secondary pr-scroll-subtle [overflow-wrap:anywhere]">
                 {packMarkdown}
               </pre>
 
@@ -1806,15 +2150,15 @@ export function NotebookLMTab({
                     <Youtube className="h-3.5 w-3.5" />
                     <span>
                       {copiedKey === 'nb-yt-urls'
-                        ? 'URLs Copied'
-                        : `Copy URLs (${filteredYouTube.length})`}
+                        ? 'YouTube URLs copied'
+                        : `Copy YouTube URLs (${filteredYouTube.length})`}
                     </span>
                   </button>
                 )}
               </div>
             </div>
 
-            <div className="pr-panel p-4 space-y-3 lg:col-span-5 sm:p-5">
+            <div className="pr-panel min-w-0 overflow-hidden p-4 space-y-3 lg:col-span-5 sm:p-5">
               <h2 className="pr-heading-sm text-sm font-bold text-ink">Prompts for Google NotebookLM</h2>
               <p className="text-xs text-ink-secondary">
                 Paste any prompt below right after uploading your exported source pack:
@@ -1833,7 +2177,7 @@ export function NotebookLMTab({
                         {copiedKey === `tpl-${i}` ? 'Copied' : 'Copy'}
                       </button>
                     </div>
-                    <p className="text-xs leading-relaxed text-ink-secondary">{tpl.text}</p>
+                    <p className="text-xs leading-relaxed text-ink-secondary [overflow-wrap:anywhere]">{tpl.text}</p>
                   </div>
                 ))}
               </div>
@@ -1873,9 +2217,13 @@ export function NotebookLMTab({
                 <span>Subject</span>
                 <select
                   value={nbSubject}
-                  onChange={(e) => setNbSubject(e.target.value)}
+                  onChange={(e) => {
+                    invalidateNbResult();
+                    setNbSubject(e.target.value);
+                  }}
                   className="pr-control w-full px-3 py-2 text-xs"
                 >
+                  {!subjects.includes(nbSubject) && <option value={nbSubject}>{nbSubject}</option>}
                   {subjects.map((sub) => (
                     <option key={sub} value={sub}>
                       {sub}
@@ -1887,7 +2235,10 @@ export function NotebookLMTab({
                 <span>Note Title / Tag</span>
                 <input
                   value={nbChapter}
-                  onChange={(e) => setNbChapter(e.target.value)}
+                  onChange={(e) => {
+                    invalidateNbResult();
+                    setNbChapter(e.target.value);
+                  }}
                   className="pr-control w-full px-3 py-2 text-xs"
                 />
               </label>
@@ -1896,10 +2247,24 @@ export function NotebookLMTab({
             <textarea
               rows={5}
               value={nbPasteText}
-              onChange={(e) => setNbPasteText(e.target.value)}
+              onChange={(e) => {
+                invalidateNbResult();
+                setNbImportWarning(
+                  e.target.value.length > MAX_LOCAL_NOTE_CHARS
+                    ? `This text is ${e.target.value.length.toLocaleString()} characters. Saving it as a note keeps only the first ${MAX_LOCAL_NOTE_CHARS.toLocaleString()}.`
+                    : null
+                );
+                setNbPasteText(e.target.value);
+              }}
               placeholder="Paste your NotebookLM study guide, quiz questions, or notes here…"
               className="pr-control w-full px-3 py-2 text-sm"
             />
+
+            {nbImportWarning && (
+              <p role="alert" className="pr-card border-primary/40 bg-primary-soft/25 px-3 py-2 text-xs text-ink-secondary">
+                {nbImportWarning}
+              </p>
+            )}
 
             {nbError && (
               <p className="pr-card border-alert/40 bg-alert-soft px-3 py-2 text-xs text-alert">
@@ -1956,9 +2321,10 @@ export function NotebookLMTab({
                       </p>
                       <button
                         type="button"
-                        disabled={nbCardsImported}
+                        disabled={unsentNbCards.length === 0}
                         onClick={() => {
-                          nbResult.flashcards.forEach((fc) =>
+                          if (unsentNbCards.length === 0) return;
+                          unsentNbCards.forEach((fc) =>
                             addGrillCard({
                               subject: fc.subject || nbSubject,
                               chapter: fc.chapter || nbChapter || 'Imported Notes',
@@ -1968,12 +2334,17 @@ export function NotebookLMTab({
                               formulaCue: fc.formulaCue || undefined,
                             })
                           );
-                          setNbCardsImported(true);
-                          showToast(`Imported ${nbResult.flashcards.length} cards to ${ws.navLabels.grill}.`, 'success');
+                          const skipped = nbResult.flashcards.length - unsentNbCards.length;
+                          showToast(
+                            `Imported ${unsentNbCards.length} cards to ${ws.navLabels.grill}${
+                              skipped > 0 ? ` (${skipped} already there)` : ''
+                            }.`,
+                            'success'
+                          );
                         }}
                         className="pr-pill inline-flex items-center gap-1 border border-primary bg-primary-soft px-3 py-1 text-[11px] font-medium text-primary hover:bg-primary hover:text-primary-ink disabled:opacity-60 cursor-pointer"
                       >
-                        {nbCardsImported ? (
+                        {unsentNbCards.length === 0 ? (
                           <>
                             <CheckCircle2 className="h-3 w-3" /> Imported to {ws.navLabels.grill}
                           </>
@@ -2002,9 +2373,10 @@ export function NotebookLMTab({
                       </p>
                       <button
                         type="button"
-                        disabled={nbTasksImported}
+                        disabled={newNbTasks.length === 0}
                         onClick={() => {
-                          nbResult.tasks.forEach((task) =>
+                          if (newNbTasks.length === 0) return;
+                          newNbTasks.forEach((task) =>
                             addChapter({
                               title: task.title,
                               subject: task.subject || nbSubject,
@@ -2014,12 +2386,17 @@ export function NotebookLMTab({
                               highRoi: true,
                             })
                           );
-                          setNbTasksImported(true);
-                          showToast(`Added ${nbResult.tasks.length} tasks to roadmap.`, 'success');
+                          const skipped = nbResult.tasks.length - newNbTasks.length;
+                          showToast(
+                            `Added ${newNbTasks.length} tasks to roadmap${
+                              skipped > 0 ? ` (${skipped} already there)` : ''
+                            }.`,
+                            'success'
+                          );
                         }}
                         className="pr-pill inline-flex items-center gap-1 border border-primary bg-primary-soft px-3 py-1 text-[11px] font-medium text-primary hover:bg-primary hover:text-primary-ink disabled:opacity-60 cursor-pointer"
                       >
-                        {nbTasksImported ? (
+                        {newNbTasks.length === 0 ? (
                           <>
                             <CheckCircle2 className="h-3 w-3" /> Added to {ws.navLabels.syllabus}
                           </>

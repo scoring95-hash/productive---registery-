@@ -76,6 +76,26 @@ function sanitizeValue(value: unknown, depth: number): unknown {
   return null;
 }
 
+/**
+ * Shared exact-title resolver for AI actions. Validation (Linked AI packet
+ * import/approval) and execution (StudyContext) must resolve a titleMatch
+ * to the same record, so both use this: trimmed, case-insensitive, exact
+ * title/label equality only — never substring/first-match guessing.
+ */
+export function resolveExactTitleMatch<T extends { title?: string; label?: string }>(
+  items: T[],
+  titleMatch: unknown
+): { match: T | null; matchCount: number } {
+  if (typeof titleMatch !== 'string' || !titleMatch.trim()) {
+    return { match: null, matchCount: 0 };
+  }
+  const needle = titleMatch.trim().toLowerCase();
+  const matches = items.filter(
+    (item) => (item.title || item.label || '').trim().toLowerCase() === needle
+  );
+  return { match: matches.length === 1 ? matches[0] : null, matchCount: matches.length };
+}
+
 export interface GuardedAction {
   ok: boolean;
   error?: string;

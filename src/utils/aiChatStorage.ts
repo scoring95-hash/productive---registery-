@@ -123,6 +123,41 @@ export function saveAiThreads(threads: AiChatThread[]): void {
   }
 }
 
+/**
+ * Persist apply/dismiss decisions into saved threads. Quick Ask keeps its
+ * own turn state, but the thread copy is what survives reload — without
+ * this, an applied action reappears as pending and can be applied twice.
+ */
+export function updateAiThreadActionStatuses(
+  updates: Record<string, 'applied' | 'dismissed'>
+): boolean {
+  const ids = Object.keys(updates);
+  if (ids.length === 0) return false;
+  try {
+    const threads = loadAiThreads();
+    let changed = false;
+    const next = threads.map((thread) => ({
+      ...thread,
+      messages: thread.messages.map((message) => {
+        if (!message.actions?.some((a) => updates[a.id])) return message;
+        changed = true;
+        return {
+          ...message,
+          actions: message.actions.map((a) =>
+            updates[a.id] ? { ...a, status: updates[a.id] } : a
+          ),
+        };
+      }),
+    }));
+    if (!changed) return false;
+    saveAiThreads(next);
+    window.dispatchEvent(new Event('pr-ai-chat-updated'));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export function loadAiChat(): AiChatMessage[] {
   try {
     const raw = vaultGetItem(AI_CHAT_STORAGE_KEY);

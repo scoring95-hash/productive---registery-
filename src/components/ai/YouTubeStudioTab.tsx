@@ -22,17 +22,24 @@ import {
 } from 'lucide-react';
 import { useStudy } from '../../context/StudyContext';
 import { AiCitation, YouTubeFlashcard, YouTubeSource } from '../../types/study';
-import { buildFlashcards, buildStudyGuide, NotebookSourceItem } from '../../utils/notebookEngine';
+import {
+  buildFlashcards,
+  buildStudyGuide,
+  flashcardFingerprint,
+  NotebookSourceItem,
+} from '../../utils/notebookEngine';
 import { getExecutionBlocks } from '../../utils/storage';
 import {
   buildYouTubeEmbedUrl,
+  clampYouTubePositionSec,
   extractTimestampsFromNotes,
   formatSecondsToTimestamp,
   getYouTubeThumbnail,
   parseTitleAndYouTubeInput,
-  parseTimestampToSeconds,
   parseYouTubeUrl,
   removeTimestampLine,
+  tryParseTimestampToSeconds,
+  youtubeLogDurationMin,
 } from '../../utils/youtube';
 import { SimpleMarkdown } from '../SimpleMarkdown';
 import { isStrictOfflineEnabled, safeExternalUrl } from '../../utils/privacyCrypto';
@@ -70,6 +77,7 @@ interface SavedYtSession {
   ytTranscript: string;
   playerStartSec: number;
   watchSec: number;
+  watchElapsedSec?: number;
   splitMode: boolean;
   useStandardPlayer: boolean;
   activeLibraryId: string | null;
@@ -146,16 +154,28 @@ export function YouTubeStudioTab({
   const [searchTopic, setSearchTopic] = useState<string | null>(null);
   const [loadingMeta, setLoadingMeta] = useState(false);
   const userEditedTitleRef = useRef(false);
+  // Generation counters: any async result (title fetch / analysis) whose
+  // generation was superseded by loading/selecting/deleting a video is
+  // discarded instead of overwriting the newer draft.
+  const titleFetchGenRef = useRef(0);
+  const analysisGenRef = useRef(0);
 
-  // Built-in lightweight watch stopwatch so "Now" stamps real elapsed time
-  const [watchSec, setWatchSec] = useState(() => initialSession?.watchSec || 0);
+  // watchSec = playback position (resume/stamps). watchElapsedSec = time the
+  // Sync timer actually ran; only the latter may become a logged duration,
+  // so resuming at 1:00:00 never logs a 60-minute session instantly.
+  const [watchSec, setWatchSec] = useState(() => clampYouTubePositionSec(initialSession?.watchSec));
+  const [watchElapsedSec, setWatchElapsedSec] = useState(() =>
+    clampYouTubePositionSec(initialSession?.watchElapsedSec)
+  );
   const [watchRunning, setWatchRunning] = useState(false);
+  const [lastSessionLog, setLastSessionLog] = useState<{ key: string; elapsedAtLog: number } | null>(
+    null
+  );
   const notesRef = useRef<HTMLTextAreaElement | null>(null);
 
   const [ytError, setYtError] = useState<string | null>(null);
   const [ytAnalyzeError, setYtAnalyzeError] = useState<string | null>(null);
   const [ytNotice, setYtNotice] = useState<string | null>(null);
-  const [ytCardsSentFor, setYtCardsSentFor] = useState<string | null>(null);
   const [ytLibFilter, setYtLibFilter] = useState<WatchFilter>('all');
   const [ytSubjectFilter, setYtSubjectFilter] = useState<string>('all');
   const [ytLibSearch, setYtLibSearch] = useState('');
@@ -165,6 +185,23 @@ export function YouTubeStudioTab({
   );
   const [ytDraft, setYtDraft] = useState<YouTubeDraft | null>(() => initialSession?.ytDraft || null);
   const [ytAnalyzing, setYtAnalyzing] = useState(false);
+
+  // Latest-value refs so async completions can tell whether the user has
+  // moved on (new video / edited notes) while a request was in flight.
+  const ytDraftRef = useRef(ytDraft);
+  const ytTitleEditRef = useRef(ytTitleEdit);
+  const ytTranscriptRef = useRef(ytTranscript);
+  const ytSubjectRef = useRef(ytSubject);
+  const ytChapterRef = useRef(ytChapter);
+  const activeLibraryIdRef = useRef(activeLibraryId);
+  useEffect(() => {
+    ytDraftRef.current = ytDraft;
+    ytTitleEditRef.current = ytTitleEdit;
+    ytTranscriptRef.current = ytTranscript;
+    ytSubjectRef.current = ytSubject;
+    ytChapterRef.current = ytChapter;
+    activeLibraryIdRef.current = activeLibraryId;
+  });
 
   // Keep the active draft across AI sub-tabs in memory only (lost on reload).
   useEffect(() => {
@@ -176,6 +213,7 @@ export function YouTubeStudioTab({
       ytTranscript,
       playerStartSec,
       watchSec,
+      watchElapsedSec,
       splitMode,
       useStandardPlayer,
       activeLibraryId,
@@ -189,6 +227,7 @@ export function YouTubeStudioTab({
     ytTranscript,
     playerStartSec,
     watchSec,
+    watchElapsedSec,
     splitMode,
     useStandardPlayer,
     activeLibraryId,
@@ -198,7 +237,8 @@ export function YouTubeStudioTab({
   useEffect(() => {
     if (!watchRunning) return;
     const id = window.setInterval(() => {
-      setWatchSec((s) => s + 1);
+      setWatchSec((s) => clampYouTubePositionSec(s + 1));
+      setWatchElapsedSec((s) => clampYouTubePositionSec(s + 1));
     }, 1000);
     return () => window.clearInterval(id);
   }, [watchRunning]);
@@ -220,13 +260,24 @@ export function YouTubeStudioTab({
   };
 
   const resetStopwatch = (startAt = 0) => {
+    const position = clampYouTubePositionSec(startAt);
     setWatchRunning(false);
-    setWatchSec(startAt);
-    setStampInput(formatSecondsToTimestamp(startAt));
+    setWatchSec(position);
+    setWatchElapsedSec(0);
+    setStampInput(formatSecondsToTimestamp(position));
+  };
+
+  /** Switching videos supersedes any in-flight title fetch / analysis. */
+  const invalidatePendingAsync = () => {
+    titleFetchGenRef.current += 1;
+    analysisGenRef.current += 1;
+    setLoadingMeta(false);
+    setYtAnalyzing(false);
   };
 
   const fetchRealTitle = async (canonicalUrl: string, expectedVideoId: string) => {
     if (isStrictOfflineEnabled()) return;
+    const gen = ++titleFetchGenRef.current;
     setLoadingMeta(true);
     try {
       const resp = await fetch('/api/youtube/oembed', {
@@ -234,7 +285,7 @@ export function YouTubeStudioTab({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ url: canonicalUrl }),
       });
-      if (!resp.ok) return;
+      if (!resp.ok || gen !== titleFetchGenRef.current) return;
       const meta = (await resp.json()) as {
         videoId?: string;
         title?: string;
@@ -242,8 +293,10 @@ export function YouTubeStudioTab({
         thumbnailUrl?: string;
       };
       if (
+        gen === titleFetchGenRef.current &&
         meta?.title &&
         meta.videoId === expectedVideoId &&
+        ytDraftRef.current?.videoId === expectedVideoId &&
         !/^Video\s*·\s*/i.test(meta.title) &&
         !userEditedTitleRef.current
       ) {
@@ -257,12 +310,13 @@ export function YouTubeStudioTab({
               }
             : prev
         );
-        setYtTitleEdit((prev) => (prev.startsWith('Video · ') ? meta.title! : prev));
+        // Only replace this video's own placeholder, never a newer title.
+        setYtTitleEdit((prev) => (prev === `Video · ${expectedVideoId}` ? meta.title! : prev));
       }
     } catch {
       // Non-fatal: keep local fallback title
     } finally {
-      setLoadingMeta(false);
+      if (gen === titleFetchGenRef.current) setLoadingMeta(false);
     }
   };
 
@@ -273,8 +327,6 @@ export function YouTubeStudioTab({
     setYtAnalyzeError(null);
     setYtNotice(null);
     setSearchTopic(null);
-    setYtCardsSentFor(null);
-    userEditedTitleRef.current = false;
 
     const { title: inlineTitle, parsed } = parseTitleAndYouTubeInput(raw);
     if (!parsed.isValid) {
@@ -291,10 +343,16 @@ export function YouTubeStudioTab({
       return;
     }
 
+    userEditedTitleRef.current = false;
     const vid = parsed.videoId || `pl-${parsed.playlistId}`;
     const existing = youtubeSources.find((v) => v.videoId === vid);
     if (existing) {
-      handleSelectSaved(existing, parsed.startSeconds || existing.lastTimestampSec || 0);
+      // An explicit t= in the pasted link wins over the saved resume point,
+      // including t=0 (restart from the beginning).
+      handleSelectSaved(
+        existing,
+        parsed.hasStartSeconds ? parsed.startSeconds : existing.lastTimestampSec ?? 0
+      );
       showToast('Loaded your saved video and notes.', 'info');
       return;
     }
@@ -309,6 +367,7 @@ export function YouTubeStudioTab({
         ? `Video · ${parsed.videoId}`
         : `Playlist · ${parsed.playlistId?.slice(0, 10)}…`);
 
+    invalidatePendingAsync();
     setYtDraft({
       videoId: vid,
       playlistId: parsed.playlistId,
@@ -341,7 +400,9 @@ export function YouTubeStudioTab({
   const handleSaveCurrent = () => {
     if (!ytDraft) return;
     const cleanTitle = ytTitleEdit.trim() || ytDraft.title;
-    const savedId = addYouTubeSource({
+    // Resume point is the current playback position, not the (stale) seek
+    // target the player was loaded with. 0 is a real position: keep it.
+    const fields = {
       videoId: ytDraft.videoId,
       url: ytDraft.url,
       title: cleanTitle,
@@ -356,11 +417,70 @@ export function YouTubeStudioTab({
       notebookNotes: ytDraft.notebookNotes,
       flashcards: ytDraft.flashcards,
       citations: ytDraft.citations,
-      watched: false,
-      lastTimestampSec: playerStartSec > 0 ? playerStartSec : watchSec > 0 ? watchSec : undefined,
+      lastTimestampSec: clampYouTubePositionSec(watchSec),
+    };
+    const existing = youtubeSources.find((v) => v.videoId === ytDraft.videoId);
+    if (existing) {
+      // Already in the library: update in place, never create a duplicate
+      // or reset its watched flag.
+      updateYouTubeSource(existing.id, fields);
+      setActiveLibraryId(existing.id);
+      showToast('Saved — library entry and resume point updated.', 'success');
+    } else {
+      setActiveLibraryId(addYouTubeSource({ ...fields, watched: false }));
+    }
+    setYtDraft((prev) =>
+      prev && prev.videoId === fields.videoId ? { ...prev, title: cleanTitle } : prev
+    );
+  };
+
+  const sessionLogKey = ytDraft ? `${selectedDate}|${ytDraft.videoId}` : '';
+  const sessionLogDeltaSec =
+    lastSessionLog && lastSessionLog.key === sessionLogKey
+      ? watchElapsedSec - lastSessionLog.elapsedAtLog
+      : watchElapsedSec;
+  const sessionAlreadyLogged = Boolean(
+    ytDraft &&
+      lastSessionLog?.key === sessionLogKey &&
+      // A default-duration log already covered this video today; a timed
+      // log can be topped up only once another full minute has elapsed.
+      (lastSessionLog.elapsedAtLog < 60 || sessionLogDeltaSec < 60)
+  );
+
+  const handleLogSession = () => {
+    if (!ytDraft) return;
+    if (sessionAlreadyLogged) {
+      showToast('This watch session is already logged for today.', 'info');
+      return;
+    }
+    const title = ytTitleEdit.trim() || ytDraft.title;
+    // Only newly-elapsed synced time counts toward a repeat log; a first
+    // log with the timer barely used falls back to the default duration.
+    const elapsedForLog =
+      watchElapsedSec >= 60 ? Math.max(0, sessionLogDeltaSec) : watchElapsedSec;
+    const durationMin = youtubeLogDurationMin(elapsedForLog, ws.defaultSessionDurationMin || 45);
+    const todaysLectures = state.dailyLogs[selectedDate]?.pwLectures ?? [];
+    const duplicate = todaysLectures.some(
+      (l) =>
+        l.subject === ytSubject &&
+        l.topic.trim().toLowerCase() === title.trim().toLowerCase() &&
+        l.durationMin === durationMin
+    );
+    if (duplicate) {
+      setLastSessionLog({ key: sessionLogKey, elapsedAtLog: watchElapsedSec });
+      showToast('An identical session is already logged for today — skipped the duplicate.', 'info');
+      return;
+    }
+    addPwLecture(selectedDate, {
+      subject: ytSubject,
+      chapter: ytChapter.trim() || title || 'YouTube Study',
+      topic: title,
+      durationMin,
+      track: 'main12',
+      notesRevised: Boolean(ytTranscript.trim()),
+      dppSolved: false,
     });
-    setYtDraft((prev) => (prev ? { ...prev, title: cleanTitle } : null));
-    setActiveLibraryId(savedId);
+    setLastSessionLog({ key: sessionLogKey, elapsedAtLog: watchElapsedSec });
   };
 
   const handleTitleChange = (val: string) => {
@@ -412,17 +532,59 @@ export function YouTubeStudioTab({
 
     setYtError(null);
     setYtAnalyzeError(null);
-    setYtCardsSentFor(null);
     setYtAnalyzing(true);
     const displayTitle = ytTitleEdit.trim() || ytDraft.title;
+    // Snapshot everything the result belongs to. If the user loads another
+    // video (generation bump) or edits the notes mid-flight, the stale
+    // result is discarded; a newer title/subject/tag is preserved.
+    const gen = ++analysisGenRef.current;
+    const snapshot = {
+      videoId: ytDraft.videoId,
+      url: ytDraft.url,
+      author: ytDraft.author,
+      text,
+    };
+    const isCurrentVideo = () =>
+      gen === analysisGenRef.current &&
+      ytDraftRef.current?.videoId === snapshot.videoId &&
+      ytDraftRef.current?.url === snapshot.url;
+    const applyAnalysis = (
+      fields: Pick<
+        YouTubeDraft,
+        'summary' | 'keyConcepts' | 'actionPlan' | 'notebookNotes' | 'flashcards' | 'citations'
+      >
+    ): boolean => {
+      if (!isCurrentVideo()) return false;
+      if (ytTranscriptRef.current.trim() !== snapshot.text) {
+        showToast('Notes changed while analyzing — run Summarize again for the new notes.', 'info');
+        return false;
+      }
+      const currentTitle = ytTitleEditRef.current.trim() || ytDraftRef.current?.title || displayTitle;
+      setYtDraft((prev) =>
+        prev && prev.videoId === snapshot.videoId
+          ? { ...prev, ...fields, title: currentTitle }
+          : prev
+      );
+      const libraryId = activeLibraryIdRef.current;
+      if (libraryId) {
+        updateYouTubeSource(libraryId, {
+          title: currentTitle,
+          subject: ytSubjectRef.current,
+          chapter: ytChapterRef.current.trim(),
+          userNotes: ytTranscriptRef.current,
+          ...fields,
+        });
+      }
+      return true;
+    };
 
     try {
       if (useGemini) {
         try {
           const res = await analyzeYouTubeWithGeminiHelium({
-            url: ytDraft.url,
+            url: snapshot.url,
             title: displayTitle,
-            author: ytDraft.author,
+            author: snapshot.author,
             subject: ytSubject,
             chapter: ytChapter.trim() || displayTitle,
             transcriptOrNotes: text.length >= 20 ? text : undefined,
@@ -433,37 +595,24 @@ export function YouTubeStudioTab({
             formulaCue: c.formulaCue,
             level: c.level || ws.grillLevels[0] || 'Core',
           }));
-          const updated: YouTubeDraft = {
-            ...ytDraft,
-            title: displayTitle,
-            summary: res.summary,
-            keyConcepts: res.keyConcepts,
-            actionPlan: res.actionPlan,
-            notebookNotes: res.notebookNotes,
-            flashcards: aiCards,
-            citations: res.citations,
-          };
-          setYtDraft(updated);
-          if (activeLibraryId) {
-            updateYouTubeSource(activeLibraryId, {
-              title: displayTitle,
-              subject: ytSubject,
-              chapter: ytChapter.trim(),
-              userNotes: text,
-              summary: updated.summary,
-              keyConcepts: updated.keyConcepts,
-              actionPlan: updated.actionPlan,
-              notebookNotes: updated.notebookNotes,
-              flashcards: updated.flashcards,
-              citations: updated.citations,
-            });
+          if (
+            applyAnalysis({
+              summary: res.summary,
+              keyConcepts: res.keyConcepts,
+              actionPlan: res.actionPlan,
+              notebookNotes: res.notebookNotes,
+              flashcards: aiCards,
+              citations: res.citations,
+            })
+          ) {
+            showToast(
+              `Analyzed with ${GEMINI_HELIUM_LABEL} — ${aiCards.length} card${aiCards.length === 1 ? '' : 's'} ready.`,
+              'success'
+            );
           }
-          showToast(
-            `Analyzed with ${GEMINI_HELIUM_LABEL} — ${aiCards.length} card${aiCards.length === 1 ? '' : 's'} ready.`,
-            'success'
-          );
           return;
         } catch (err) {
+          if (!isCurrentVideo()) return;
           if (text.length < 30) {
             setYtAnalyzeError(
               err instanceof Error
@@ -477,8 +626,9 @@ export function YouTubeStudioTab({
         }
       }
 
+      if (!isCurrentVideo()) return;
       const source: NotebookSourceItem = {
-        id: ytDraft.videoId,
+        id: snapshot.videoId,
         title: displayTitle,
         kind: 'youtube',
         content: text,
@@ -491,46 +641,46 @@ export function YouTubeStudioTab({
         answer: c.answer,
         level: ws.grillLevels[0] || 'Core',
       }));
-      const updated: YouTubeDraft = {
-        ...ytDraft,
-        title: displayTitle,
-        summary:
-          guide.takeaways
-            .slice(0, 3)
-            .map((t) => `- ${t.text}`)
-            .join('\n') || 'Notes captured and indexed locally.',
-        keyConcepts: guide.keyTerms.slice(0, 6).map((k) => `${k.term} (${k.count}×)`),
-        actionPlan: [
-          `Re-watch key timestamp markers (${timestampCues.length} saved).`,
-          `Send ${localCards.length} generated flashcards to ${ws.navLabels.grill}.`,
-          'Open Notebook for Q&A, Glossary, and 2-host audio recap.',
-        ],
-        notebookNotes: guide.markdown,
-        flashcards: localCards,
-      };
-      setYtDraft(updated);
-      if (activeLibraryId) {
-        updateYouTubeSource(activeLibraryId, {
-          title: displayTitle,
-          subject: ytSubject,
-          chapter: ytChapter.trim(),
-          userNotes: text,
-          summary: updated.summary,
-          keyConcepts: updated.keyConcepts,
-          actionPlan: updated.actionPlan,
-          notebookNotes: updated.notebookNotes,
-          flashcards: updated.flashcards,
-        });
+      if (
+        applyAnalysis({
+          summary:
+            guide.takeaways
+              .slice(0, 3)
+              .map((t) => `- ${t.text}`)
+              .join('\n') || 'Notes captured and indexed locally.',
+          keyConcepts: guide.keyTerms.slice(0, 6).map((k) => `${k.term} (${k.count}×)`),
+          actionPlan: [
+            `Re-watch key timestamp markers (${timestampCues.length} saved).`,
+            `Send ${localCards.length} generated flashcards to ${ws.navLabels.grill}.`,
+            'Open Notebook for Q&A, Glossary, and 2-host audio recap.',
+          ],
+          notebookNotes: guide.markdown,
+          flashcards: localCards,
+          citations: ytDraftRef.current?.citations ?? [],
+        })
+      ) {
+        showToast(`Generated summary & ${localCards.length} cards locally.`, 'success');
       }
-      showToast(`Generated summary & ${localCards.length} cards locally.`, 'success');
     } finally {
-      setYtAnalyzing(false);
+      if (gen === analysisGenRef.current) setYtAnalyzing(false);
     }
   };
 
   const handleAddTimestampLine = (overrideSecs?: number) => {
-    const secs = overrideSecs !== undefined ? overrideSecs : parseTimestampToSeconds(stampInput);
+    const parsedSecs =
+      overrideSecs !== undefined
+        ? clampYouTubePositionSec(overrideSecs)
+        : tryParseTimestampToSeconds(stampInput);
+    if (parsedSecs === null) {
+      showToast('Enter a valid timestamp like 04:32 or 1:02:15 — nothing was stamped.', 'warning');
+      return;
+    }
+    const secs = parsedSecs;
     const label = formatSecondsToTimestamp(secs);
+    if (timestampCues.some((cue) => cue.seconds === secs)) {
+      showToast(`A cue already exists at [${label}] — edit that note instead of duplicating it.`, 'info');
+      return;
+    }
     const note = stampText.trim() || 'Key point';
     const nextNotes = ytTranscript.trim()
       ? `${ytTranscript.trim()}\n[${label}] ${note}`
@@ -544,7 +694,8 @@ export function YouTubeStudioTab({
     showToast(`Stamped [${label}] in notes.`, 'success');
   };
 
-  const handleJumpTo = (secs: number) => {
+  const handleJumpTo = (rawSecs: number) => {
+    const secs = clampYouTubePositionSec(rawSecs);
     setPlayerStartSec(secs);
     setWatchSec(secs);
     setStampInput(formatSecondsToTimestamp(secs));
@@ -561,7 +712,10 @@ export function YouTubeStudioTab({
 
   const handleSelectSaved = (v: YouTubeSource, startOverride?: number) => {
     const parsed = parseYouTubeUrl(v.url);
-    const resumeAt = startOverride ?? v.lastTimestampSec ?? parsed.startSeconds ?? 0;
+    const resumeAt = clampYouTubePositionSec(
+      startOverride ?? v.lastTimestampSec ?? (parsed.hasStartSeconds ? parsed.startSeconds : 0)
+    );
+    invalidatePendingAsync();
     userEditedTitleRef.current = true;
     setActiveLibraryId(v.id);
     setYtUrl(v.url);
@@ -573,7 +727,7 @@ export function YouTubeStudioTab({
     resetStopwatch(resumeAt);
     setPlayerAutoplay(false);
     setSearchTopic(null);
-    setYtCardsSentFor(null);
+    setStampText('');
     setYtError(null);
     setYtAnalyzeError(null);
     setYtNotice(null);
@@ -595,12 +749,21 @@ export function YouTubeStudioTab({
 
   const handleDeleteSaved = (vid: YouTubeSource) => {
     deleteYouTubeSource(vid.id);
-    if (activeLibraryId === vid.id) {
+    if (activeLibraryId === vid.id || ytDraft?.videoId === vid.videoId) {
+      // Pending title/analysis results must not resurrect the deleted draft.
+      invalidatePendingAsync();
       setActiveLibraryId(null);
       setYtDraft(null);
       setYtUrl('');
+      setYtTitleEdit('');
       setYtTranscript('');
       setYtChapter('');
+      setStampText('');
+      setPlayerStartSec(0);
+      setPlayerAutoplay(false);
+      setYtError(null);
+      setYtAnalyzeError(null);
+      setYtNotice(null);
       resetStopwatch(0);
     }
   };
@@ -658,6 +821,21 @@ export function YouTubeStudioTab({
 
   const savedEntry = ytDraft ? youtubeSources.find((v) => v.videoId === ytDraft.videoId) : undefined;
   const isSaved = Boolean(savedEntry);
+  // Cards already in Grill (by question+answer) are never re-sent, even
+  // after re-analysis, switching videos, or remounting this tab.
+  const unsentFlashcards = useMemo(() => {
+    if (!ytDraft) return [];
+    const existing = new Set(
+      (state.customGrillCards ?? []).map((c) => flashcardFingerprint(c.question, c.answer))
+    );
+    const seen = new Set<string>();
+    return ytDraft.flashcards.filter((fc) => {
+      const key = flashcardFingerprint(fc.question, fc.answer);
+      if (existing.has(key) || seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+  }, [ytDraft, state.customGrillCards]);
   const watchedCount = youtubeSources.filter((v) => v.watched).length;
   const watchPct =
     youtubeSources.length > 0 ? Math.round((watchedCount / youtubeSources.length) * 100) : 0;
@@ -702,6 +880,7 @@ export function YouTubeStudioTab({
             onChange={(e) => handleSubjectChange(e.target.value)}
             className="pr-control w-full px-2.5 py-1.5 text-xs text-ink"
           >
+            {!subjects.includes(ytSubject) && <option value={ytSubject}>{ytSubject}</option>}
             {subjects.map((sub) => (
               <option key={sub} value={sub}>
                 {sub}
@@ -733,7 +912,15 @@ export function YouTubeStudioTab({
             </span>
             <button
               type="button"
-              onClick={() => setWatchRunning((r) => !r)}
+              onClick={() => {
+                if (watchRunning && activeLibraryId) {
+                  // Pausing is the natural resume checkpoint.
+                  updateYouTubeSource(activeLibraryId, {
+                    lastTimestampSec: clampYouTubePositionSec(watchSec),
+                  });
+                }
+                setWatchRunning((r) => !r);
+              }}
               aria-label={watchRunning ? 'Pause watch timer' : 'Start watch timer'}
               className="pr-pill inline-flex h-6 items-center gap-1 border border-line bg-surface px-2 text-[10px] font-medium text-ink hover:border-line-strong cursor-pointer"
             >
@@ -742,7 +929,7 @@ export function YouTubeStudioTab({
             </button>
             <button
               type="button"
-              onClick={() => setWatchSec((s) => s + 60)}
+              onClick={() => setWatchSec((s) => clampYouTubePositionSec(s + 60))}
               className="pr-pill h-6 border border-line bg-surface px-1.5 font-mono text-[10px] text-ink-secondary hover:text-ink cursor-pointer"
             >
               +1m
@@ -830,7 +1017,7 @@ export function YouTubeStudioTab({
 
       <label className="block space-y-1 text-[11px] font-medium text-ink-secondary">
         <span className="flex items-center justify-between gap-2">
-          <span>Notes / Transcript {isSaved ? '(auto-saved to Library & Notes)' : '(save to keep)'}</span>
+          <span>Notes / Transcript {isSaved ? '(auto-saved to YouTube Library & Notebook)' : '(save the video to keep these notes)'}</span>
           <span className="font-mono text-[10px] text-ink-muted">
             {ytTranscript.trim() ? ytTranscript.trim().split(/\s+/).length : 0} words
           </span>
@@ -877,14 +1064,14 @@ export function YouTubeStudioTab({
           onClick={onOpenNotebookLM}
           className="pr-btn-radius inline-flex items-center gap-1.5 border border-line bg-surface px-3 py-2 text-xs text-ink-secondary hover:text-ink cursor-pointer"
         >
-          <BookOpen className="h-3.5 w-3.5" /> Notes
+          <BookOpen className="h-3.5 w-3.5" /> Open Notebook
         </button>
         <button
           type="button"
           onClick={handleExportVideoMarkdown}
           className="pr-btn-radius inline-flex items-center gap-1.5 border border-line bg-surface px-3 py-2 text-xs text-ink-secondary hover:text-ink cursor-pointer"
         >
-          <Download className="h-3.5 w-3.5" /> .md
+          <Download className="h-3.5 w-3.5" /> Download .md
         </button>
         {safeExternalUrl(ytDraft.url) && (
           <a
@@ -893,7 +1080,7 @@ export function YouTubeStudioTab({
             rel="noopener noreferrer"
             className="pr-btn-radius inline-flex items-center gap-1.5 border border-line bg-surface px-3 py-2 text-xs text-ink-secondary hover:text-ink"
           >
-            <ExternalLink className="h-3.5 w-3.5" /> Open
+            <ExternalLink className="h-3.5 w-3.5" /> Open on YouTube
           </a>
         )}
       </div>
@@ -986,7 +1173,7 @@ export function YouTubeStudioTab({
               </div>
               <div>
                 <p className="font-semibold text-ink">3. Save &amp; review</p>
-                <p className="mt-0.5 text-[11px] text-ink-muted">Saved videos sync straight into Notebook, Q&amp;A, and flashcards.</p>
+                <p className="mt-0.5 text-[11px] text-ink-muted">Saved YouTube videos sync straight into your Notebook, Q&amp;A, and flashcards.</p>
               </div>
             </div>
           )}
@@ -1097,24 +1284,30 @@ export function YouTubeStudioTab({
                     </button>
                     <button
                       type="button"
-                      onClick={() =>
-                        addPwLecture(selectedDate, {
-                          subject: ytSubject,
-                          chapter: ytChapter.trim() || ytTitleEdit.trim() || 'YouTube Study',
-                          topic: ytTitleEdit.trim() || ytDraft.title,
-                          durationMin: Math.max(
-                            5,
-                            watchSec >= 300 ? Math.round(watchSec / 60) : ws.defaultSessionDurationMin || 45
-                          ),
-                          track: 'main12',
-                          notesRevised: Boolean(ytTranscript.trim()),
-                          dppSolved: false,
-                        })
+                      onClick={handleLogSession}
+                      disabled={sessionAlreadyLogged}
+                      title={
+                        sessionAlreadyLogged
+                          ? 'Already logged for today — keep the Sync timer running to log more time'
+                          : undefined
                       }
-                      className="pr-pill inline-flex min-h-[34px] items-center gap-1.5 border border-line bg-surface px-3 py-1 text-xs font-medium text-ink hover:border-line-strong cursor-pointer"
+                      className="pr-pill inline-flex min-h-[34px] items-center gap-1.5 border border-line bg-surface px-3 py-1 text-xs font-medium text-ink hover:border-line-strong disabled:cursor-not-allowed disabled:opacity-60 cursor-pointer"
                     >
                       <CheckCircle2 className="h-3.5 w-3.5 text-recovery" />
-                      <span>Log {watchSec >= 300 ? `${Math.round(watchSec / 60)}m` : 'Session'}</span>
+                      <span>
+                        {sessionAlreadyLogged
+                          ? 'Logged ✓'
+                          : `Log ${
+                              watchElapsedSec >= 60
+                                ? `${youtubeLogDurationMin(
+                                    lastSessionLog?.key === sessionLogKey
+                                      ? Math.max(0, sessionLogDeltaSec)
+                                      : watchElapsedSec,
+                                    ws.defaultSessionDurationMin || 45
+                                  )}m`
+                                : 'Session'
+                            }`}
+                      </span>
                     </button>
                   </div>
                   <button
@@ -1193,11 +1386,11 @@ export function YouTubeStudioTab({
                         </p>
                         <button
                           type="button"
-                          disabled={ytCardsSentFor === ytDraft.videoId}
+                          disabled={unsentFlashcards.length === 0}
                           onClick={() => {
-                            if (ytCardsSentFor === ytDraft.videoId) return;
+                            if (unsentFlashcards.length === 0) return;
                             const level = ws.grillLevels[0] || 'Core';
-                            ytDraft.flashcards.forEach((fc) =>
+                            unsentFlashcards.forEach((fc) =>
                               addGrillCard({
                                 subject: ytSubject || subjects[0],
                                 chapter: ytChapter.trim() || ytTitleEdit.trim() || ytDraft.title,
@@ -1207,15 +1400,17 @@ export function YouTubeStudioTab({
                                 formulaCue: fc.formulaCue || undefined,
                               })
                             );
-                            setYtCardsSentFor(ytDraft.videoId);
+                            const skipped = ytDraft.flashcards.length - unsentFlashcards.length;
                             showToast(
-                              `Added ${ytDraft.flashcards.length} cards to ${ws.navLabels.grill}.`,
+                              `Added ${unsentFlashcards.length} cards to ${ws.navLabels.grill}${
+                                skipped > 0 ? ` (${skipped} already there)` : ''
+                              }.`,
                               'success'
                             );
                           }}
                           className="pr-pill inline-flex items-center gap-1 border border-primary bg-primary-soft px-3 py-1 text-[11px] font-medium text-primary hover:bg-primary hover:text-primary-ink disabled:opacity-60 cursor-pointer"
                         >
-                          {ytCardsSentFor === ytDraft.videoId ? (
+                          {unsentFlashcards.length === 0 ? (
                             <>
                               <CheckCircle2 className="h-3 w-3" /> Sent to {ws.navLabels.grill}
                             </>
@@ -1248,7 +1443,7 @@ export function YouTubeStudioTab({
         <div className="space-y-2">
           <div className="flex items-baseline justify-between gap-2">
             <h3 className="pr-heading-sm text-sm font-bold text-ink">
-              Library ({youtubeSources.length})
+              YouTube Library ({youtubeSources.length})
             </h3>
             {youtubeSources.length > 0 && (
               <span className="text-[11px] tabular-nums text-ink-muted">
@@ -1308,7 +1503,7 @@ export function YouTubeStudioTab({
 
         {youtubeSources.length === 0 ? (
           <p className="pr-card bg-canvas p-4 text-xs leading-relaxed text-ink-secondary">
-            No saved videos yet. Paste a link and tap <strong className="text-ink">Save to Library</strong> so it stays searchable and automatically feeds into <strong className="text-ink">Notes</strong>.
+            No saved YouTube videos yet. Paste a YouTube link and tap <strong className="text-ink">Save to Library</strong> so the video stays searchable and automatically feeds into your <strong className="text-ink">Notebook notes</strong>.
           </p>
         ) : visibleLibrary.length === 0 ? (
           <p className="py-4 text-center text-xs text-ink-muted">No matching videos.</p>

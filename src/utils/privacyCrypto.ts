@@ -48,6 +48,7 @@ const QUICK_START_DISMISSED_KEY = 'productive_registry_quick_start_dismissed_v1'
 const SURFACE_FINISH_KEY = 'productive_registry_finish_v1';
 const DEPTH_MODE_KEY = 'productive_registry_depth_v1';
 const MODEL_META_KEY = 'pr_web_edge_saved_models_v1';
+const HELIUM_AUTO_APPLY_KEY = 'productive_registry_helium_auto_apply_v1';
 export const AGENT_ACCESS_STORAGE_KEY = 'pr_agent_access_v1';
 
 export const VAULT_PROTECTED_KEYS = [
@@ -140,8 +141,18 @@ const vaultMemoryCache = new Map<string, string>();
 let memoryOnlyGeminiKey: string | null = null;
 let vaultDirty = false;
 let vaultFlushTimer: number | null = null;
-let pendingFlushPromise: Promise<void> = Promise.resolve();
+let pendingFlushPromise: Promise<boolean> = Promise.resolve(true);
 let flushGeneration = 0;
+/**
+ * Last snapshot whose encrypted write failed. Retained (with its key) so a
+ * later flush/unlock can retry instead of silently dropping the changes
+ * when the in-memory cache is cleared by locking.
+ */
+let failedVaultFlush: {
+  key: CryptoKey;
+  entries: Record<string, string>;
+  generation: number;
+} | null = null;
 let lockChannel: BroadcastChannel | null = null;
 const TAB_INSTANCE_ID = `tab-${Math.random().toString(36).slice(2)}-${Date.now().toString(36)}`;
 const monthVaultCallbacks: Array<(newKey: CryptoKey | null, oldKey: CryptoKey | null) => Promise<void>> = [];
@@ -561,14 +572,16 @@ function readStoredVaultEnvelope(): EncryptedVaultEnvelope | null {
   }
 }
 
+type VaultPersistResult = 'saved' | 'superseded' | 'failed';
+
 async function persistVaultSnapshot(
   key: CryptoKey,
   entries: Record<string, string>,
   generation: number
-): Promise<boolean> {
+): Promise<VaultPersistResult> {
   try {
     const encrypted = await aesEncryptString(key, JSON.stringify(entries));
-    if (generation !== flushGeneration) return false;
+    if (generation !== flushGeneration) return 'superseded';
     const envelope: EncryptedVaultEnvelope = {
       version: 1,
       ivB64: encrypted.ivB64,
@@ -577,12 +590,29 @@ async function persistVaultSnapshot(
     };
     window.localStorage.setItem(PRIVACY_VAULT_KEY, JSON.stringify(envelope));
     removePlaintextVaultKeys();
-    return true;
+    if (failedVaultFlush?.generation === generation) failedVaultFlush = null;
+    return 'saved';
   } catch (err) {
+    if (generation !== flushGeneration) return 'superseded';
+    failedVaultFlush = { key, entries, generation };
     const msg = err instanceof Error ? err.message : 'Could not save encrypted vault locally.';
-    notifyVaultStorageError(msg);
-    return false;
+    notifyVaultStorageError(
+      `${msg} Your latest changes are kept in memory and will be retried — free up browser storage, then lock/unlock or keep using the app to retry saving.`
+    );
+    return 'failed';
   }
+}
+
+function queueVaultPersist(
+  key: CryptoKey,
+  entries: Record<string, string>,
+  generation: number
+): Promise<boolean> {
+  pendingFlushPromise = pendingFlushPromise.then(async () => {
+    const result = await persistVaultSnapshot(key, entries, generation);
+    return result !== 'failed';
+  });
+  return pendingFlushPromise;
 }
 
 function removePlaintextVaultKeys(): void {
@@ -636,21 +666,28 @@ function scheduleVaultFlush(): void {
   }, 60);
 }
 
-export function flushVaultNow(): Promise<void> {
+/**
+ * Flush pending encrypted-vault changes. Resolves false when the write
+ * failed; the snapshot is retained for retry (see failedVaultFlush) and a
+ * storage-error event is dispatched so the UI can warn instead of claiming
+ * the data was saved.
+ */
+export function flushVaultNow(): Promise<boolean> {
   if (vaultFlushTimer !== null) {
     window.clearTimeout(vaultFlushTimer);
     vaultFlushTimer = null;
   }
-  if (!activeVaultKey || !vaultDirty) {
-    return pendingFlushPromise;
+  if (activeVaultKey && vaultDirty) {
+    const key = activeVaultKey;
+    const entries = Object.fromEntries(vaultMemoryCache.entries());
+    const gen = flushGeneration;
+    vaultDirty = false;
+    return queueVaultPersist(key, entries, gen);
   }
-  const key = activeVaultKey;
-  const entries = Object.fromEntries(vaultMemoryCache.entries());
-  const gen = flushGeneration;
-  vaultDirty = false;
-  pendingFlushPromise = pendingFlushPromise.then(async () => {
-    await persistVaultSnapshot(key, entries, gen);
-  });
+  if (failedVaultFlush && failedVaultFlush.generation === flushGeneration) {
+    const { key, entries, generation } = failedVaultFlush;
+    return queueVaultPersist(key, entries, generation);
+  }
   return pendingFlushPromise;
 }
 
@@ -911,15 +948,26 @@ export async function setAppPasscode(
     const salt = crypto.getRandomValues(new Uint8Array(16));
     const { verifier, vaultKey } = await derivePasscodeMaterials(clean, salt, PBKDF2_ITERATIONS);
 
-    // Flush any pending old write first, then write encrypted vault atomically
-    await flushVaultNow();
-    const gen = ++flushGeneration;
-    const entries = Object.fromEntries(snapshotMap.entries());
-    const saved = await persistVaultSnapshot(vaultKey, entries, gen);
-    if (!saved) {
+    // Flush any pending old write first; never re-key over unsaved changes.
+    const flushed = await flushVaultNow();
+    if (!flushed) {
       return {
         ok: false,
-        error: 'Could not encrypt workspace (browser storage may be full). Plaintext data was left untouched.',
+        error: 'Could not save the current encrypted workspace (browser storage may be full). Passcode was not changed.',
+      };
+    }
+    // Capture previous envelope/record so a failed lock-record write can be
+    // rolled back instead of leaving a vault no passcode can open.
+    const previousEnvelopeRaw = window.localStorage.getItem(PRIVACY_VAULT_KEY);
+    const previousLockRaw = window.localStorage.getItem(PRIVACY_LOCK_KEY);
+    const gen = ++flushGeneration;
+    failedVaultFlush = null;
+    const entries = Object.fromEntries(snapshotMap.entries());
+    const saved = await persistVaultSnapshot(vaultKey, entries, gen);
+    if (saved !== 'saved') {
+      return {
+        ok: false,
+        error: 'Could not encrypt workspace (browser storage may be full). Existing data was left untouched.',
       };
     }
 
@@ -932,7 +980,38 @@ export async function setAppPasscode(
       vaultEncrypted: true,
       updatedAt: new Date().toISOString(),
     };
-    window.localStorage.setItem(PRIVACY_LOCK_KEY, JSON.stringify(record));
+    try {
+      window.localStorage.setItem(PRIVACY_LOCK_KEY, JSON.stringify(record));
+    } catch {
+      // Roll the envelope back to match the still-current lock record.
+      try {
+        if (previousEnvelopeRaw === null) window.localStorage.removeItem(PRIVACY_VAULT_KEY);
+        else window.localStorage.setItem(PRIVACY_VAULT_KEY, previousEnvelopeRaw);
+        if (previousLockRaw === null) window.localStorage.removeItem(PRIVACY_LOCK_KEY);
+        else window.localStorage.setItem(PRIVACY_LOCK_KEY, previousLockRaw);
+      } catch {
+        // Best effort; surface the failure below either way.
+      }
+      if (!existingRecord?.vaultEncrypted) {
+        // First-time setup: persistVaultSnapshot removed plaintext copies,
+        // so put them back (API key stays memory-only) before giving up.
+        for (const [k, v] of snapshotMap.entries()) {
+          if (k === GEMINI_KEY_STORAGE_KEY) {
+            memoryOnlyGeminiKey = v.trim() || null;
+            continue;
+          }
+          try {
+            window.localStorage.setItem(k, v);
+          } catch {
+            // Best effort under quota pressure.
+          }
+        }
+      }
+      return {
+        ok: false,
+        error: 'Could not save the new passcode record (browser storage may be full). Your previous passcode and workspace were left in place.',
+      };
+    }
 
     // Activate new in-memory vault cache & remove plaintext copies
     vaultMemoryCache.clear();
@@ -996,6 +1075,18 @@ export async function unlockAppVault(
   }
 
   await pendingFlushPromise;
+  // Retry a previously failed encrypted write before loading the envelope;
+  // loading the stale envelope would silently drop those changes.
+  if (failedVaultFlush && failedVaultFlush.generation === flushGeneration) {
+    const retried = await flushVaultNow();
+    if (!retried) {
+      return {
+        ok: false,
+        error:
+          'Your latest changes could not be saved to the encrypted vault (browser storage may be full). Free up storage and try unlocking again — nothing was overwritten.',
+      };
+    }
+  }
 
   const clean = passcode.trim();
   try {
@@ -1071,15 +1162,15 @@ export function lockAppVault(options?: { broadcast?: boolean }): void {
     vaultFlushTimer = null;
   }
 
-  // Capture any unsaved encrypted state synchronously before clearing memory
+  // Capture any unsaved encrypted state synchronously before clearing memory.
+  // If this write fails, the snapshot is retained for retry on next unlock
+  // rather than being lost with the cleared cache.
   if (activeVaultKey && vaultDirty) {
     const key = activeVaultKey;
     const entries = Object.fromEntries(vaultMemoryCache.entries());
     const gen = flushGeneration;
     vaultDirty = false;
-    pendingFlushPromise = pendingFlushPromise.then(async () => {
-      await persistVaultSnapshot(key, entries, gen);
-    });
+    void queueVaultPersist(key, entries, gen);
   }
 
   activeVaultKey = null;
@@ -1114,44 +1205,80 @@ export function setAutoLockMinutes(minutes: AutoLockMinutes): void {
   }
 }
 
-export async function clearAppPasscode(): Promise<void> {
+/**
+ * Remove the passcode and decrypt the vault back to plain local storage.
+ * All-or-nothing: if any entry cannot be restored (quota) or monthly files
+ * cannot be decrypted, the lock and encrypted vault stay in place and an
+ * error is returned instead of silently destroying the only copy.
+ */
+export async function clearAppPasscode(): Promise<{ ok: boolean; error?: string }> {
   const oldKey = activeVaultKey;
+  if (isVaultEncryptionEnabled() && !oldKey) {
+    return { ok: false, error: 'Unlock your vault before turning off the passcode.' };
+  }
   if (vaultFlushTimer !== null) {
     window.clearTimeout(vaultFlushTimer);
     vaultFlushTimer = null;
   }
-  flushGeneration += 1;
+  // Make sure the encrypted copy is current before decrypting from memory.
+  const flushed = await flushVaultNow();
+  if (!flushed) {
+    return {
+      ok: false,
+      error:
+        'Your latest changes could not be saved to the encrypted vault (browser storage may be full). Passcode was left on.',
+    };
+  }
 
-  // Restore decrypted entries back to normal localStorage before removing
-  // the lock, except the Gemini API key: without the encrypted vault it
-  // moves to current page memory only and is never restored to web storage.
   if (oldKey) {
-    // Extract the Gemini key to page memory and remove it from the cache
-    // before constructing the entries that will be restored to localStorage,
-    // so the sensitive value is never part of the restore loop.
-    const persistentGeminiKey = vaultMemoryCache.get(GEMINI_KEY_STORAGE_KEY);
-    vaultMemoryCache.delete(GEMINI_KEY_STORAGE_KEY);
-    if (persistentGeminiKey !== undefined) {
-      memoryOnlyGeminiKey = persistentGeminiKey.trim() || null;
-      removeLegacyGeminiKeyCopies();
-    }
+    // Restore decrypted entries back to normal localStorage before removing
+    // the lock, except the Gemini API key: without the encrypted vault it
+    // moves to current page memory only and is never restored to web storage.
+    // The cache stays intact until every restore succeeds.
     const restorableEntries = [...vaultMemoryCache.entries()].filter(
       ([k]) => k !== GEMINI_KEY_STORAGE_KEY
     );
+    const failedKeys: string[] = [];
     for (const [k, v] of restorableEntries) {
       try {
         window.localStorage.setItem(k, v);
       } catch {
-        // Ignore quota errors
+        failedKeys.push(k);
       }
     }
-    for (const cb of monthVaultCallbacks) {
-      await cb(null, oldKey).catch(() => undefined);
+    if (failedKeys.length > 0) {
+      // Remove partial plaintext copies; the encrypted vault remains the
+      // single source of truth while the lock stays on.
+      removePlaintextVaultKeys();
+      return {
+        ok: false,
+        error:
+          'Could not decrypt everything back to browser storage (it may be full). Your passcode and encrypted vault were left in place — free up storage and try again.',
+      };
+    }
+    try {
+      for (const cb of monthVaultCallbacks) {
+        await cb(null, oldKey);
+      }
+    } catch {
+      removePlaintextVaultKeys();
+      return {
+        ok: false,
+        error:
+          'Saved monthly files could not be decrypted. Your passcode and encrypted vault were left in place.',
+      };
+    }
+    const persistentGeminiKey = vaultMemoryCache.get(GEMINI_KEY_STORAGE_KEY);
+    if (persistentGeminiKey !== undefined) {
+      memoryOnlyGeminiKey = persistentGeminiKey.trim() || null;
+      removeLegacyGeminiKeyCopies();
     }
   } else {
     migrateLegacyGeminiKeyToMemory();
   }
 
+  flushGeneration += 1;
+  failedVaultFlush = null;
   activeVaultKey = null;
   vaultMemoryCache.clear();
   vaultDirty = false;
@@ -1162,8 +1289,12 @@ export async function clearAppPasscode(): Promise<void> {
     resetLockAttempts();
     notifyLockChanged();
   } catch {
-    // Ignore storage error
+    return {
+      ok: false,
+      error: 'Data was decrypted, but the lock record could not be removed from browser storage.',
+    };
   }
+  return { ok: true };
 }
 
 // ---------- Persistent Cooldown (survives new tabs & reloads) ----------
@@ -1393,14 +1524,16 @@ export async function getLocalDataInventory(): Promise<LocalDataBucket[]> {
     const qsRaw = window.localStorage.getItem(QUICK_START_DISMISSED_KEY);
     const finishRaw = window.localStorage.getItem(SURFACE_FINISH_KEY);
     const depthRaw = window.localStorage.getItem(DEPTH_MODE_KEY);
+    const autoApplyRaw = vaultGetItem(HELIUM_AUTO_APPLY_KEY) ?? window.localStorage.getItem(HELIUM_AUTO_APPLY_KEY);
     configBytes =
       byteLen(ojRaw) +
       byteLen(geminiKeyRaw) +
       byteLen(usageRaw) +
       byteLen(qsRaw) +
       byteLen(finishRaw) +
-      byteLen(depthRaw);
-    configCount = [ojRaw, geminiKeyRaw, usageRaw, qsRaw, finishRaw, depthRaw].filter(Boolean).length;
+      byteLen(depthRaw) +
+      byteLen(autoApplyRaw);
+    configCount = [ojRaw, geminiKeyRaw, usageRaw, qsRaw, finishRaw, depthRaw, autoApplyRaw].filter(Boolean).length;
 
     const agentRaw = vaultGetItem(AGENT_ACCESS_STORAGE_KEY);
     agentBytes = byteLen(agentRaw);
@@ -1523,6 +1656,9 @@ export function clearLocalConfigData(): void {
   try {
     vaultRemoveItem(OPENJARVIS_CONFIG_KEY);
     vaultRemoveItem(GEMINI_KEY_STORAGE_KEY);
+    // Reset the Assistant auto-apply opt-in with the rest of AI config.
+    vaultRemoveItem(HELIUM_AUTO_APPLY_KEY);
+    window.localStorage.removeItem(HELIUM_AUTO_APPLY_KEY);
     window.localStorage.removeItem(PROFILE_USAGE_KEY);
     window.localStorage.removeItem(QUICK_START_DISMISSED_KEY);
     window.localStorage.removeItem(SURFACE_FINISH_KEY);
@@ -1636,6 +1772,7 @@ export async function wipeAllLocalData(): Promise<void> {
     vaultFlushTimer = null;
   }
   flushGeneration += 1;
+  failedVaultFlush = null;
   activeVaultKey = null;
   vaultMemoryCache.clear();
   memoryOnlyGeminiKey = null;
@@ -1656,7 +1793,18 @@ export async function wipeAllLocalData(): Promise<void> {
   applyDiscreetModeDom(false);
   notifyLockChanged();
   try {
+    // Notify every mounted surface that holds in-memory copies (Linked AI
+    // store, Assistant chats/config) so erased data cannot be resurrected
+    // by the next interaction persisting stale state.
     window.dispatchEvent(new Event('pr-privacy-prefs-updated'));
+    window.dispatchEvent(new Event('pr-agent-access-updated'));
+    window.dispatchEvent(new Event('pr-ai-chat-updated'));
+    window.dispatchEvent(new Event('pr-openjarvis-config-updated'));
+    window.dispatchEvent(new Event('pr-gemini-config-updated'));
+    window.dispatchEvent(new Event('pr-quick-start-updated'));
+    window.dispatchEvent(new Event('pr-finish-updated'));
+    window.dispatchEvent(new Event('pr-depth-updated'));
+    window.dispatchEvent(new Event('pr-workspace-erased'));
     window.dispatchEvent(new Event('pr-local-data-cleared'));
   } catch {
     // Ignore

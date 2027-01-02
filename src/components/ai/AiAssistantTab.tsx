@@ -180,6 +180,10 @@ export function AiAssistantTab({
     [threads, activeThreadId]
   );
   const messages = activeThread?.messages ?? [WELCOME_MESSAGE];
+  // The workflow cards below already say what the welcome bubble says, so
+  // don't render both on an empty chat.
+  const visibleMessages =
+    messages.length <= 1 && messages[0]?.id === 'welcome' ? [] : messages;
 
   useEffect(() => {
     saveAiThreads(threads);
@@ -1008,12 +1012,12 @@ export function AiAssistantTab({
 
       {/* Center: Conversation Stage */}
       <div
-        className={`pr-short-panel pr-panel order-1 flex min-h-[min(620px,calc(100dvh-180px))] flex-col p-4 sm:min-h-[580px] sm:p-6 lg:order-none ${
+        className={`pr-short-panel pr-panel order-1 flex min-h-[min(620px,calc(100dvh-180px))] min-w-0 flex-col p-4 sm:min-h-[580px] sm:p-6 lg:order-none ${
           activeArtifact ? 'lg:col-span-5' : 'lg:col-span-9'
         }`}
       >
         {/* Simple toolbar: trust control only; style/engine live in Advanced */}
-        <div className="space-y-2.5 border-b border-line/70 pb-3.5">
+        <div className="shrink-0 space-y-2.5 border-b border-line/70 pb-3.5">
           <div className="flex flex-wrap items-center justify-between gap-2.5">
             <div className="min-w-0">
               <p className="text-sm font-semibold text-ink">Ask your Personal Assistant</p>
@@ -1066,7 +1070,7 @@ export function AiAssistantTab({
                     onClick={handleNewThread}
                     title="Start a fresh chat"
                     aria-label="Start a fresh chat"
-                    className="inline-flex min-h-[44px] items-center gap-1 rounded-full px-3 text-sm text-ink-secondary transition-colors hover:bg-surface-muted hover:text-ink cursor-pointer"
+                    className="inline-flex min-h-[44px] items-center gap-1 rounded-full px-3 text-sm text-ink-secondary transition-colors hover:bg-surface-muted hover:text-ink cursor-pointer lg:hidden"
                   >
                     <MessageSquarePlus className="h-3.5 w-3.5" aria-hidden="true" />
                     <span className="hidden sm:inline">New</span>
@@ -1090,13 +1094,13 @@ export function AiAssistantTab({
 
           {/* Engine + included context, in one quiet line */}
           <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-ink-muted">
-            <span>Built-in Assistant · API/local setup in Setup tab</span>
+            <span>Built-in Personal Assistant</span>
             <span className="hidden sm:inline">Enter to send · Shift+Enter for a new line</span>
           </div>
         </div>
 
         {messages.length <= 1 && !chatBusy && (
-          <div className="grid gap-2 pt-4 sm:grid-cols-2" aria-label="Assistant workflows">
+          <div className="grid shrink-0 gap-2 pt-4 sm:grid-cols-2" aria-label="Assistant workflows">
             {[
               {
                 label: 'Plan my day',
@@ -1165,9 +1169,9 @@ export function AiAssistantTab({
           aria-live="polite"
           aria-relevant="additions"
           aria-label="Personal Assistant conversation"
-          className="pr-scroll-subtle min-h-0 flex-1 space-y-3 overflow-y-auto py-4 pr-1"
+          className="pr-scroll-subtle min-h-0 min-w-0 flex-1 space-y-3 overflow-y-auto pb-5 pr-1 pt-4"
         >
-          {messages.map((message) => {
+          {visibleMessages.map((message) => {
             if (message.role === 'user') {
               return (
                 <div key={message.id} className="flex justify-end">
@@ -1447,7 +1451,7 @@ export function AiAssistantTab({
             event.preventDefault();
             void sendMessage();
           }}
-          className="sticky bottom-0 z-10 border-t border-line/70 bg-surface/95 pb-[env(safe-area-inset-bottom)] pt-3 backdrop-blur"
+          className="shrink-0 border-t border-line/70 bg-surface pb-[env(safe-area-inset-bottom)] pt-3"
         >
           <div className="flex items-end gap-2">
             <button
@@ -1489,7 +1493,7 @@ export function AiAssistantTab({
                     ? 'Listening…'
                     : 'Ask anything, plan, log time, review mistakes, or quiz yourself…'
                 }
-                className="pr-control max-h-36 min-h-12 w-full resize-y px-3.5 py-3 text-base leading-relaxed sm:text-sm"
+                className="pr-control block max-h-36 min-h-12 w-full resize-none overflow-y-auto px-3.5 py-3 text-base leading-relaxed sm:text-sm"
               />
             </label>
             {chatBusy ? (
@@ -1507,7 +1511,12 @@ export function AiAssistantTab({
                 type="submit"
                 disabled={!chatInput.trim()}
                 aria-label="Send message"
-                className="pr-btn-radius inline-flex h-12 min-w-12 shrink-0 items-center justify-center gap-1 border border-primary bg-primary px-3.5 text-sm font-semibold text-primary-ink disabled:opacity-50 cursor-pointer"
+                title={chatInput.trim() ? 'Send message' : 'Type a message to enable Send'}
+                className={`pr-btn-radius inline-flex h-12 min-w-12 shrink-0 items-center justify-center gap-1 border px-3.5 text-sm font-semibold ${
+                  chatInput.trim()
+                    ? 'border-primary bg-primary text-primary-ink cursor-pointer'
+                    : 'cursor-not-allowed border-line bg-surface-muted text-ink-muted shadow-none'
+                }`}
               >
                 <Send className="h-4 w-4" aria-hidden="true" />
                 <span className="hidden sm:inline">Send</span>

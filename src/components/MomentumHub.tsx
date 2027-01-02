@@ -88,7 +88,7 @@ export function MomentumHub() {
           <div className="flex flex-wrap items-start justify-between gap-4">
             <div className="min-w-0 max-w-2xl">
               <p className="pr-momentum-eyebrow">
-                <History className="h-3.5 w-3.5" aria-hidden="true" />
+                <History className="h-3.5 w-3.5" aria-hidden="true" />{' '}
                 Welcome back
               </p>
               <h2 className="pr-heading mt-2 text-xl font-semibold leading-tight sm:text-2xl">
@@ -103,8 +103,7 @@ export function MomentumHub() {
                 Your target stays visible, but the first step can be tiny.
               </p>
               <p className="mt-2 text-xs font-medium text-ink-muted">
-                Comeback score {comeback.comebackScore}/100 · {comeback.comebackCount} return
-                {comeback.comebackCount === 1 ? '' : 's'} recorded
+                {`Comeback score ${comeback.comebackScore}/100 · ${comeback.comebackCount} return${comeback.comebackCount === 1 ? '' : 's'} recorded`}
               </p>
             </div>
             <div className="flex flex-wrap gap-2">
@@ -134,7 +133,7 @@ export function MomentumHub() {
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div className="min-w-0">
               <p className="pr-momentum-eyebrow">
-                <BriefIcon className="h-3.5 w-3.5" aria-hidden="true" />
+                <BriefIcon className="h-3.5 w-3.5" aria-hidden="true" />{' '}
                 {brief.title}
               </p>
               <h2 className="pr-heading mt-2 text-xl font-semibold leading-tight">
@@ -167,19 +166,19 @@ export function MomentumHub() {
             <div className="flex items-start justify-between gap-3">
               <div>
                 <p className="pr-momentum-eyebrow">
-                  <Trophy className="h-3.5 w-3.5" aria-hidden="true" />
+                  <Trophy className="h-3.5 w-3.5" aria-hidden="true" />{' '}
                   Level {rewards.level}
                 </p>
                 <p className="mt-2 text-sm text-ink-secondary">
-                  <strong className="text-ink">{rewards.totalXp} XP</strong> earned from real
-                  work · +{rewards.todayXp} today
+                  <strong className="text-ink">{rewards.totalXp} XP</strong>{' '}
+                  {`earned from real work · +${rewards.todayXp} today`}
                 </p>
               </div>
               <div className="text-right text-xs text-ink-muted">
                 <p className="inline-flex items-center gap-1 font-semibold text-ink">
-                  <Flame className="h-3.5 w-3.5 text-boards" aria-hidden="true" />
+                  <Flame className="h-3.5 w-3.5 text-boards" aria-hidden="true" />{' '}
                   {rewards.streak} day streak
-                </p>
+                </p>{' '}
                 <p className="mt-1">Best streak {rewards.longestStreak}</p>
               </div>
             </div>
@@ -194,10 +193,11 @@ export function MomentumHub() {
               <span style={{ width: `${Math.max(rewards.levelProgressPct, rewards.totalXp > 0 ? 3 : 0)}%` }} />
             </div>
             <p className="mt-2 text-xs text-ink-muted">
-              {rewards.xpToNextLevel} XP to Level {rewards.level + 1}
-              {rewards.bestDayMinutes > 0
-                ? ` · Personal record ${Math.round((rewards.bestDayMinutes / 60) * 10) / 10}h${rewards.bestDayDate ? ` on ${formatReadableDate(rewards.bestDayDate)}` : ''}`
-                : ''}
+              {`${rewards.xpToNextLevel} XP to Level ${rewards.level + 1}${
+                rewards.bestDayMinutes > 0
+                  ? ` · Personal record ${Math.round((rewards.bestDayMinutes / 60) * 10) / 10}h${rewards.bestDayDate ? ` on ${formatReadableDate(rewards.bestDayDate)}` : ''}`
+                  : ''
+              }`}
             </p>
             <div className="mt-3 flex flex-wrap gap-1.5" aria-label="Today target milestones">
               {([25, 50, 75, 100] as const).map((milestone) => {

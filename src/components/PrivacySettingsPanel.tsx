@@ -292,7 +292,11 @@ export function PrivacySettingsPanel({ onLockNow }: PrivacySettingsPanelProps) {
       setFormError('Incorrect passcode.');
       return;
     }
-    await clearAppPasscode();
+    const removal = await clearAppPasscode();
+    if (!removal.ok) {
+      setFormError(removal.error || 'Could not turn off the workspace lock.');
+      return;
+    }
     updatePrivacyPrefs({ lockOnHide: false });
     setRemoveCurrentPin('');
     setRemovingPin(false);
@@ -425,6 +429,10 @@ export function PrivacySettingsPanel({ onLockNow }: PrivacySettingsPanelProps) {
     } else if (bucket.id === 'linked-ai') {
       clearAgentAccessData();
       showToast('Linked AI settings, proposals, and audit cleared.', 'info');
+    } else if (bucket.id === 'config') {
+      clearLocalConfigData();
+      setKeyMode(null);
+      showToast('Preferences, AI engine config, and any saved API key cleared.', 'info');
     } else if (bucket.id === 'notes') {
       clearLocalNotesData();
       showToast('Saved local notebook notes cleared.', 'info');
@@ -441,17 +449,45 @@ export function PrivacySettingsPanel({ onLockNow }: PrivacySettingsPanelProps) {
   const handleWipeAll = async () => {
     setWipeOpen(false);
     await wipeAllLocalData();
+    // resetAllData also clears Assistant undo and cancels any pending
+    // Linked AI proposals; clear every secret/restore field held here so
+    // a decrypted restore preview or passphrase cannot survive the erase.
     resetAllData();
     setLockedEnabled(false);
+    setVaultEncrypted(false);
     setAutoLockMinState(0);
     setPrefs(getPrivacyPrefs());
     setKeyMode(null);
     setAuditCount(0);
+    const freshLinked = loadAgentAccessStore();
+    setLinkedAi({
+      mode: freshLinked.settings.mode,
+      paused: freshLinked.settings.paused,
+      readScopes: freshLinked.settings.readScopes.length,
+      proposalScopes: freshLinked.settings.proposalScopes.length,
+      pending: freshLinked.proposals.filter((p) => p.status === 'pending').length,
+    });
+    setFormOpen(false);
+    setCurrentPin('');
+    setNewPin('');
+    setConfirmPin('');
+    setFormError(null);
+    setRemovingPin(false);
+    setRemoveCurrentPin('');
+    setBackupOpen(false);
+    setBackupPassphrase('');
+    setRestoreEnvelope(null);
+    setRestorePassphrase('');
+    setRestorePreview(null);
+    setBackupError(null);
+    setPendingClearBucket(null);
     await refreshInventory();
     showToast('All local data, notes, chats, monthly files, and passcode erased.', 'info');
   };
 
   const totalBytes = buckets.reduce((sum, b) => sum + b.bytes, 0);
+  const chatBucket = buckets.find((b) => b.id === 'chats');
+  const hasAssistantChats = Boolean(chatBucket && (chatBucket.bytes > 0 || chatBucket.count > 0));
   const privacyChecklist = buildPrivacyChecklist({
     vaultEncrypted,
     strictOffline: prefs.strictOffline,
@@ -459,6 +495,7 @@ export function PrivacySettingsPanel({ onLockNow }: PrivacySettingsPanelProps) {
     backupDue: backupStatus.due,
     lastBackupAt: state.lastBackupAt ?? null,
     linkedAi,
+    aiContextFlags: prefs.aiContextFlags,
   });
 
   return (
@@ -561,19 +598,23 @@ export function PrivacySettingsPanel({ onLockNow }: PrivacySettingsPanelProps) {
         <div className="flex flex-wrap gap-2">
           <button
             type="button"
+            disabled={loadingBuckets || !hasAssistantChats}
+            title={hasAssistantChats ? undefined : 'No Assistant chats are stored in this browser'}
             onClick={handleClearAssistantChats}
-            className="pr-pill inline-flex min-h-[44px] items-center px-3.5 py-2 text-xs font-medium text-ink-secondary hover:bg-surface hover:text-ink cursor-pointer"
+            className="pr-pill inline-flex min-h-[44px] items-center px-3.5 py-2 text-xs font-medium text-ink-secondary hover:bg-surface hover:text-ink disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
           >
             Clear Assistant chats
           </button>
           <button
             type="button"
+            disabled={auditCount === 0}
+            title={auditCount === 0 ? 'The AI action audit is already empty' : undefined}
             onClick={() => {
               clearAiActionAudit();
               setAuditCount(0);
               showToast('AI action audit cleared.', 'info');
             }}
-            className="pr-pill inline-flex min-h-[44px] items-center px-3.5 py-2 text-xs font-medium text-ink-secondary hover:bg-surface hover:text-ink cursor-pointer"
+            className="pr-pill inline-flex min-h-[44px] items-center px-3.5 py-2 text-xs font-medium text-ink-secondary hover:bg-surface hover:text-ink disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
           >
             Clear AI audit
           </button>
@@ -612,6 +653,7 @@ export function PrivacySettingsPanel({ onLockNow }: PrivacySettingsPanelProps) {
           <button
             type="button"
             role="switch"
+            aria-label="Discreet Mode"
             aria-checked={prefs.discreetMode}
             onClick={() =>
               togglePref(
@@ -643,11 +685,15 @@ export function PrivacySettingsPanel({ onLockNow }: PrivacySettingsPanelProps) {
             </p>
             <p className="text-[11px] leading-relaxed text-ink-muted">
               Blocks external YouTube thumbnails, video embeds, remote model downloads, jsDelivr WebGPU runtime imports, and local AI server calls.
+              {prefs.strictOffline
+                ? ' Turning this off also leaves Private mode (Balanced applies).'
+                : ' Turning this on also switches the privacy mode to Private.'}
             </p>
           </div>
           <button
             type="button"
             role="switch"
+            aria-label="Strict Offline Shield"
             aria-checked={prefs.strictOffline}
             onClick={() =>
               togglePref(
@@ -683,11 +729,13 @@ export function PrivacySettingsPanel({ onLockNow }: PrivacySettingsPanelProps) {
               )}
             </h3>
             <p className="mt-0.5 text-[11px] text-ink-muted">
-              {lockedEnabled
-                ? vaultEncrypted
-                  ? 'Active — encrypts workspace data, chats, notes, AI config, and saved monthly files at rest in your browser. Syncs locks across open tabs and escalating cooldown after repeated wrong tries. A longer passcode matters: cooldown cannot stop offline guessing against a copied vault.'
-                  : 'Active — locks your whole app on reload, idle timer, or tab switch. Unlock once to upgrade automatically to AES-256-GCM vault encryption.'
-                : 'Require a local passcode and encrypt workspace data, chats, notes, AI config, and saved monthly files at rest with AES-256-GCM.'}
+              {!cryptoOk
+                ? 'Unavailable in this browser context — Web Crypto is required for the passcode lock and encrypted vault, so no passcode can be set here.'
+                : lockedEnabled
+                  ? vaultEncrypted
+                    ? 'Active — encrypts workspace data, chats, notes, AI config, and saved monthly files at rest in your browser. Syncs locks across open tabs and escalating cooldown after repeated wrong tries. A longer passcode matters: cooldown cannot stop offline guessing against a copied vault.'
+                    : 'Active — locks your whole app on reload, idle timer, or tab switch. Unlock once to upgrade automatically to AES-256-GCM vault encryption.'
+                  : 'Require a local passcode and encrypt workspace data, chats, notes, AI config, and saved monthly files at rest with AES-256-GCM.'}
             </p>
           </div>
 
@@ -830,8 +878,13 @@ export function PrivacySettingsPanel({ onLockNow }: PrivacySettingsPanelProps) {
             <div className="flex items-center gap-2">
               <button
                 type="submit"
-                disabled={saving}
-                className="pr-pill flex-1 min-h-[36px] bg-primary px-3.5 py-2 text-xs font-semibold text-primary-ink hover:bg-primary-hover disabled:opacity-60 cursor-pointer"
+                disabled={
+                  saving ||
+                  newPin.trim().length < 8 ||
+                  confirmPin.trim().length < 8 ||
+                  (lockedEnabled && !currentPin)
+                }
+                className="pr-pill flex-1 min-h-[36px] bg-primary px-3.5 py-2 text-xs font-semibold text-primary-ink hover:bg-primary-hover disabled:opacity-60 disabled:cursor-not-allowed cursor-pointer"
               >
                 {saving ? 'Saving…' : 'Save'}
               </button>
@@ -869,7 +922,8 @@ export function PrivacySettingsPanel({ onLockNow }: PrivacySettingsPanelProps) {
             <div className="flex items-center gap-2">
               <button
                 type="submit"
-                className="pr-pill min-h-[36px] bg-alert px-4 py-2 text-xs font-semibold text-white cursor-pointer"
+                disabled={!removeCurrentPin}
+                className="pr-pill min-h-[36px] bg-alert px-4 py-2 text-xs font-semibold text-white disabled:opacity-60 disabled:cursor-not-allowed cursor-pointer"
               >
                 Turn Off Lock
               </button>
@@ -904,6 +958,9 @@ export function PrivacySettingsPanel({ onLockNow }: PrivacySettingsPanelProps) {
             </h3>
             <p className="mt-0.5 text-[11px] text-ink-muted">
               Inspect exactly what lives in your browser and clear any category individually.
+              {keyMode === 'session'
+                ? ' Your session-only API key is counted under AI config for size, but it lives in page memory only — it is not written to browser storage and is lost on reload.'
+                : ''}
             </p>
           </div>
           <span className="font-mono text-[11px] font-medium text-ink-muted tabular-nums">
@@ -950,6 +1007,16 @@ export function PrivacySettingsPanel({ onLockNow }: PrivacySettingsPanelProps) {
       </div>
 
       {/* Password-Protected Full Workspace Backup */}
+      {!cryptoOk && (
+        <div className="space-y-1 border-t border-line/60 pt-5">
+          <h3 className="text-xs font-semibold text-ink">Protected Full Backup</h3>
+          <p className="text-[11px] leading-relaxed text-ink-muted">
+            Unavailable in this browser context — Web Crypto is required to encrypt or unlock a
+            protected backup, so export and restore are disabled here rather than falling back to
+            a plain file.
+          </p>
+        </div>
+      )}
       {cryptoOk && (
         <div className="space-y-3 border-t border-line/60 pt-5">
           <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
@@ -958,7 +1025,8 @@ export function PrivacySettingsPanel({ onLockNow }: PrivacySettingsPanelProps) {
                 Protected Full Backup
               </h3>
               <p className="mt-0.5 text-[11px] text-ink-muted">
-                Export or restore your entire workspace as one password-protected file stored only where you save it.
+                Export or restore your workspace plan and logs as one password-protected file stored only where you save it.
+                It does not include Assistant chats, notebook notes, monthly files, Linked AI settings/proposals, your passcode, or API keys — those stay on this device unless you clear or move them separately.
               </p>
               <p className={`mt-1.5 text-[11px] font-medium ${backupStatus.due ? 'text-alert' : 'text-ink-secondary'}`}>
                 {backupStatus.message}
@@ -1039,8 +1107,13 @@ export function PrivacySettingsPanel({ onLockNow }: PrivacySettingsPanelProps) {
               <div className="flex items-center gap-2">
                 <button
                   type="submit"
-                  disabled={backupBusy}
-                  className="pr-pill min-h-[36px] bg-primary px-4 py-2 text-xs font-semibold text-primary-ink hover:bg-primary-hover disabled:opacity-60 cursor-pointer"
+                  disabled={backupBusy || backupPassphrase.trim().length < 10}
+                  title={
+                    backupPassphrase.trim().length < 10
+                      ? 'Enter a backup passphrase of at least 10 characters'
+                      : undefined
+                  }
+                  className="pr-pill min-h-[36px] bg-primary px-4 py-2 text-xs font-semibold text-primary-ink hover:bg-primary-hover disabled:opacity-60 disabled:cursor-not-allowed cursor-pointer"
                 >
                   {backupBusy ? 'Protecting…' : 'Download'}
                 </button>
@@ -1083,8 +1156,9 @@ export function PrivacySettingsPanel({ onLockNow }: PrivacySettingsPanelProps) {
               <div className="flex items-center gap-2">
                 <button
                   type="submit"
-                  disabled={backupBusy}
-                  className="pr-pill min-h-[36px] bg-primary px-4 py-2 text-xs font-semibold text-primary-ink hover:bg-primary-hover disabled:opacity-60 cursor-pointer"
+                  disabled={backupBusy || !restorePassphrase}
+                  title={!restorePassphrase ? 'Enter the backup passphrase to unlock it' : undefined}
+                  className="pr-pill min-h-[36px] bg-primary px-4 py-2 text-xs font-semibold text-primary-ink hover:bg-primary-hover disabled:opacity-60 disabled:cursor-not-allowed cursor-pointer"
                 >
                   {backupBusy ? 'Unlocking…' : 'Unlock & Preview'}
                 </button>
@@ -1193,7 +1267,9 @@ export function PrivacySettingsPanel({ onLockNow }: PrivacySettingsPanelProps) {
         description={
           pendingClearBucket?.id === 'workspace'
             ? 'This resets your schedule, chapters, tests, habits, and settings to clean defaults. Other items like saved chats or monthly files remain untouched.'
-            : `This removes ${pendingClearBucket?.label?.toLowerCase() || 'this category'} from this browser only.`
+            : pendingClearBucket?.id === 'config'
+              ? 'This removes preferences and AI engine config from this browser, including any saved Gemini API key. Workspace data, chats, and notes remain untouched.'
+              : `This removes ${pendingClearBucket?.label?.toLowerCase() || 'this category'} from this browser only.`
         }
         confirmLabel={pendingClearBucket?.id === 'workspace' ? 'Reset Workspace' : 'Clear Data'}
         onConfirm={() => {

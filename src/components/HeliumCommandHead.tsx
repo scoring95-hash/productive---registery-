@@ -38,6 +38,7 @@ import {
   vaultGetItem,
   vaultSetItem,
 } from '../utils/privacyCrypto';
+import { updateAiThreadActionStatuses } from '../utils/aiChatStorage';
 
 const AUTO_APPLY_KEY = 'productive_registry_helium_auto_apply_v1';
 
@@ -100,6 +101,10 @@ export function HeliumCommandHead({
 
   const inputRef = useRef<HTMLInputElement | null>(null);
   const recRef = useRef<SpeechRecognitionInstance | null>(null);
+  // Generation token: a superseded/unmounted run must not set results or
+  // auto-apply actions after the user has moved on.
+  const generationRef = useRef(0);
+  const busyRef = useRef(false);
   const ttsSupported = useMemo(() => isSpeechSynthesisSupported(), []);
 
   useEffect(() => {
@@ -122,6 +127,8 @@ export function HeliumCommandHead({
       window.removeEventListener('pr-gemini-config-updated', sync);
       window.removeEventListener('pr-privacy-prefs-updated', sync);
       window.removeEventListener('pr-focus-helium-head', focusBar);
+      generationRef.current += 1;
+      busyRef.current = false;
       stopLocalSpeech();
       try {
         recRef.current?.stop();
@@ -154,7 +161,9 @@ export function HeliumCommandHead({
   const runPrompt = useCallback(
     async (rawText: string, forceMode?: HeliumCommandMode) => {
       const text = rawText.trim();
-      if (!text && !forceMode) return;
+      if ((!text && !forceMode) || busyRef.current) return;
+      busyRef.current = true;
+      const generation = ++generationRef.current;
       setBusy(true);
       stopLocalSpeech();
       setSpeaking(false);
@@ -165,6 +174,7 @@ export function HeliumCommandHead({
           selectedDate,
           forceMode,
         });
+        if (generationRef.current !== generation) return;
         setResult(res);
         setActionsState(res.actions);
 
@@ -172,6 +182,9 @@ export function HeliumCommandHead({
           const batchRes = applyProposedActionsBatch(res.actions, { autoApply: true });
           if (batchRes.appliedIds.length > 0) {
             const appliedSet = new Set(batchRes.appliedIds);
+            updateAiThreadActionStatuses(
+              Object.fromEntries(batchRes.appliedIds.map((id) => [id, 'applied' as const]))
+            );
             setActionsState((prev) =>
               prev.map((a) => (appliedSet.has(a.id) ? { ...a, status: 'applied' } : a))
             );
@@ -186,7 +199,10 @@ export function HeliumCommandHead({
           });
         }
       } finally {
-        setBusy(false);
+        if (generationRef.current === generation) {
+          busyRef.current = false;
+          setBusy(false);
+        }
       }
     },
     [state, selectedDate, autoApply, autoSpeak, ttsSupported, applyProposedActionsBatch]
@@ -245,6 +261,7 @@ export function HeliumCommandHead({
   const handleApplyOne = (act: AiProposedAction) => {
     const outcome = applyProposedAction(act);
     if (outcome.ok) {
+      updateAiThreadActionStatuses({ [act.id]: 'applied' });
       setActionsState((prev) =>
         prev.map((a) => (a.id === act.id ? { ...a, status: 'applied' } : a))
       );
@@ -257,6 +274,9 @@ export function HeliumCommandHead({
     const outcome = applyProposedActionsBatch(pending);
     if (outcome.appliedIds.length > 0) {
       const appliedSet = new Set(outcome.appliedIds);
+      updateAiThreadActionStatuses(
+        Object.fromEntries(outcome.appliedIds.map((id) => [id, 'applied' as const]))
+      );
       setActionsState((prev) =>
         prev.map((a) => (appliedSet.has(a.id) ? { ...a, status: 'applied' } : a))
       );
@@ -615,13 +635,14 @@ export function HeliumCommandHead({
                             </button>
                             <button
                               type="button"
-                              onClick={() =>
+                              onClick={() => {
+                                updateAiThreadActionStatuses({ [act.id]: 'dismissed' });
                                 setActionsState((prev) =>
                                   prev.map((a) =>
                                     a.id === act.id ? { ...a, status: 'dismissed' } : a
                                   )
-                                )
-                              }
+                                );
+                              }}
                               className="pr-pill inline-flex min-h-[44px] items-center px-3 py-1 text-xs font-medium text-white/75 hover:bg-white/15 hover:text-white cursor-pointer"
                             >
                               Skip

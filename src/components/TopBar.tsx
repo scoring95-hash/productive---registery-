@@ -121,9 +121,9 @@ export function SidebarNav() {
   return (
     <aside
       aria-label="Workspace navigation"
-      className="hidden lg:flex lg:w-[248px] lg:shrink-0 lg:flex-col lg:justify-between sticky top-0 h-dvh border-r border-line/75 bg-surface/95 px-5 py-7 backdrop-blur-xl"
+      className="pr-sidebar hidden lg:flex lg:w-[248px] lg:shrink-0 lg:flex-col lg:justify-between gap-5 sticky top-0 h-dvh overflow-y-auto overscroll-contain pr-scroll-subtle border-r border-line/75 bg-surface/95 px-5 py-7 backdrop-blur-xl"
     >
-      <div className="space-y-8">
+      <div className="pr-sidebar-top shrink-0 space-y-8">
         {/* Bespoke Monogram & Minimal Wordmark */}
         <button
           type="button"
@@ -193,7 +193,7 @@ export function SidebarNav() {
         </div>
       </div>
 
-      <div className="space-y-5">
+      <div className="pr-sidebar-bottom shrink-0 space-y-5">
         {/* Quiet Focus Strip when idle; elevated lacquered Hero Card only while timer runs */}
         {timer ? (
           <div className="pr-hero-card p-4 text-center space-y-2.5">
@@ -501,29 +501,29 @@ export function TopBar(_props: { onOpenQuickAi?: () => void }) {
     <>
       <header className="hud-header pr-safe-top sticky top-0 z-30 border-b border-line/65 lg:static lg:border-b lg:border-line/55">
         {/* Desktop: calm architectural top bar */}
-        <div className="hidden lg:flex h-[68px] max-w-[1360px] mx-auto items-center justify-between gap-6 px-11">
-          <div className="flex min-w-0 items-baseline gap-2.5">
+        <div className="hidden lg:flex h-[68px] max-w-[1360px] mx-auto items-center justify-between gap-4 px-6 min-[1180px]:gap-6 min-[1180px]:px-11">
+          <div className="flex min-w-0 flex-1 items-baseline gap-2.5">
             <span className="pr-heading truncate text-[17px] font-semibold text-ink">
               {activeLabel}
             </span>
             {ws.profileTag && (
-              <span className="truncate text-xs text-ink-muted">
+              <span className="hidden min-w-0 truncate text-xs text-ink-muted min-[1180px]:block">
                 · {ws.profileTag}
               </span>
             )}
           </div>
 
-          <div className="flex items-center gap-2.5 shrink-0">
+          <div className="flex min-w-0 items-center gap-2.5 shrink-0">
             {timer && (
-              <div className="pr-pill inline-flex items-center gap-1.5 border border-line bg-surface px-3.5 py-1.5 text-xs font-mono text-ink shadow-xs">
+              <div className="pr-pill inline-flex min-w-0 max-w-[240px] items-center gap-1.5 border border-line bg-surface px-3.5 py-1.5 text-xs font-mono text-ink shadow-xs min-[1440px]:max-w-[300px]">
                 <button
                   type="button"
                   onClick={() => openFocusMode()}
                   aria-label="Open Focus Mode for the active timer"
-                  className="inline-flex items-center gap-1.5 tabular-nums font-semibold cursor-pointer hover:underline"
+                  className="inline-flex min-w-0 items-center gap-1.5 tabular-nums font-semibold cursor-pointer hover:underline"
                 >
-                  <span className="font-sans font-medium text-ink-muted">{timerSlotTitle}</span>
-                  <span>{formatSecondsTimer(timerElapsedSec)}</span>
+                  <span className="min-w-0 truncate font-sans font-medium text-ink-muted" title={timerSlotTitle}>{timerSlotTitle}</span>
+                  <span className="shrink-0">{formatSecondsTimer(timerElapsedSec)}</span>
                 </button>
                 <button
                   type="button"
@@ -545,11 +545,13 @@ export function TopBar(_props: { onOpenQuickAi?: () => void }) {
               onClick={() => window.dispatchEvent(new Event('pr-open-command-palette'))}
               aria-label="Open command palette"
               title="Search commands or ask AI (⌘K)"
-              className="pr-pill inline-flex h-9 items-center gap-2 border border-line/80 bg-surface/80 px-3 text-xs text-ink-muted transition-colors hover:border-line-strong hover:text-ink cursor-pointer"
+              className="pr-pill inline-flex h-9 shrink-0 items-center gap-2 border border-line/80 bg-surface/80 px-3 text-xs text-ink-muted transition-colors hover:border-line-strong hover:text-ink cursor-pointer"
             >
               <Search className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-              <span className="hidden xl:inline whitespace-nowrap">Search or ask…</span>
-              <span className="font-mono text-[10px] opacity-80">⌘K</span>
+              {/* Full label only once the bar (minus the 248px sidebar) can
+                  hold it beside a running timer without clipping. */}
+              <span className="hidden whitespace-nowrap min-[1440px]:inline">Search or ask…</span>
+              <span className="shrink-0 font-mono text-[10px] opacity-80">⌘K</span>
             </button>
 
             <button

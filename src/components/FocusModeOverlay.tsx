@@ -113,6 +113,7 @@ export function FocusModeOverlay() {
   const remainingSec = Math.max(0, targetSec - towardTargetSec);
   const twoMinutePct = Math.min(100, Math.round((sessionSec / 120) * 100));
   const twoMinuteDone = sessionSec >= 120;
+  const twoMinuteRemainingSec = Math.max(0, 120 - sessionSec);
   const blockTitle = block?.title || 'Focus session';
   const blockShort = blockTitle.split('·')[0]?.trim() || blockTitle;
   const subject = log?.subject || block?.peosLabel || 'Focus';
@@ -153,9 +154,9 @@ export function FocusModeOverlay() {
         role="dialog"
         aria-modal="true"
         aria-label={`Focus mode: ${blockShort}`}
-        className="pr-focus-shell"
+        className="pr-focus-shell h-[100dvh] max-h-[100dvh] overflow-hidden"
       >
-        <header className="pr-focus-topbar">
+        <header className="pr-focus-topbar shrink-0">
           <p className="pr-focus-eyebrow">
             <Feather className="h-3.5 w-3.5" aria-hidden="true" />
             {focusModeKind === 'two-minute' ? '2-minute start' : 'Focus mode'}
@@ -172,12 +173,12 @@ export function FocusModeOverlay() {
           </button>
         </header>
 
-        <main className="pr-focus-main">
+        <main className="pr-focus-main min-h-0 flex-1 overflow-y-auto overscroll-contain pr-scroll-subtle [margin-block:0_!important] [margin-inline:auto_!important] [padding-block:clamp(0.75rem,3dvh,2.5rem)_!important] [&>*]:shrink-0">
           <p className="pr-focus-subject">
             {subject}
             {subtitle ? ` · ${subtitle}` : ''}
           </p>
-          <h2 className="pr-focus-title">{blockTitle}</h2>
+          <h2 className="pr-focus-title [font-size:clamp(1.625rem,min(6vw,7dvh),3.375rem)_!important]">{blockTitle}</h2>
           <p className="pr-focus-copy">
             {running
               ? 'Just this block. Everything else can wait outside.'
@@ -187,9 +188,13 @@ export function FocusModeOverlay() {
           </p>
 
           <div
-            className="pr-focus-clock"
+            className="pr-focus-clock [font-size:clamp(3rem,min(16vw,15dvh),7rem)_!important] [margin-top:clamp(0.75rem,3dvh,2rem)_!important]"
             role="timer"
-            aria-label={`${formatSecondsTimer(sessionSec)} in this focus session`}
+            aria-label={
+              focusModeKind === 'two-minute'
+                ? `${formatSecondsTimer(sessionSec)} elapsed, ${formatSecondsTimer(twoMinuteRemainingSec)} left of the 2 minute target`
+                : `${formatSecondsTimer(sessionSec)} in this focus session`
+            }
           >
             {formatSecondsTimer(sessionSec)}
           </div>
@@ -197,6 +202,22 @@ export function FocusModeOverlay() {
             {running ? 'Focusing now' : timer ? 'Session paused' : 'Ready when you are'}
             {timerDate !== selectedDate ? ` · ${timerDate}` : ''}
           </p>
+
+          {focusModeKind === 'two-minute' && (
+            <p
+              className="mt-3 inline-flex flex-wrap items-center justify-center gap-x-2 gap-y-1 rounded-full border border-[color-mix(in_oklab,var(--hero-card-accent)_45%,transparent)] bg-[color-mix(in_oklab,var(--hero-card-ink)_10%,transparent)] px-4 py-2 text-sm font-semibold tabular-nums"
+              aria-live="polite"
+            >
+              <Timer className="h-4 w-4 shrink-0" aria-hidden="true" />
+              <span>Target 02:00</span>
+              <span aria-hidden="true">·</span>
+              <span>
+                {twoMinuteDone
+                  ? 'Target reached'
+                  : `${formatSecondsTimer(twoMinuteRemainingSec)} left`}
+              </span>
+            </p>
+          )}
 
           {focusModeKind === 'two-minute' && (
             <section
@@ -265,7 +286,15 @@ export function FocusModeOverlay() {
             </p>
           </section>
 
-          <div className="pr-focus-actions">
+          <p className="pr-focus-footnote">
+            Minimizing does not stop the timer. Finish &amp; log saves this session to the block.
+          </p>
+        </main>
+
+        {/* Actions live outside the scrolling region so they are always
+            reachable, even in short/landscape viewports. */}
+        <footer className="mx-auto w-full max-w-[680px] shrink-0 pb-[max(0.25rem,env(safe-area-inset-bottom))] pt-3">
+          <div className="pr-focus-actions [margin-top:0_!important]">
             {running ? (
               <button
                 type="button"
@@ -283,7 +312,11 @@ export function FocusModeOverlay() {
                 className="pr-focus-button pr-focus-button-primary"
               >
                 <Play className="h-5 w-5" aria-hidden="true" />
-                {timer ? 'Resume focus' : 'Start focus'}
+                {timer
+                  ? 'Resume focus'
+                  : focusModeKind === 'two-minute'
+                    ? 'Start 2-minute focus'
+                    : 'Start focus'}
               </button>
             )}
 
@@ -302,11 +335,7 @@ export function FocusModeOverlay() {
               Add a note
             </button>
           </div>
-
-          <p className="pr-focus-footnote">
-            Minimizing does not stop the timer. Finish &amp; log saves this session to the block.
-          </p>
-        </main>
+        </footer>
       </div>
     </div>
   );
