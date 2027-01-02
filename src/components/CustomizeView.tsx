@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowDown,
   ArrowUp,
@@ -52,8 +52,15 @@ import { BudgetBar24h } from './BudgetBar24h';
 import { ConfirmDialog } from './ConfirmDialog';
 import { NumberInput } from './NumberInput';
 import { PlanMetaBudgetPanel } from './PlanMetaBudgetPanel';
-import { MonthlyFilesPanel } from './MonthlyFilesPanel';
-import { PrivacySettingsPanel } from './PrivacySettingsPanel';
+
+const MonthlyFilesPanel = lazy(() =>
+  import('./MonthlyFilesPanel').then((m) => ({ default: m.MonthlyFilesPanel }))
+);
+const PrivacySettingsPanel = lazy(() =>
+  import('./PrivacySettingsPanel').then((m) => ({
+    default: m.PrivacySettingsPanel,
+  }))
+);
 
 type CustomizeSection =
   | 'all'
@@ -1768,13 +1775,27 @@ export function CustomizeView() {
       )}
 
       {/* 5b. Private Monthly Files Vault */}
-      {show('files') && <MonthlyFilesPanel />}
+      {show('files') && (
+        <Suspense
+          fallback={
+            <div aria-busy="true" className="pr-panel h-44 animate-pulse bg-surface-muted/50" />
+          }
+        >
+          <MonthlyFilesPanel />
+        </Suspense>
+      )}
 
       {/* 5c. Privacy & Security */}
       {show('privacy') && (
-        <PrivacySettingsPanel
-          onLockNow={() => window.dispatchEvent(new Event('pr-lock-now'))}
-        />
+        <Suspense
+          fallback={
+            <div aria-busy="true" className="pr-panel h-44 animate-pulse bg-surface-muted/50" />
+          }
+        >
+          <PrivacySettingsPanel
+            onLockNow={() => window.dispatchEvent(new Event('pr-lock-now'))}
+          />
+        </Suspense>
       )}
 
       {/* 6. Roadmap Items, Milestones, Countdown Dates & Backups */}

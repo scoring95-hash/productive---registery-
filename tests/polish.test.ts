@@ -12,6 +12,12 @@ import {
 import { getNextBestAction, rankNextActions } from '../src/utils/nextAction';
 import { buildWeeklyReview, weekStartKey } from '../src/utils/weeklyReview';
 import { getBackupStatus, validateBackupCandidate } from '../src/utils/backup';
+import {
+  getAssistantBrief,
+  getComebackSummary,
+  getRewardSummary,
+  parseVoiceQuickLog,
+} from '../src/utils/momentum';
 import { daysBetween, getWeekDateKeys, normalizeState, shiftDateKey } from '../src/utils/storage';
 import { guardAiAction, isAutoApplySafe } from '../src/utils/aiActionGuard';
 import { stripDangerousKeys } from '../src/utils/privacyCrypto';
@@ -346,4 +352,125 @@ test('stripDangerousKeys blocks prototype pollution and deep nesting', () => {
   let deep: Record<string, unknown> = { leaf: true };
   for (let i = 0; i < 60; i += 1) deep = { next: deep };
   assert.doesNotThrow(() => stripDangerousKeys(deep));
+});
+
+function momentumState(): StudyOSState {
+  const state = baseState();
+  state.settings.customBlocks = [
+    {
+      id: 'block1',
+      title: 'Block 1 · Deep Work',
+      subtitle: 'Main session',
+      peosLabel: 'Prepare',
+      targetHours: 2,
+      track: 'main12',
+    },
+    {
+      id: 'block2',
+      title: 'Block 2 · Practice',
+      subtitle: 'Short session',
+      peosLabel: 'Evaluate',
+      targetHours: 1,
+      track: 'main12',
+    },
+  ];
+  const makeLog = (
+    date: string,
+    block1Minutes: number,
+    block1Done: boolean
+  ): StudyOSState['dailyLogs'][string] => ({
+    date,
+    blocks: {
+      block1: {
+        completed: block1Done,
+        minutesLogged: block1Minutes,
+        subject: 'Physics',
+        note: '',
+      },
+      block2: { completed: false, minutesLogged: 0, subject: '', note: '' },
+    },
+    mvdActive: false,
+    mvdChecks: {},
+    sundayChecks: {
+      milestoneTest: false,
+      errorLogReview: false,
+      englishPe: false,
+      weeklyBuffer: false,
+    },
+    techMinutesUsed: 0,
+    pwLectures: [],
+    extraStudyMinutes: { main12: 0, bridgeOrBacklog: 0, langPe: 0 },
+  });
+  state.dailyLogs = {
+    '2026-01-01': makeLog('2026-01-01', 60, true),
+    '2026-01-05': makeLog('2026-01-05', 60, true),
+  };
+  state.habits = [{ id: 'h1', label: 'Review' }];
+  state.habitLogs = { '2026-01-05': { h1: 'done' } };
+  state.errorLog = [
+    {
+      id: 'e1',
+      date: '2026-01-01',
+      subject: 'Physics',
+      chapter: 'Optics',
+      summary: 'Sign error',
+      mistakeType: 'Careless',
+      takeaway: 'Check signs',
+      status: 'Revisit',
+      reviewDueDate: '2026-01-05',
+      reviewCount: 2,
+    },
+  ];
+  return state;
+}
+
+test('comeback summary detects a gap and picks the smallest open block', () => {
+  const summary = getComebackSummary(momentumState(), '2026-01-05');
+  assert.equal(summary.relevant, true);
+  assert.equal(summary.returnedToday, true);
+  assert.equal(summary.lastActiveDate, '2026-01-01');
+  assert.equal(summary.missedDays, 3);
+  assert.equal(summary.smallestBlock?.id, 'block2');
+  assert.ok(summary.comebackScore > 0);
+  assert.match(summary.rebalancePrompt, /preview any changes/i);
+});
+
+test('rewards derive XP, level progress, and today milestones from real work', () => {
+  const rewards = getRewardSummary(momentumState(), '2026-01-05');
+  assert.equal(rewards.todayPct, 33);
+  assert.equal(rewards.milestoneReached, 25);
+  assert.equal(rewards.nextMilestone, 50);
+  assert.equal(rewards.todayXp, 36); // 60m/10 + completed block 25 + habit 5
+  assert.ok(rewards.totalXp > rewards.todayXp);
+  assert.ok(rewards.level >= 1);
+  assert.equal(rewards.bestDayMinutes, 60);
+});
+
+test('assistant brief is time-aware and grounded in local state', () => {
+  const state = momentumState();
+  const morning = getAssistantBrief(state, '2026-01-05', 9);
+  assert.equal(morning.mode, 'morning');
+  assert.ok(morning.facts.some((fact) => fact.includes('3h target')));
+  assert.ok(morning.facts.some((fact) => fact.includes('Physics')));
+  assert.ok(morning.facts.some((fact) => fact.includes('Optics')));
+  assert.match(morning.prompt, /preview any changes/i);
+
+  const evening = getAssistantBrief(state, '2026-01-05', 19);
+  assert.equal(evening.mode, 'evening');
+  assert.ok(evening.facts.some((fact) => fact.includes('still open')));
+  assert.match(evening.prompt, /tomorrow/i);
+});
+
+test('voice quick-log parsing extracts subject, topic, and duration', () => {
+  assert.deepEqual(parseVoiceQuickLog('Physics Optics 40 minutes completed', ['Physics', 'Chemistry']), {
+    subject: 'Physics',
+    chapter: 'Optics',
+    durationMin: 40,
+  });
+  assert.deepEqual(parseVoiceQuickLog('Chemistry Thermodynamics 1.5 hours done', ['Physics', 'Chemistry']), {
+    subject: 'Chemistry',
+    chapter: 'Thermodynamics',
+    durationMin: 90,
+  });
+  assert.equal(parseVoiceQuickLog('half an hour of revision', ['Physics']).durationMin, 30);
 });

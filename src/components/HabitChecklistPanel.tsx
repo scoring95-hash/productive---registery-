@@ -1,9 +1,12 @@
-import React, { useMemo, useState } from 'react';
+import React, { Suspense, lazy, useMemo, useState } from 'react';
 import { Check, Moon, Plus, Sparkles, Trash2 } from 'lucide-react';
 import { HabitMark } from '../types/study';
 import { useStudy } from '../context/StudyContext';
 import { getWeekDateKeys } from '../utils/storage';
-import { MonthlyHabitMatrix } from './MonthlyHabitMatrix';
+
+const MonthlyHabitMatrix = lazy(() =>
+  import('./MonthlyHabitMatrix').then((m) => ({ default: m.MonthlyHabitMatrix }))
+);
 
 const STARTER_ROUTINE = [
   { label: 'Morning Focus', detail: 'First deep block' },
@@ -336,6 +339,11 @@ export function HabitChecklistPanel() {
           </div>
         </div>
       ) : viewMode === 'month' ? (
+        <Suspense
+          fallback={
+            <div aria-busy="true" className="pr-panel h-44 animate-pulse bg-surface-muted/50" />
+          }
+        >
         <MonthlyHabitMatrix
           habits={habits}
           habitLogs={habitLogs}
@@ -353,6 +361,7 @@ export function HabitChecklistPanel() {
           onAddStarterRoutine={handleLoadStarterRoutine}
           customActiveBoxes={state.planMeta?.activeHabitBoxes}
         />
+        </Suspense>
       ) : (
         <>
           {/* Mobile: Day scroller + large tappable habit rows (no horizontal table scroll) */}

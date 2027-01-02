@@ -41,6 +41,10 @@ import {
   wipeAllLocalData,
 } from '../utils/privacyCrypto';
 import { formatBytes } from '../utils/monthlyArchive';
+import { getBackupStatus, validateBackupCandidate } from '../utils/backup';
+import { STATE_VERSION } from '../data/defaults';
+import { getTodayKey } from '../utils/storage';
+import { getGeminiKeyStorageMode, hasGeminiApiKey } from '../utils/geminiHelium';
 import { ConfirmDialog } from './ConfirmDialog';
 
 interface PrivacySettingsPanelProps {
@@ -61,6 +65,8 @@ export function PrivacySettingsPanel({ onLockNow }: PrivacySettingsPanelProps) {
   const [autoLockMin, setAutoLockMinState] = useState<AutoLockMinutes>(() => getAutoLockMinutes());
   const [prefs, setPrefs] = useState<PrivacyPrefs>(() => getPrivacyPrefs());
   const [cryptoOk] = useState<boolean>(() => isWebCryptoAvailable());
+  const backupStatus = getBackupStatus(state, getTodayKey());
+  const keyMode = hasGeminiApiKey() ? getGeminiKeyStorageMode() : null;
 
   const [formOpen, setFormOpen] = useState(false);
   const [currentPin, setCurrentPin] = useState('');
@@ -78,6 +84,11 @@ export function PrivacySettingsPanel({ onLockNow }: PrivacySettingsPanelProps) {
   const [backupBusy, setBackupBusy] = useState(false);
   const [restoreEnvelope, setRestoreEnvelope] = useState<EncryptedWorkspaceBackup | null>(null);
   const [restorePassphrase, setRestorePassphrase] = useState('');
+  const [restorePreview, setRestorePreview] = useState<{
+    text: string;
+    summary: string;
+    warnings: string[];
+  } | null>(null);
   const [backupError, setBackupError] = useState<string | null>(null);
   const backupInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -237,6 +248,7 @@ export function PrivacySettingsPanel({ onLockNow }: PrivacySettingsPanelProps) {
     if (!file) return;
     setBackupError(null);
     setRestoreEnvelope(null);
+    setRestorePreview(null);
     if (file.size > MAX_IMPORT_BYTES) {
       setBackupError('Backup file is too large (maximum 10 MB).');
       return;
@@ -265,20 +277,40 @@ export function PrivacySettingsPanel({ onLockNow }: PrivacySettingsPanelProps) {
     setBackupBusy(true);
     try {
       const decrypted = await decryptWorkspaceBackup<unknown>(restoreEnvelope, restorePassphrase);
-      const result = importJsonState(JSON.stringify(decrypted));
-      if (!result.ok) {
-        setBackupError(result.error || 'Backup file could not be restored.');
+      const clean = stripDangerousKeys(decrypted);
+      const validation = validateBackupCandidate(clean, STATE_VERSION);
+      if (!validation.ok || !validation.summary) {
+        setBackupError(validation.error || 'Backup file could not be restored.');
         return;
       }
-      setRestoreEnvelope(null);
+      const sum = validation.summary;
+      setRestorePreview({
+        text: JSON.stringify(clean),
+        summary:
+          `${sum.chapters} roadmap items, ${sum.dailyLogs} daily logs, ${sum.tests} tests, ` +
+          `${sum.errorLog} review entries, ${sum.goals} goals and ${sum.scheduledTasks} scheduled tasks.`,
+        warnings: validation.warnings,
+      });
       setRestorePassphrase('');
-      void refreshInventory();
-      showToast('Protected backup restored.', 'success');
     } catch {
       setBackupError('Incorrect passphrase — could not unlock that backup.');
     } finally {
       setBackupBusy(false);
     }
+  };
+
+  const handleConfirmRestorePreview = () => {
+    if (!restorePreview) return;
+    const result = importJsonState(restorePreview.text);
+    if (!result.ok) {
+      setBackupError(result.error || 'Backup file could not be restored.');
+      return;
+    }
+    setRestoreEnvelope(null);
+    setRestorePreview(null);
+    setRestorePassphrase('');
+    void refreshInventory();
+    showToast('Protected backup restored.', 'success');
   };
 
   const handleClearBucket = async (bucket: LocalDataBucket) => {
@@ -707,6 +739,18 @@ export function PrivacySettingsPanel({ onLockNow }: PrivacySettingsPanelProps) {
               <p className="mt-0.5 text-[11px] text-ink-muted">
                 Export or restore your entire workspace as one password-protected file stored only where you save it.
               </p>
+              <p className={`mt-1.5 text-[11px] font-medium ${backupStatus.due ? 'text-alert' : 'text-ink-secondary'}`}>
+                {backupStatus.message}
+                {state.lastBackupAt
+                  ? ` Last export: ${new Date(state.lastBackupAt).toLocaleString()}.`
+                  : ' No backup export recorded yet.'}
+              </p>
+              <p className="mt-1 text-[11px] text-ink-muted">
+                Workspace data stays in this browser unless you export it or send a prompt to the Personal Assistant.
+                {keyMode
+                  ? ` Your API key is kept ${keyMode === 'persistent' ? 'in the encrypted browser vault' : 'for this browser session only'} and is never included in backups.`
+                  : ' No browser API key is saved, and backups never include API keys.'}
+              </p>
             </div>
             <div className="flex flex-wrap items-center gap-2">
               <button
@@ -714,6 +758,7 @@ export function PrivacySettingsPanel({ onLockNow }: PrivacySettingsPanelProps) {
                 onClick={() => {
                   setBackupError(null);
                   setRestoreEnvelope(null);
+                  setRestorePreview(null);
                   setBackupOpen((v) => !v);
                 }}
                 className="pr-pill inline-flex min-h-[36px] items-center gap-1.5 border border-line bg-surface px-3.5 py-1.5 text-xs font-medium text-ink hover:border-line-strong hover:bg-surface-muted cursor-pointer"
@@ -726,6 +771,7 @@ export function PrivacySettingsPanel({ onLockNow }: PrivacySettingsPanelProps) {
                 onClick={() => {
                   setBackupError(null);
                   setBackupOpen(false);
+                  setRestorePreview(null);
                   backupInputRef.current?.click();
                 }}
                 className="pr-pill inline-flex min-h-[36px] items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-ink-secondary hover:bg-surface-muted hover:text-ink cursor-pointer"
@@ -785,14 +831,17 @@ export function PrivacySettingsPanel({ onLockNow }: PrivacySettingsPanelProps) {
             </form>
           )}
 
-          {restoreEnvelope && (
+          {restoreEnvelope && !restorePreview && (
             <form
               onSubmit={handleUnlockAndRestoreBackup}
               className="flex flex-col gap-2.5 rounded-2xl bg-surface-muted/45 p-4 sm:flex-row sm:items-end"
             >
               <div className="flex-1 space-y-1">
                 <label className="text-[11px] font-medium text-ink-secondary">
-                  Enter passphrase to unlock and restore this backup
+                  Enter passphrase to unlock and preview this backup
+                  {restoreEnvelope.savedAt
+                    ? ` (saved ${new Date(restoreEnvelope.savedAt).toLocaleString()})`
+                    : ''}
                 </label>
                 <input
                   type="password"
@@ -810,7 +859,7 @@ export function PrivacySettingsPanel({ onLockNow }: PrivacySettingsPanelProps) {
                   disabled={backupBusy}
                   className="pr-pill min-h-[36px] bg-primary px-4 py-2 text-xs font-semibold text-primary-ink hover:bg-primary-hover disabled:opacity-60 cursor-pointer"
                 >
-                  {backupBusy ? 'Restoring…' : 'Unlock & Restore'}
+                  {backupBusy ? 'Unlocking…' : 'Unlock & Preview'}
                 </button>
                 <button
                   type="button"
@@ -824,6 +873,43 @@ export function PrivacySettingsPanel({ onLockNow }: PrivacySettingsPanelProps) {
                 </button>
               </div>
             </form>
+          )}
+
+          {restorePreview && (
+            <div className="space-y-3 rounded-2xl border border-primary/25 bg-primary-soft/35 p-4">
+              <div>
+                <p className="text-xs font-semibold text-ink">Restore preview</p>
+                <p className="mt-1 text-xs leading-relaxed text-ink-secondary">
+                  This backup contains {restorePreview.summary} Restoring replaces your current
+                  workspace. Export your current workspace first if you may want to return to it.
+                </p>
+                {restorePreview.warnings.map((warning) => (
+                  <p key={warning} className="mt-1 text-xs font-medium text-boards">
+                    {warning}
+                  </p>
+                ))}
+              </div>
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={handleConfirmRestorePreview}
+                  className="pr-pill min-h-[44px] bg-primary px-4 py-2 text-xs font-semibold text-primary-ink hover:bg-primary-hover cursor-pointer"
+                >
+                  Replace workspace with this backup
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setRestoreEnvelope(null);
+                    setRestorePreview(null);
+                    setRestorePassphrase('');
+                  }}
+                  className="pr-pill min-h-[44px] px-3 py-2 text-xs font-medium text-ink-muted hover:text-ink cursor-pointer"
+                >
+                  Cancel
+                </button>
+              </div>
+            </div>
           )}
 
           {backupError && (
