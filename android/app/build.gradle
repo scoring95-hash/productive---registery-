@@ -10,14 +10,30 @@ def androidxEspressoCoreVersion = rootProject.ext.androidxEspressoCoreVersion
 def keystorePropertiesFile = rootProject.file("keystore.properties")
 def keystoreProperties = new Properties()
 if (keystorePropertiesFile.exists()) {
-    keystoreProperties.load(new FileInputStream(keystorePropertiesFile))
+    keystorePropertiesFile.withInputStream { keystoreProperties.load(it) }
 }
 
-def releaseStoreFile = System.getenv("ANDROID_KEYSTORE_PATH") ?: keystoreProperties.getProperty("storeFile")
-def releaseStorePassword = System.getenv("ANDROID_KEYSTORE_PASSWORD") ?: keystoreProperties.getProperty("storePassword")
-def releaseKeyAlias = System.getenv("ANDROID_KEY_ALIAS") ?: keystoreProperties.getProperty("keyAlias")
-def releaseKeyPassword = System.getenv("ANDROID_KEY_PASSWORD") ?: keystoreProperties.getProperty("keyPassword")
-def hasReleaseSigning = releaseStoreFile && releaseStorePassword && releaseKeyAlias && releaseKeyPassword
+// Normalize missing/blank signing inputs to null. Debug CI intentionally has
+// no signing secrets, so project evaluation must not depend on non-null values.
+def signingValue = { String envName, String propertyName ->
+    def envValue = System.getenv(envName)
+    if (envValue?.trim()) {
+        return envValue
+    }
+    def propertyValue = keystoreProperties.getProperty(propertyName)
+    return propertyValue?.trim() ? propertyValue : null
+}
+
+def releaseStoreFile = signingValue("ANDROID_KEYSTORE_PATH", "storeFile")
+def releaseStorePassword = signingValue("ANDROID_KEYSTORE_PASSWORD", "storePassword")
+def releaseKeyAlias = signingValue("ANDROID_KEY_ALIAS", "keyAlias")
+def releaseKeyPassword = signingValue("ANDROID_KEY_PASSWORD", "keyPassword")
+def hasReleaseSigning = [
+    releaseStoreFile,
+    releaseStorePassword,
+    releaseKeyAlias,
+    releaseKeyPassword
+].every { it != null }
 
 android {
     namespace = "com.productiveregistry.app"
@@ -25,8 +41,11 @@ android {
     defaultConfig {
         applicationId "com.productiveregistry.app"
         minSdkVersion rootProject.ext.minSdkVersion
-        versionCode (System.getenv("ANDROID_VERSION_CODE") ?: "1").toInteger()
-        versionName System.getenv("ANDROID_VERSION_NAME") ?: "1.0"
+        // Assignment form is required here: Groovy otherwise binds the
+        // parenthesized fallback to versionCode(...) and calls toInteger()
+        // on the setter's null return, failing evaluation with "Value is null".
+        versionCode = Integer.parseInt(System.getenv("ANDROID_VERSION_CODE") ?: "1")
+        versionName = System.getenv("ANDROID_VERSION_NAME") ?: "1.0"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
@@ -36,20 +55,20 @@ android {
     }
     signingConfigs {
         if (hasReleaseSigning) {
-            release {
-                storeFile file(releaseStoreFile)
-                storePassword releaseStorePassword
-                keyAlias releaseKeyAlias
-                keyPassword releaseKeyPassword
+            create("release") {
+                storeFile = file(releaseStoreFile)
+                storePassword = releaseStorePassword
+                keyAlias = releaseKeyAlias
+                keyPassword = releaseKeyPassword
             }
         }
     }
     buildTypes {
         release {
-            minifyEnabled true
+            minifyEnabled = true
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
             if (hasReleaseSigning) {
-                signingConfig signingConfigs.release
+                signingConfig = signingConfigs.getByName("release")
             }
         }
     }

@@ -103,7 +103,7 @@ export function getActiveAiInfo(): ActiveAiInfo {
       isLocal: true,
       ready,
       statusTone: ready ? 'local' : 'warning',
-      statusHint: ready ? 'Running privately in this browser.' : 'Load an on-device model in Assistant → Engines.',
+      statusHint: ready ? 'Running privately in this browser.' : 'Load an on-device model in Assistant → Setup.',
     };
   }
 

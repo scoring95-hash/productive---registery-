@@ -1092,7 +1092,7 @@ export async function runHeliumCommand(params: {
       `- **Pace:** **${brief.paceLabel}** (${brief.paceScore}/100) — ${brief.paceReason}`,
       `- **Next move:** ${brief.nextMoves[0]?.label || 'Pick your top priority'} (${brief.nextMoves[0]?.detail || 'ready'}).`,
       providerConfig.provider === 'gemini' && !networkBlocked && geminiStatus === 'needs-key'
-        ? `_Tip: Add a free Gemini API key in **Assistant → Engines** to unlock open-ended Personal Assistant conversations on top of the built-in brain._`
+        ? `_Tip: Add a free Gemini API key in **Assistant → Setup** to unlock open-ended Personal Assistant conversations on top of the built-in brain._`
         : '',
     ]
       .filter(Boolean)

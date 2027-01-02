@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { readFileSync } from 'node:fs';
 import { buildUnifiedContextMarkdown } from '../src/components/ai/shared';
 
 const base = {
@@ -68,4 +69,12 @@ test('notebook export shows an empty notes section when notes are included', () 
   const md = buildUnifiedContextMarkdown({ ...base, localNotes: [] });
   assert.ok(md.includes('## 5. Custom Notebook Notes'));
   assert.ok(md.includes('_No custom notes in this filter yet._'));
+});
+
+test('sessions export defaults off and Private Mode export warns', () => {
+  const tab = readFileSync(new URL('../src/components/ai/NotebookLMTab.tsx', import.meta.url), 'utf8');
+  assert.match(tab, /const \[includeSessions, setIncludeSessions\] = useState\(false\)/);
+  assert.match(tab, /Private Mode is on\. This source pack will leave the app/);
+  const shared = readFileSync(new URL('../src/components/ai/shared.ts', import.meta.url), 'utf8');
+  assert.match(shared, /includeSessions = false/);
 });

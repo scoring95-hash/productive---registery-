@@ -894,7 +894,7 @@ async function callGeminiHeliumDirect(
   if (!resp.ok) {
     const msg = data.error?.message || data.message || `Personal Assistant request failed (${resp.status}).`;
     if (resp.status === 401 || resp.status === 403 || msg.includes('API_KEY_INVALID')) {
-      throw new Error('Your Gemini API key was rejected. Double-check it in Assistant → Engines.');
+      throw new Error('Your Gemini API key was rejected. Double-check it in Assistant → Setup.');
     }
     if (resp.status === 429 || msg.includes('RESOURCE_EXHAUSTED')) {
       throw new Error('Personal Assistant rate limit reached. Try again shortly or switch to Local Coach.');
@@ -918,7 +918,7 @@ async function postBackendJson<T>(
   const ct = resp.headers.get('content-type') || '';
   if (!ct.includes('application/json')) {
     throw new Error(
-      'Personal Assistant server endpoint is unavailable. Add your free personal API key in Assistant → Engines or switch to Local Coach.'
+      'Personal Assistant server endpoint is unavailable. Add your free personal API key in Assistant → Setup or switch to Local Coach.'
     );
   }
   const data = (await resp.json().catch(() => ({}))) as T & { error?: string; code?: string };

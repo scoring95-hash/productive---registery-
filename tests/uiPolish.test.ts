@@ -207,3 +207,11 @@ test('focus mode never substitutes a block for an orphaned timer or traps focus 
   assert.match(focus, /View Today to add a block/);
   assert.match(focus, /No focus block yet/);
 });
+
+test('discreet mode title cannot be unmasked by title sync', () => {
+  const ctx = read('src/context/StudyContext.tsx');
+  assert.match(ctx, /data-privacy-blur'\) === 'true'\) return;/);
+  for (const p of ['src/App.tsx','src/components/CommandPalette.tsx','src/components/FreefallQuickModal.tsx','src/components/PrivacySettingsPanel.tsx']) {
+    assert.doesNotMatch(read(p), /hover to peek|Hover any area to peek/);
+  }
+});
