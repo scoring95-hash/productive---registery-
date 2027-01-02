@@ -3132,15 +3132,412 @@ html[data-native-platform] button[aria-label*="voice" i],
 html[data-native-platform] button[aria-label*="Voice" i] { display: none !important; }
 @media (max-width:1023px){ body.pr-scrolling-down .pr-floating-actions{transform:translateY(140%);opacity:0;pointer-events:none} .pr-floating-actions{transition:transform .22s ease,opacity .22s ease} }
 
-/* Glass UI pass — premium translucent surfaces across the app */
-:root{--pr-glass-bg:color-mix(in srgb,var(--color-surface) 72%,transparent);--pr-glass-border:color-mix(in srgb,var(--color-line) 58%,rgba(255,255,255,.55));--pr-glass-shadow:0 18px 45px rgba(18,24,38,.12),inset 0 1px 0 rgba(255,255,255,.55)}
-.pr-glass,header,aside,nav,.pr-floating-actions,.pr-theme-widget,dialog,[role="dialog"]{backdrop-filter:blur(22px) saturate(1.45);-webkit-backdrop-filter:blur(22px) saturate(1.45)}
-@media (max-width:1023px){
-  body{background:radial-gradient(900px 520px at 15% -5%,color-mix(in srgb,var(--color-accent) 18%,transparent),transparent 60%),radial-gradient(800px 520px at 105% 8%,color-mix(in srgb,var(--color-primary) 16%,transparent),transparent 62%),var(--color-canvas)}
-  main section,main article{border-color:var(--pr-glass-border)}
-  .pr-floating-actions{background:var(--pr-glass-bg);border:1px solid var(--pr-glass-border);box-shadow:var(--pr-glass-shadow);border-radius:999px}
-  dialog,[role="dialog"]{background:var(--pr-glass-bg);border:1px solid var(--pr-glass-border);box-shadow:var(--pr-glass-shadow)}
-  button{transition:transform .16s ease,box-shadow .16s ease,background-color .16s ease}
-  button:active{transform:scale(.975)}
+/* ==========================================================================
+   iPhone / macOS design system pass
+   SF-like hierarchy, inset grouped glass cards, material blur, segmented
+   controls, sheets, spring-like motion. Mobile feels like iOS; desktop
+   keeps productivity density with macOS sidebar/toolbar/material language.
+   Top-left sidebar navigation is preserved; no bottom tab bar.
+   ========================================================================== */
+:root{
+  --pr-ios-font:-apple-system,BlinkMacSystemFont,"SF Pro Text","SF Pro Display","Segoe UI Variable Text","Segoe UI",system-ui,sans-serif;
+  --pr-ios-spring:cubic-bezier(.22,1.25,.36,1);
+  --pr-ios-ease:cubic-bezier(.32,.72,0,1);
+  --pr-glass-bg:color-mix(in oklab,var(--bg-surface) 76%,transparent);
+  --pr-glass-bg-strong:color-mix(in oklab,var(--bg-surface) 88%,transparent);
+  --pr-glass-bg-soft:color-mix(in oklab,var(--bg-surface) 58%,transparent);
+  --pr-glass-muted:color-mix(in oklab,var(--bg-surface-muted) 62%,transparent);
+  --pr-glass-border:color-mix(in oklab,var(--border-subtle) 58%,rgba(255,255,255,.62));
+  --pr-glass-separator:color-mix(in oklab,var(--border-subtle) 52%,transparent);
+  --pr-glass-shadow:0 18px 48px -24px rgba(18,24,38,.28),0 4px 16px -10px rgba(18,24,38,.16),inset 0 1px 0 rgba(255,255,255,.62);
+  --pr-glass-shadow-soft:0 10px 32px -22px rgba(18,24,38,.30),inset 0 1px 0 rgba(255,255,255,.55);
+  --pr-ios-radius-xl:28px; --pr-ios-radius-lg:24px; --pr-ios-radius-md:18px; --pr-ios-radius-sm:14px;
+  --pr-ios-control-height:48px;
 }
-@media (prefers-reduced-motion:reduce){button{transition:none}button:active{transform:none}}
+:root.dark{
+  --pr-glass-bg:color-mix(in oklab,var(--bg-surface) 72%,transparent);
+  --pr-glass-bg-strong:color-mix(in oklab,var(--bg-surface) 86%,transparent);
+  --pr-glass-bg-soft:color-mix(in oklab,var(--bg-surface) 54%,transparent);
+  --pr-glass-muted:color-mix(in oklab,var(--bg-surface-muted) 58%,transparent);
+  --pr-glass-border:color-mix(in oklab,var(--border-subtle) 72%,rgba(255,255,255,.14));
+  --pr-glass-shadow:0 22px 54px -26px rgba(0,0,0,.82),0 6px 20px -12px rgba(0,0,0,.62),inset 0 1px 0 rgba(255,255,255,.09);
+  --pr-glass-shadow-soft:0 14px 36px -24px rgba(0,0,0,.78),inset 0 1px 0 rgba(255,255,255,.07);
+}
+html,body,button,input,select,textarea{font-family:var(--pr-ios-font)}
+body{letter-spacing:-.006em;text-rendering:optimizeLegibility}
+.pr-heading,.pr-brand,.pr-assistant-bar-title{font-family:var(--pr-ios-font);letter-spacing:-.032em}
+.pr-heading-sm{font-family:var(--pr-ios-font);letter-spacing:-.018em}
+main h1{font-weight:760}
+main h2{letter-spacing:-.024em}
+main :where(p,li){text-wrap:pretty}
+:where(button,a,[role="button"],summary){-webkit-tap-highlight-color:transparent}
+:where(button,[role="button"]){transition:transform .18s var(--pr-ios-spring),background-color .18s ease,color .18s ease,border-color .18s ease,box-shadow .22s ease,opacity .18s ease}
+:where(button,[role="button"]):active:not(:disabled){transform:scale(.972)}
+:where(button,[role="button"]):disabled{cursor:not-allowed}
+@media (hover:hover) and (pointer:fine){
+  :where(button,[role="button"]):hover:not(:disabled){filter:brightness(1.025)}
+}
+:where(input,select,textarea){transition:border-color .18s ease,background-color .18s ease,box-shadow .22s ease}
+:where(input,select,textarea):focus{outline:none;border-color:color-mix(in oklab,var(--accent-primary) 58%,transparent)!important;box-shadow:0 0 0 4px color-mix(in oklab,var(--accent-primary) 16%,transparent),inset 0 1px 0 rgba(255,255,255,.45)!important}
+
+/* Ambient grouped background: colour lives behind glass, content stays calm. */
+body{
+  background:
+    radial-gradient(920px 560px at 8% -8%,color-mix(in oklab,var(--accent-boards) 17%,transparent),transparent 62%),
+    radial-gradient(860px 600px at 104% 2%,color-mix(in oklab,var(--accent-primary) 15%,transparent),transparent 64%),
+    radial-gradient(760px 620px at 52% 112%,color-mix(in oklab,var(--accent-recovery) 9%,transparent),transparent 66%),
+    linear-gradient(180deg,color-mix(in oklab,var(--bg-canvas) 94%,var(--bg-surface-muted)),var(--bg-canvas));
+  background-attachment:scroll;
+}
+@media (min-width:1024px) and (hover:hover) and (pointer:fine){body{background-attachment:fixed}}
+
+/* Inset grouped glass surfaces everywhere. Nested cards use lighter material
+   to avoid heavy blur stacks and preserve readability/performance. */
+.pr-panel,.pr-card,.pr-assistant-bar,.pr-empty-state,.pr-theme-widget,.hud-peos-card{
+  border:1px solid var(--pr-glass-border);
+  background:linear-gradient(155deg,color-mix(in oklab,var(--bg-surface) 84%,transparent),var(--pr-glass-bg));
+  box-shadow:var(--pr-glass-shadow-soft);
+  backdrop-filter:blur(16px) saturate(1.5);
+  -webkit-backdrop-filter:blur(16px) saturate(1.5);
+}
+.pr-panel{border-radius:var(--pr-ios-radius-lg)}
+.pr-card{border-radius:var(--pr-ios-radius-md);background:linear-gradient(155deg,color-mix(in oklab,var(--bg-surface) 72%,transparent),var(--pr-glass-bg-soft));backdrop-filter:blur(10px) saturate(1.35);-webkit-backdrop-filter:blur(10px) saturate(1.35)}
+.pr-panel .pr-card,.pr-card .pr-card{backdrop-filter:none;-webkit-backdrop-filter:none}
+.pr-control{
+  border:1px solid color-mix(in oklab,var(--border-subtle) 62%,transparent);
+  border-radius:var(--pr-ios-radius-sm);
+  background:color-mix(in oklab,var(--bg-surface-muted) 52%,var(--bg-input));
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.42);
+}
+:root.dark .pr-control{box-shadow:inset 0 1px 0 rgba(255,255,255,.05)}
+.pr-empty-state{border-style:solid;border-radius:var(--pr-ios-radius-lg);color:var(--text-secondary)}
+.pr-empty-state :where(h2,h3){color:var(--text-primary);font-size:1.0625rem;font-weight:700;letter-spacing:-.02em}
+.pr-empty-state p{max-width:34rem;font-size:.9375rem;line-height:1.55}
+
+/* iOS segmented control: quiet track, raised selected thumb. */
+.pr-segmented{
+  border:1px solid color-mix(in oklab,var(--border-subtle) 46%,transparent)!important;
+  border-radius:999px!important;
+  background:color-mix(in oklab,var(--bg-surface-muted) 66%,transparent)!important;
+  box-shadow:inset 0 1px 3px rgba(15,23,42,.08),inset 0 1px 0 rgba(255,255,255,.38)!important;
+  backdrop-filter:blur(16px) saturate(1.45);
+  -webkit-backdrop-filter:blur(16px) saturate(1.45);
+  padding:3px!important;
+  gap:2px!important;
+  scrollbar-width:none;
+}
+.pr-segmented::-webkit-scrollbar{display:none}
+.pr-segmented>button{
+  min-height:44px;border-radius:999px!important;font-weight:600;letter-spacing:-.012em;color:var(--text-secondary);
+}
+.pr-segmented>button[aria-selected="true"],
+.pr-segmented>button[aria-pressed="true"],
+.pr-segmented>button[data-active="true"]{
+  background:linear-gradient(180deg,color-mix(in oklab,var(--bg-surface) 96%,white),var(--pr-glass-bg-strong))!important;
+  color:var(--text-primary)!important;
+  box-shadow:0 3px 12px rgba(15,23,42,.14),0 1px 3px rgba(15,23,42,.12),inset 0 1px 0 rgba(255,255,255,.75)!important;
+}
+:root.dark .pr-segmented>button[aria-selected="true"],
+:root.dark .pr-segmented>button[aria-pressed="true"],
+:root.dark .pr-segmented>button[data-active="true"]{
+  background:linear-gradient(180deg,rgba(255,255,255,.16),rgba(255,255,255,.08))!important;
+  box-shadow:0 4px 14px rgba(0,0,0,.42),inset 0 1px 0 rgba(255,255,255,.14)!important;
+}
+
+/* Sheets/dialogs/command palette/toast: iOS material + grabber-friendly radii. */
+dialog.pr-dialog::backdrop,.pr-mobile-drawer-backdrop{background:rgba(8,12,20,.38)!important;backdrop-filter:blur(18px) saturate(1.25);-webkit-backdrop-filter:blur(18px) saturate(1.25)}
+.pr-ios-sheet,.pr-command-palette-panel,.pr-ios-artifact-sheet{
+  border:1px solid var(--pr-glass-border)!important;
+  background:linear-gradient(165deg,color-mix(in oklab,var(--bg-surface) 90%,transparent),var(--pr-glass-bg-strong))!important;
+  box-shadow:0 32px 80px -32px rgba(8,12,20,.48),inset 0 1px 0 rgba(255,255,255,.58)!important;
+  backdrop-filter:blur(28px) saturate(1.65);
+  -webkit-backdrop-filter:blur(28px) saturate(1.65);
+}
+.pr-modal-header,.pr-modal-actions{
+  background:color-mix(in oklab,var(--bg-surface) 78%,transparent)!important;
+  border-color:var(--pr-glass-separator)!important;
+  backdrop-filter:blur(22px) saturate(1.55);
+  -webkit-backdrop-filter:blur(22px) saturate(1.55);
+}
+.pr-ios-toast{
+  border:1px solid var(--pr-glass-border)!important;border-radius:20px!important;
+  background:var(--pr-glass-bg-strong)!important;box-shadow:var(--pr-glass-shadow)!important;
+  backdrop-filter:blur(24px) saturate(1.6);-webkit-backdrop-filter:blur(24px) saturate(1.6);
+  font-size:15px!important;line-height:1.45;
+}
+.animate-soft-in{animation:prIosSpringIn .42s var(--pr-ios-spring) both}
+@keyframes prIosSpringIn{from{opacity:0;transform:translateY(10px) scale(.992)}to{opacity:1;transform:translateY(0) scale(1)}}
+@keyframes prIosSheetIn{from{opacity:.35;transform:translateY(28px) scale(.985)}to{opacity:1;transform:translateY(0) scale(1)}}
+
+/* Assistant bar + hero/start surfaces: one clear primary action, glass tiles. */
+.pr-assistant-bar{border-radius:var(--pr-ios-radius-lg);padding:1.125rem}
+.pr-assistant-bar-icon{border-radius:14px;box-shadow:inset 0 1px 0 rgba(255,255,255,.55),0 8px 20px -12px color-mix(in oklab,var(--accent-primary) 55%,transparent)}
+.pr-assistant-bar-eyebrow{font-size:12px;letter-spacing:.035em;text-transform:none}
+.pr-assistant-bar-title{font-size:1.125rem;font-weight:720;line-height:1.25}
+.pr-assistant-bar-description{font-size:.9375rem;line-height:1.5}
+.pr-assistant-bar-trust{font-size:.8125rem}
+.pr-easy-start,.pr-hero-card{border-radius:var(--pr-ios-radius-xl);box-shadow:var(--pr-glass-shadow),inset 0 1px 0 rgba(255,255,255,.18)}
+.pr-start-tile{
+  min-height:76px;border:1px solid color-mix(in oklab,var(--hero-card-ink) 16%,transparent)!important;
+  border-radius:20px!important;background:color-mix(in oklab,var(--hero-card-ink) 11%,transparent)!important;
+  backdrop-filter:blur(16px) saturate(1.35);-webkit-backdrop-filter:blur(16px) saturate(1.35);
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.16);
+}
+.pr-start-tile-primary{background:linear-gradient(155deg,color-mix(in oklab,var(--hero-card-accent) 92%,white),var(--hero-card-accent))!important;box-shadow:0 16px 34px -18px color-mix(in oklab,var(--hero-card-accent) 72%,transparent),inset 0 1px 0 rgba(255,255,255,.65)!important}
+.pr-next-step{border-radius:var(--pr-ios-radius-xl)}
+
+/* ---------------- Mobile: iPhone language ---------------- */
+@media (max-width:1023px){
+  body{font-size:17px;line-height:1.47}
+  #main-content{padding-left:max(1.25rem,var(--pr-safe-left));padding-right:max(1.25rem,var(--pr-safe-right));padding-top:1.125rem}
+  main>div{row-gap:1.25rem}
+  main h1{font-size:34px!important;line-height:1.08!important;font-weight:780!important;letter-spacing:-.038em!important}
+  main h2{font-size:20px;line-height:1.2;font-weight:740}
+  main h2.pr-heading-sm{font-size:17px}
+  main h3{font-size:17px;line-height:1.3;font-weight:700;letter-spacing:-.018em}
+  main :where(p,li){font-size:15px;line-height:1.53}
+  main .text-sm{font-size:15px!important;line-height:1.5!important}
+  main .text-xs{font-size:13px!important;line-height:1.45!important}
+  main .text-\[11px\]{font-size:12px!important;line-height:1.42!important}
+  main .text-\[10px\]{font-size:11.5px!important}
+  main :where(label){font-size:14px;line-height:1.4}
+  .pr-panel{padding:1.125rem;border-radius:26px}
+  .pr-card{border-radius:20px}
+  .pr-panel .pr-panel,.pr-panel .pr-card{box-shadow:none}
+  :where(button:not(.pr-dense-controls button):not([data-compact-target]),[role="button"],summary,select){min-height:48px}
+  :where(input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),select,textarea){min-height:52px;border-radius:16px;padding-inline:1rem;font-size:16px!important}
+  textarea{line-height:1.55}
+  label:has(>input[type="checkbox"]),label:has(>input[type="radio"]){min-height:48px}
+  input[type="checkbox"],input[type="radio"]{width:22px;height:22px}
+
+  /* Floating iOS toolbar: menu stays top-left, brand yields to large title. */
+  .hud-header{background:transparent!important;border-bottom:0!important;box-shadow:none!important;backdrop-filter:none!important;-webkit-backdrop-filter:none!important}
+  .pr-ios-topbar{
+    min-height:58px;margin:.5rem max(.75rem,var(--pr-safe-right)) 0 max(.75rem,var(--pr-safe-left));
+    padding:.375rem .5rem!important;border:1px solid var(--pr-glass-border);border-radius:24px;
+    background:var(--pr-glass-bg)!important;box-shadow:var(--pr-glass-shadow-soft);
+    backdrop-filter:blur(24px) saturate(1.65);-webkit-backdrop-filter:blur(24px) saturate(1.65);
+  }
+  .pr-ios-topbar :where(button){border-radius:999px!important}
+  .pr-ios-topbar button[aria-label="Open navigation menu"],
+  .pr-ios-topbar button[aria-label="Search commands"]{
+    width:48px;height:48px;border:0!important;background:color-mix(in oklab,var(--bg-surface-muted) 58%,transparent)!important;box-shadow:inset 0 1px 0 rgba(255,255,255,.45);
+  }
+  .pr-mobile-brand-name{display:none!important}
+  .pr-monogram{width:34px!important;height:34px!important;border-radius:11px!important}
+  .pr-ios-topbar button[aria-label="Quick Log"]{height:48px;padding-inline:1rem;font-size:15px;border-radius:999px;box-shadow:0 10px 24px -14px color-mix(in oklab,var(--accent-primary) 70%,transparent)}
+
+  /* Drawer as an iOS sidebar sheet, still from the left. */
+  .pr-ios-drawer{
+    width:min(88dvw,348px);border-right:1px solid var(--pr-glass-border)!important;
+    border-radius:0 30px 30px 0;background:linear-gradient(165deg,color-mix(in oklab,var(--bg-surface) 90%,transparent),var(--pr-glass-bg-strong))!important;
+    box-shadow:28px 0 70px -28px rgba(8,12,20,.48),inset 0 1px 0 rgba(255,255,255,.5);
+    backdrop-filter:blur(30px) saturate(1.7);-webkit-backdrop-filter:blur(30px) saturate(1.7);
+    animation:prMobileDrawerIn .42s var(--pr-ios-spring);
+  }
+  .pr-ios-nav-list,.pr-ios-nav-utility{
+    padding:.375rem;border:1px solid var(--pr-glass-separator);border-radius:24px;
+    background:color-mix(in oklab,var(--bg-surface-muted) 42%,transparent);
+  }
+  .pr-ios-nav-list>button,.pr-ios-nav-utility>button{min-height:56px!important;border-radius:18px!important;padding-inline:.875rem!important}
+  .pr-ios-nav-list>button[aria-current="page"]{background:var(--pr-glass-bg-strong)!important;box-shadow:0 6px 20px -12px rgba(15,23,42,.35),inset 0 1px 0 rgba(255,255,255,.55)}
+  .pr-ios-nav-list svg,.pr-ios-nav-utility svg{width:21px;height:21px}
+
+  /* Dock: floating glass capsule, not a tab bar. */
+  .pr-floating-actions{
+    left:50%;right:auto;transform:translateX(-50%);bottom:calc(.75rem + var(--pr-safe-bottom));
+    width:min(calc(100dvw - 2rem),430px);justify-content:space-between;gap:.375rem;padding:.375rem;
+    border:1px solid var(--pr-glass-border);border-radius:999px;background:var(--pr-glass-bg-strong);
+    box-shadow:0 24px 54px -24px rgba(8,12,20,.48),inset 0 1px 0 rgba(255,255,255,.58);
+    backdrop-filter:blur(26px) saturate(1.7);-webkit-backdrop-filter:blur(26px) saturate(1.7);
+    transition:transform .34s var(--pr-ios-spring),opacity .22s ease;
+  }
+  body.pr-scrolling-down .pr-floating-actions{transform:translate(-50%,140%)}
+  .pr-floating-action{flex:1;min-width:0;min-height:54px;border-radius:999px;font-size:15px;font-weight:700}
+  .pr-floating-action svg{width:19px;height:19px}
+  .pr-floating-action-primary{box-shadow:0 12px 28px -16px color-mix(in oklab,var(--accent-primary) 78%,transparent),inset 0 1px 0 rgba(255,255,255,.28)}
+
+  /* Overview/Today hierarchy and calmer density. */
+  .pr-easy-start{padding:1.375rem!important}
+  .pr-easy-start h2{font-size:28px!important;line-height:1.12!important}
+  .pr-start-tile{min-height:84px;padding:1rem!important;text-align:left}
+  .pr-start-tile span{font-size:16px!important;font-weight:720}
+  .pr-start-tile small{font-size:13px!important;line-height:1.35}
+  .pr-next-step{padding:1.375rem!important}
+  .pr-next-step h2{font-size:24px!important}
+  .pr-momentum-eyebrow,.pr-easy-eyebrow{font-size:12px;padding:.45rem .75rem}
+  .hud-peos-card{border-radius:24px}
+
+  /* Assistant: large title, one segmented control, iMessage-like composer. */
+  .pr-ios-ai-hub{gap:1rem}
+  .pr-ai-hub-header{gap:.75rem!important}
+  .pr-ai-hub-header h1{font-size:34px!important}
+  .pr-ai-hub-header p{font-size:15px!important;line-height:1.45}
+  .pr-ai-hub-chips{margin-top:.75rem!important;gap:.5rem!important}
+  .pr-ai-hub-chips>button{min-height:44px!important;border-radius:999px!important;background:var(--pr-glass-bg)!important;font-size:13px!important}
+  .pr-ai-tabs{
+    top:calc(72px + var(--pr-safe-top));z-index:25;width:100%!important;border-radius:999px!important;
+    background:color-mix(in oklab,var(--bg-surface-muted) 72%,transparent)!important;
+    box-shadow:0 16px 38px -24px rgba(8,12,20,.42),inset 0 1px 0 rgba(255,255,255,.45)!important;
+  }
+  .pr-ai-tabs>button{min-height:50px!important;font-size:14px!important}
+  .pr-ai-mode-help{font-size:13px!important;line-height:1.45;padding-inline:.25rem}
+  .pr-ios-assistant-stage{
+    height:calc(100dvh - 252px - var(--pr-safe-top));max-height:calc(100dvh - 252px - var(--pr-safe-top));
+    min-height:440px!important;padding:1rem!important;border-radius:28px;
+  }
+  body.pr-keyboard-open .pr-ios-assistant-stage{height:calc(100dvh - 164px - var(--pr-safe-top));max-height:calc(100dvh - 164px - var(--pr-safe-top))}
+  .pr-assistant-workflows{gap:.625rem!important}
+  .pr-assistant-workflows>button{min-height:76px!important;border-radius:20px!important;padding:1rem!important}
+  .pr-assistant-log{padding-inline:.125rem;scroll-padding-bottom:1rem}
+  .pr-ios-message-user{border-radius:22px 22px 6px 22px!important;padding:.75rem 1rem!important;font-size:16px!important;line-height:1.5!important;box-shadow:0 10px 24px -18px color-mix(in oklab,var(--accent-primary) 70%,transparent)}
+  .pr-ios-composer{
+    margin-inline:-.25rem;padding:.625rem .25rem calc(.625rem + var(--pr-safe-bottom))!important;
+    border-top:1px solid var(--pr-glass-separator)!important;background:color-mix(in oklab,var(--bg-surface) 82%,transparent)!important;
+    backdrop-filter:blur(24px) saturate(1.6);-webkit-backdrop-filter:blur(24px) saturate(1.6);
+  }
+  .pr-ios-composer textarea{min-height:52px!important;border-radius:26px!important;padding:.8125rem 1.125rem!important;background:color-mix(in oklab,var(--bg-surface-muted) 58%,transparent)!important}
+  .pr-ios-composer button{width:52px;height:52px;border-radius:999px!important}
+  .pr-ios-artifact-sheet{border-radius:28px}
+
+  /* YouTube: player first, grouped actions, readable notes/library. */
+  .pr-ios-youtube{gap:1rem!important}
+  .pr-ios-youtube .pr-panel{padding:1.125rem!important}
+  .pr-youtube-urlbar{gap:.625rem!important}
+  .pr-youtube-urlbar input{min-height:56px;border-radius:18px!important}
+  .pr-youtube-urlbar button{min-height:56px!important;border-radius:18px!important;font-size:15px!important}
+  .pr-youtube-player{top:calc(132px + var(--pr-safe-top));border-radius:22px!important;overflow:hidden;box-shadow:0 22px 48px -26px rgba(0,0,0,.55)}
+  .pr-youtube-action-grid,.pr-youtube-note-actions{gap:.625rem!important}
+  .pr-youtube-action-grid>button,.pr-youtube-actions>button,.pr-youtube-note-actions>:where(button,a){
+    min-height:52px!important;border-radius:16px!important;font-size:14px!important;font-weight:650;
+    background:color-mix(in oklab,var(--bg-surface-muted) 58%,transparent);
+  }
+  .pr-ios-youtube textarea{min-height:180px;border-radius:20px!important;padding:1rem!important;font-size:16px!important}
+  .pr-youtube-library .pr-card{border-radius:20px;padding:.875rem!important}
+  .pr-youtube-library img{border-radius:14px!important}
+
+  /* Notebook/Setup grouped lists and controls. */
+  .pr-ios-notebook-panes{border:0!important;border-radius:999px!important;background:color-mix(in oklab,var(--bg-surface-muted) 66%,transparent)!important;padding:3px!important}
+  .pr-ios-notebook-panes>button{min-height:48px!important;border-radius:999px!important;font-size:14px!important;font-weight:650}
+  .pr-ios-notebook .pr-panel,.pr-ios-setup .pr-panel{padding:1.125rem!important}
+  .pr-ios-setup :where(button){min-height:48px;border-radius:16px}
+  .pr-ios-setup :where(input,select,textarea){min-height:52px;border-radius:16px}
+  .pr-ios-setup details.pr-panel>summary{min-height:52px;font-size:16px}
+
+  /* Sheets: bottom-attached, large radius, spring entrance. */
+  dialog.pr-ios-sheet-dialog{width:100dvw;max-width:100dvw;margin:auto 0 0}
+  .pr-ios-sheet{border-radius:30px 30px 0 0!important;animation:prIosSheetIn .44s var(--pr-ios-spring) both}
+  .pr-modal-header{padding:1rem 1.25rem!important}
+  .pr-modal-scroll{padding:1.25rem!important;scroll-padding-bottom:6rem}
+  .pr-modal-actions{gap:.625rem!important;padding:.875rem 1.25rem calc(.875rem + var(--pr-safe-bottom))!important}
+  .pr-modal-actions>button{min-height:54px!important;border-radius:17px!important;font-size:16px!important;font-weight:700}
+  .pr-ios-sheet-segmented{border-radius:999px!important}
+  .pr-command-palette{padding-top:calc(.75rem + var(--pr-safe-top))}
+  .pr-command-palette-panel{border-radius:28px!important}
+  .pr-command-palette-list>button,.pr-command-palette-list [role="option"]{min-height:56px;border-radius:18px}
+
+  /* Focus: calm full-screen material, dominant primary action. */
+  .pr-ios-focus-shell{backdrop-filter:blur(26px) saturate(1.45);-webkit-backdrop-filter:blur(26px) saturate(1.45)}
+  .pr-focus-title{font-family:var(--pr-ios-font)!important;font-weight:760;letter-spacing:-.035em}
+  .pr-focus-clock{font-family:var(--pr-ios-font)!important;font-weight:760;letter-spacing:-.055em;font-variant-numeric:tabular-nums}
+  .pr-focus-actions{gap:.625rem!important}
+  .pr-focus-button{min-height:58px!important;border-radius:19px!important;font-size:16px!important;font-weight:720;backdrop-filter:blur(18px) saturate(1.4)}
+  .pr-focus-icon-button{min-height:48px;border-radius:999px!important;backdrop-filter:blur(18px) saturate(1.4)}
+  .pr-ios-focus-footer{padding-inline:1rem}
+}
+@media (max-width:430px){
+  #main-content{padding-left:max(1rem,var(--pr-safe-left));padding-right:max(1rem,var(--pr-safe-right))}
+  .pr-panel{padding:1rem}
+  .pr-ai-tabs>button{font-size:13px!important;padding-inline:.125rem!important}
+  .pr-youtube-player{top:calc(128px + var(--pr-safe-top))}
+  .pr-floating-action{font-size:14px}
+}
+@media (max-width:359px){
+  main h1{font-size:31px!important}
+  .pr-ios-topbar{margin-inline:.5rem}
+  .pr-floating-actions{width:calc(100dvw - 1rem)}
+}
+
+/* ---------------- Desktop: macOS material, productive density ---------------- */
+@media (min-width:1024px){
+  body{font-size:15px;line-height:1.52}
+  main h1{font-size:34px!important;line-height:1.1!important;font-weight:760!important;letter-spacing:-.036em!important}
+  main h2{font-weight:720;letter-spacing:-.024em}
+  main .text-xs{font-size:12.5px!important;line-height:1.45!important}
+  main .text-\[11px\]{font-size:11.5px!important}
+  .pr-ios-main{padding-top:1.75rem}
+  .pr-panel{border-radius:24px}
+  .pr-card{border-radius:18px}
+  :where(button:not(.pr-dense-controls button):not([data-compact-target]),[role="button"],summary,select){min-height:40px}
+  :where(input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),select,textarea){min-height:44px;border-radius:13px}
+  .pr-segmented>button{min-height:38px;font-size:13px}
+
+  .hud-header{
+    background:color-mix(in oklab,var(--bg-surface) 68%,transparent)!important;
+    border-bottom:1px solid var(--pr-glass-separator)!important;
+    box-shadow:0 14px 38px -30px rgba(8,12,20,.38)!important;
+    backdrop-filter:blur(26px) saturate(1.65);-webkit-backdrop-filter:blur(26px) saturate(1.65);
+  }
+  .pr-ios-sidebar{
+    background:linear-gradient(175deg,color-mix(in oklab,var(--bg-surface) 82%,transparent),color-mix(in oklab,var(--bg-surface-muted) 58%,transparent))!important;
+    border-right:1px solid var(--pr-glass-separator)!important;
+    box-shadow:18px 0 48px -38px rgba(8,12,20,.42),inset -1px 0 0 rgba(255,255,255,.28)!important;
+    backdrop-filter:blur(28px) saturate(1.65);-webkit-backdrop-filter:blur(28px) saturate(1.65);
+  }
+  .pr-ios-sidebar nav>button,.pr-ios-sidebar :where(a,button){border-radius:13px}
+  .pr-ios-sidebar nav>button[aria-current="page"]{
+    background:var(--pr-glass-bg-strong)!important;
+    box-shadow:0 8px 24px -18px rgba(8,12,20,.42),inset 0 1px 0 rgba(255,255,255,.55);
+  }
+  .pr-theme-widget{border-radius:24px;background:var(--pr-glass-bg)}
+  .pr-ios-sheet,.pr-command-palette-panel{border-radius:26px!important}
+  dialog.pr-dialog{animation:prIosSpringIn .36s var(--pr-ios-spring) both}
+  .pr-modal-actions>button{min-height:46px;border-radius:14px;font-weight:680}
+
+  /* Desktop Assistant/YouTube: spacious grouped panels, sticky tools. */
+  .pr-ai-hub-header h1{font-size:36px!important}
+  .pr-ai-tabs{position:sticky;top:84px;z-index:25;box-shadow:0 16px 38px -28px rgba(8,12,20,.42)}
+  .pr-ai-tabs>button{min-height:42px!important;font-size:13.5px!important;padding-inline:1.125rem!important}
+  .pr-ios-assistant-stage{border-radius:28px;padding:1.5rem!important}
+  .pr-assistant-workflows>button{min-height:78px!important;border-radius:20px!important}
+  .pr-ios-message-user{border-radius:22px 22px 7px 22px!important;padding:.8125rem 1.0625rem!important;font-size:15.5px!important;line-height:1.55!important}
+  .pr-ios-composer{background:color-mix(in oklab,var(--bg-surface) 78%,transparent)!important;backdrop-filter:blur(22px) saturate(1.55);-webkit-backdrop-filter:blur(22px) saturate(1.55)}
+  .pr-ios-composer textarea{min-height:54px!important;border-radius:24px!important;padding:.875rem 1.125rem!important}
+  .pr-ios-composer button{width:52px;height:52px;border-radius:999px!important}
+  .pr-ios-youtube{gap:1.25rem!important}
+  .pr-ios-youtube .pr-panel{padding:1.375rem!important}
+  .pr-youtube-urlbar input,.pr-youtube-urlbar button{min-height:52px;border-radius:16px!important}
+  .pr-youtube-player{border-radius:22px!important;box-shadow:0 24px 54px -32px rgba(0,0,0,.55)}
+  .pr-youtube-action-grid>button,.pr-youtube-actions>button,.pr-youtube-note-actions>:where(button,a){min-height:46px!important;border-radius:15px!important;font-weight:650}
+  .pr-ios-youtube textarea{border-radius:18px!important;padding:1rem!important;line-height:1.58}
+  .pr-ios-notebook .pr-panel,.pr-ios-setup .pr-panel{padding:1.375rem!important}
+  .pr-ios-setup :where(button){border-radius:14px}
+  .pr-easy-start{padding:1.625rem!important}
+  .pr-start-tile{min-height:88px;border-radius:22px!important}
+  .pr-next-step{padding:1.625rem!important}
+}
+@media (min-width:1024px) and (hover:hover) and (pointer:fine){
+  .pr-panel,.pr-card,.pr-start-tile,.pr-assistant-workflows>button{transition:transform .28s var(--pr-ios-spring),box-shadow .28s ease,border-color .22s ease,background-color .22s ease}
+  main .pr-card:hover,main button.pr-card:hover{transform:translateY(-1px);box-shadow:0 16px 38px -28px rgba(8,12,20,.42),inset 0 1px 0 rgba(255,255,255,.55)}
+  .pr-segmented>button:hover:not([aria-selected="true"]):not([aria-pressed="true"]){background:color-mix(in oklab,var(--bg-surface) 52%,transparent)}
+}
+
+/* Accessibility / performance guardrails */
+@media (prefers-reduced-transparency:reduce){
+  .pr-panel,.pr-card,.pr-assistant-bar,.pr-empty-state,.pr-theme-widget,.hud-peos-card,.pr-ios-topbar,.pr-ios-drawer,.pr-ios-sidebar,.hud-header,.pr-floating-actions,.pr-ios-sheet,.pr-command-palette-panel,.pr-ios-toast,.pr-segmented,.pr-ai-tabs{
+    background:var(--bg-surface)!important;backdrop-filter:none!important;-webkit-backdrop-filter:none!important;
+  }
+}
+@media (prefers-reduced-motion:reduce){
+  .animate-soft-in,.pr-ios-sheet,dialog.pr-dialog,.pr-ios-drawer{animation:none!important}
+  :where(button,[role="button"],.pr-panel,.pr-card,.pr-floating-actions){transition:none!important}
+  :where(button,[role="button"]):active:not(:disabled){transform:none!important}
+  body.pr-scrolling-down .pr-floating-actions{transform:translateX(-50%)!important}
+}
+
+/* Sheet panels own their internal padding; do not inset their sticky bars. */
+.pr-ios-sheet{padding:0!important}
+@media (max-width:1023px){
+  dialog.pr-dialog>.pr-panel:not(.pr-ios-sheet){padding:1.25rem}
+  .pr-command-palette-panel{padding:0!important}
+}

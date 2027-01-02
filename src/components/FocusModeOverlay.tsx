@@ -154,7 +154,7 @@ export function FocusModeOverlay() {
         role="dialog"
         aria-modal="true"
         aria-label={`Focus mode: ${blockShort}`}
-        className="pr-focus-shell h-[100dvh] max-h-[100dvh] overflow-hidden"
+        className="pr-ios-focus-shell pr-focus-shell h-[100dvh] max-h-[100dvh] overflow-hidden"
       >
         <header className="pr-focus-topbar shrink-0">
           <p className="pr-focus-eyebrow">
@@ -293,7 +293,7 @@ export function FocusModeOverlay() {
 
         {/* Actions live outside the scrolling region so they are always
             reachable, even in short/landscape viewports. */}
-        <footer className="mx-auto w-full max-w-[680px] shrink-0 pb-[max(0.25rem,env(safe-area-inset-bottom))] pt-3">
+        <footer className="pr-ios-focus-footer mx-auto w-full max-w-[680px] shrink-0 pb-[max(0.25rem,env(safe-area-inset-bottom))] pt-3">
           <div className="pr-focus-actions [margin-top:0_!important]">
             {running ? (
               <button

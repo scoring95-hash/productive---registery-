@@ -228,7 +228,7 @@ export function QuickLogModal() {
   return (
     <dialog
       ref={dialogRef}
-      className="pr-dialog"
+      className="pr-ios-sheet-dialog pr-dialog"
       aria-label="Quick Log"
       onCancel={(e) => {
         e.preventDefault();
@@ -240,10 +240,10 @@ export function QuickLogModal() {
         }
       }}
     >
-      <div className="pr-panel pr-modal-panel animate-soft-in shadow-xl overflow-hidden">
+      <div className="pr-ios-sheet pr-panel pr-modal-panel animate-soft-in shadow-xl overflow-hidden">
         <div className="mx-auto mt-2.5 h-1.5 w-10 shrink-0 rounded-full bg-line-strong sm:hidden" aria-hidden="true" />
         <div className="pr-modal-header flex items-center justify-between gap-2 border-b border-line px-4 py-3 sm:px-5 sm:py-3.5">
-          <div className="pr-card flex items-center gap-1 bg-surface-muted p-1">
+          <div className="pr-ios-sheet-segmented pr-segmented flex items-center gap-1 bg-surface-muted p-1">
             <button
               type="button"
               onClick={() => {

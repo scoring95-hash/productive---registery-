@@ -430,7 +430,7 @@ export function DesktopAppTab({
   ];
 
   return (
-    <section className="space-y-5">
+    <section className="pr-ios-setup space-y-5">
       {/* Unified 3D 4-Engine Picker */}
       <div className="pr-panel p-4 sm:p-5 space-y-4">
         <div className="flex flex-wrap items-start justify-between gap-3">
