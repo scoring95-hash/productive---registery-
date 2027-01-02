@@ -130,8 +130,6 @@ export function DesktopAppTab({
   const [testError, setTestError] = useState<string | null>(null);
 
   const addressSpace = detectAddressSpace(baseUrl);
-  const mcpLiveUrl =
-    typeof window !== 'undefined' ? `${window.location.origin}/mcp` : '/mcp';
 
   useEffect(() => {
     void checkGeminiHeliumHealth();
@@ -218,18 +216,22 @@ export function DesktopAppTab({
     setKeyInput('');
     setShowKey(false);
     setHeliumTestResult(null);
-    setActiveProvider('gemini');
-    saveOpenJarvisConfig({ baseUrl, model: selectedModel, provider: 'gemini' });
+    // Saving a key never switches the selected engine; the user picks
+    // Personal Assistant above when they want cloud reasoning.
     const saveMessage =
       actualStorageMode === 'persistent'
         ? 'Gemini API key saved encrypted in your workspace vault.'
         : keyStorageMode === 'persistent'
           ? 'Gemini API key kept in page memory only (lost on reload). Enable the workspace lock to save it encrypted on this device.'
           : 'Gemini API key kept in page memory only (lost on reload).';
+    const engineNote =
+      activeProvider === 'gemini'
+        ? ''
+        : ' Your selected engine is unchanged — pick Personal Assistant above when you want to use this key.';
     showToast(
       heliumStatus === 'offline-shield'
-        ? `${saveMessage} Strict Offline Shield still blocks cloud calls until you turn it off.`
-        : saveMessage,
+        ? `${saveMessage} Strict Offline Shield still blocks cloud calls until you turn it off.${engineNote}`
+        : `${saveMessage}${engineNote}`,
       actualStorageMode === 'session' && keyStorageMode === 'persistent'
         ? 'warning'
         : 'success'
@@ -381,6 +383,17 @@ export function DesktopAppTab({
       : heliumStatus === 'needs-key'
         ? 'Cloud reasoning needs your API key below (or a configured server). The built-in Assistant and its local fallback still work without one.'
         : heliumMeta.detail;
+  // Truthful Setup headline: only claim Server AI is ready when it is.
+  const setupHeadline =
+    heliumStatus === 'server-ready'
+      ? 'Server AI is ready by default — no setup needed. Optionally switch to on-device AI for offline/private use, or add your own Gemini/API key.'
+      : heliumStatus === 'byok-ready'
+        ? 'Your own Gemini key is ready for cloud reasoning. Optionally switch to on-device AI for offline/private use.'
+        : heliumStatus === 'offline-shield'
+          ? 'Strict Offline Shield is on — cloud AI is paused and the Assistant answers locally. Optionally switch to on-device AI, or add your own Gemini/API key for later.'
+          : heliumStatus === 'checking'
+            ? 'Checking whether Server AI is ready — the Assistant answers locally meanwhile. Optionally switch to on-device AI for offline/private use, or add your own Gemini/API key.'
+            : 'Server AI is not configured yet and no personal key is saved — the Assistant answers locally until you add a key below. Optionally switch to on-device AI for offline/private use.';
 
   const engineCards: Array<{
     id: AiProviderId;
@@ -398,8 +411,10 @@ export function DesktopAppTab({
         heliumStatus === 'offline-shield'
           ? 'Cloud reasoning is paused by Strict Offline Shield; the local fallback stays available.'
           : heliumStatus === 'needs-key'
-            ? 'Server AI is the default. Add your own key only if you want to use your own quota.'
-            : 'Fast cloud reasoning, smart plans, YouTube & Notes analysis.',
+            ? 'No server AI or personal key yet — add a key below for cloud reasoning; the local fallback works meanwhile.'
+            : heliumStatus === 'checking'
+              ? 'Checking whether Server AI is ready; the local fallback works meanwhile.'
+              : 'Fast cloud reasoning, smart plans, YouTube & Notes analysis.',
       tone: heliumMeta.tone,
       icon: Sparkles,
     },
@@ -439,7 +454,7 @@ export function DesktopAppTab({
               Assistant Setup
             </h2>
             <p className="mt-0.5 text-xs text-ink-secondary leading-relaxed">
-              The built-in Personal Assistant is your central manager everywhere. Server AI is ready by default — no setup needed. Optionally switch to on-device AI for offline/private use, or add your own Gemini/API key.
+              The built-in Personal Assistant is your central manager everywhere. {setupHeadline}
             </p>
           </div>
           {onOpenAssistant && (
@@ -1075,60 +1090,22 @@ export function DesktopAppTab({
             </div>
           </div>
 
-          {/* Live MCP endpoint */}
-          <div className="space-y-2.5 border-t border-line pt-4">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <h3 className="font-semibold text-ink">External AI apps (MCP link)</h3>
-                <p className="text-[11px] text-ink-muted">
-                  Connect tools like Claude, Cursor, or Google AI Edge Gallery to this workspace&apos;s planning helpers.
-                </p>
-              </div>
-              <a
-                href="/.well-known/mcp.json"
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex items-center gap-1 text-[11px] text-primary hover:underline"
-              >
-                mcp.json <ExternalLink className="h-3 w-3" aria-hidden="true" />
-              </a>
-            </div>
-            <div className="flex flex-col gap-2 sm:flex-row">
-              <input
-                type="text"
-                readOnly
-                aria-label="MCP Server URL"
-                value={mcpLiveUrl}
-                className="pr-control min-h-[38px] flex-1 px-3 py-2 font-mono text-xs text-ink"
-              />
-              <button
-                type="button"
-                onClick={() =>
-                  void copyText('mcp-url', mcpLiveUrl, 'MCP URL copied.')
-                }
-                className="pr-btn-radius inline-flex min-h-[38px] items-center justify-center gap-1.5 border border-line bg-surface px-3.5 py-1.5 text-xs font-medium text-ink cursor-pointer whitespace-nowrap"
-              >
-                {copiedKey === 'mcp-url' ? (
-                  <Check className="h-3.5 w-3.5 text-recovery" aria-hidden="true" />
-                ) : (
-                  <Copy className="h-3.5 w-3.5" aria-hidden="true" />
-                )}
-                <span>{copiedKey === 'mcp-url' ? 'Copied' : 'Copy link'}</span>
-              </button>
-            </div>
-            <p className="text-[11px] text-ink-muted">
-              Optional voice companion install:{' '}
-              <button
-                type="button"
-                onClick={() =>
-                  void copyText('freefall-cmd', FREEFALL_INSTALL_CMD, 'Install command copied.')
-                }
-                className="font-mono text-primary hover:underline cursor-pointer"
-              >
-                {copiedKey === 'freefall-cmd' ? 'Copied!' : 'Copy Freefall command'}
-              </button>
-            </p>
-          </div>
+          {/* Linked AI (MCP) lives with the other privacy controls. */}
+          <p className="border-t border-line pt-4 text-[11px] text-ink-muted">
+            Linked AI (MCP) is managed separately in Customize → Privacy → Linked AI (MCP).
+          </p>
+          <p className="text-[11px] text-ink-muted">
+            Optional voice companion install:{' '}
+            <button
+              type="button"
+              onClick={() =>
+                void copyText('freefall-cmd', FREEFALL_INSTALL_CMD, 'Install command copied.')
+              }
+              className="font-mono text-primary hover:underline cursor-pointer"
+            >
+              {copiedKey === 'freefall-cmd' ? 'Copied!' : 'Copy Freefall command'}
+            </button>
+          </p>
         </div>
       </details>
     </section>

@@ -3,6 +3,9 @@ import {
   CustomBudgetTracker,
   DailyLog,
   ExecutionBlockDef,
+  HabitMark,
+  MonthNote,
+  PWLectureLog,
   StudyOSState,
   StudySettings,
   TrackCategory,
@@ -301,6 +304,221 @@ export function getOrCreateDailyLog(
   return logs[dateKey] ?? createEmptyDailyLog(dateKey);
 }
 
+/*
+ * Sanitizers for persisted/backup log data. Stored state and imported
+ * backups are untrusted shapes: a single malformed entry (a string where
+ * minutes belong, a null block, a non-array lecture list) must never reach
+ * render code, where it would crash or poison totals with NaN/Infinity.
+ * Each sanitizer merges over the empty/default shape instead of rebuilding
+ * from known fields only, so legitimate legacy/extra fields survive; only
+ * the fields render code reads are coerced to their declared types.
+ */
+
+const VALID_TRACKS: TrackCategory[] = ['main12', 'bridgeOrBacklog', 'langPe'];
+
+function pickTrack(val: unknown, fallback: TrackCategory): TrackCategory {
+  return typeof val === 'string' && VALID_TRACKS.includes(val as TrackCategory)
+    ? (val as TrackCategory)
+    : fallback;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+}
+
+/** Keys that must never be assigned into a plain object from untrusted data. */
+const UNSAFE_RECORD_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
+function isSafeRecordKey(key: string): boolean {
+  return key.length > 0 && !UNSAFE_RECORD_KEYS.has(key);
+}
+
+/** Minutes credited within a single day can never exceed the day itself. */
+const MAX_DAILY_MINUTES = 24 * 60;
+
+function sanitizeDailyMinutes(value: unknown): number {
+  return typeof value === 'number' && Number.isFinite(value)
+    ? Math.min(MAX_DAILY_MINUTES, Math.max(0, value))
+    : 0;
+}
+
+function sanitizeString(value: unknown): string {
+  return typeof value === 'string' ? value : '';
+}
+
+function sanitizeBooleanRecord(value: unknown): Record<string, boolean> {
+  const out: Record<string, boolean> = {};
+  if (!isRecord(value)) return out;
+  for (const [key, entry] of Object.entries(value)) {
+    if (isSafeRecordKey(key) && typeof entry === 'boolean') {
+      out[key] = entry;
+    }
+  }
+  return out;
+}
+
+function sanitizeBlockLog(value: unknown): BlockLog {
+  if (!isRecord(value)) return { ...EMPTY_BLOCK_LOG };
+  return {
+    ...value,
+    completed: value.completed === true,
+    minutesLogged: sanitizeDailyMinutes(value.minutesLogged),
+    subject: sanitizeString(value.subject) as BlockLog['subject'],
+    note: sanitizeString(value.note),
+  } as BlockLog;
+}
+
+function sanitizePwLectures(value: unknown): PWLectureLog[] {
+  if (!Array.isArray(value)) return [];
+  const seenIds = new Set<string>();
+  const lectures: PWLectureLog[] = [];
+  value.forEach((entry, index) => {
+    if (!isRecord(entry)) return;
+    // Keep the lecture (its minutes are real data) even when its id is
+    // missing or duplicated; synthesize a stable unique id instead.
+    let id =
+      typeof entry.id === 'string' && entry.id.trim().length > 0
+        ? entry.id
+        : `legacy-lecture-${index}`;
+    if (seenIds.has(id)) {
+      let suffix = 2;
+      while (seenIds.has(`${id}-${suffix}`)) suffix += 1;
+      id = `${id}-${suffix}`;
+    }
+    seenIds.add(id);
+    lectures.push({
+      ...entry,
+      id,
+      subject: sanitizeString(entry.subject) as PWLectureLog['subject'],
+      chapter: sanitizeString(entry.chapter),
+      topic: sanitizeString(entry.topic),
+      durationMin: sanitizeDailyMinutes(entry.durationMin),
+      track: pickTrack(entry.track, 'main12'),
+      notesRevised: entry.notesRevised === true,
+      dppSolved: entry.dppSolved === true,
+      createdAt: sanitizeString(entry.createdAt),
+    } as PWLectureLog);
+  });
+  return lectures;
+}
+
+function sanitizeDailyLog(dateKey: string, value: unknown): DailyLog {
+  const empty = createEmptyDailyLog(dateKey);
+  if (!isRecord(value)) return empty;
+
+  const blocks: Record<string, BlockLog> = { ...empty.blocks };
+  if (isRecord(value.blocks)) {
+    for (const [blockId, entry] of Object.entries(value.blocks)) {
+      if (isSafeRecordKey(blockId)) {
+        blocks[blockId] = sanitizeBlockLog(entry);
+      }
+    }
+  }
+
+  let trackerMinutes: Record<string, number> | undefined;
+  if (isRecord(value.trackerMinutes)) {
+    trackerMinutes = {};
+    for (const [trackerId, minutes] of Object.entries(value.trackerMinutes)) {
+      if (isSafeRecordKey(trackerId)) {
+        trackerMinutes[trackerId] = sanitizeDailyMinutes(minutes);
+      }
+    }
+  }
+
+  const rawExtra = isRecord(value.extraStudyMinutes) ? value.extraStudyMinutes : {};
+  const log: DailyLog = {
+    ...empty,
+    ...value,
+    // The record key is authoritative; a mismatched/malformed inner date
+    // would otherwise desync the log from the day it is filed under.
+    date: dateKey,
+    blocks,
+    mvdActive: value.mvdActive === true,
+    mvdChecks: sanitizeBooleanRecord(value.mvdChecks),
+    sundayChecks: {
+      ...empty.sundayChecks,
+      ...sanitizeBooleanRecord(value.sundayChecks),
+    },
+    techMinutesUsed: sanitizeDailyMinutes(value.techMinutesUsed),
+    pwLectures: sanitizePwLectures(value.pwLectures),
+    extraStudyMinutes: {
+      ...rawExtra,
+      main12: sanitizeDailyMinutes(rawExtra.main12),
+      bridgeOrBacklog: sanitizeDailyMinutes(rawExtra.bridgeOrBacklog),
+      langPe: sanitizeDailyMinutes(rawExtra.langPe),
+    },
+  } as DailyLog;
+  if (trackerMinutes) {
+    log.trackerMinutes = trackerMinutes;
+  } else {
+    // Absent/malformed in the source: keep it absent rather than inventing
+    // an empty record, so valid legacy logs round-trip unchanged.
+    delete log.trackerMinutes;
+  }
+  return log;
+}
+
+function sanitizeDailyLogs(value: unknown): Record<string, DailyLog> | null {
+  if (!isRecord(value)) return null;
+  const out: Record<string, DailyLog> = {};
+  for (const [dateKey, entry] of Object.entries(value)) {
+    if (isValidDateKey(dateKey)) {
+      out[dateKey] = sanitizeDailyLog(dateKey, entry);
+    }
+  }
+  return out;
+}
+
+function sanitizeHabitLogs(
+  value: unknown
+): Record<string, Record<string, HabitMark>> {
+  const out: Record<string, Record<string, HabitMark>> = {};
+  if (!isRecord(value)) return out;
+  for (const [dateKey, dayMarks] of Object.entries(value)) {
+    if (!isValidDateKey(dateKey) || !isRecord(dayMarks)) continue;
+    const marks: Record<string, HabitMark> = {};
+    for (const [habitId, mark] of Object.entries(dayMarks)) {
+      if (
+        isSafeRecordKey(habitId) &&
+        (mark === 'done' || mark === 'miss' || mark === 'rest')
+      ) {
+        marks[habitId] = mark;
+      }
+    }
+    out[dateKey] = marks;
+  }
+  return out;
+}
+
+function isValidMonthKey(monthKey: string): boolean {
+  const match = /^(\d{4})-(\d{2})$/.exec(monthKey);
+  if (!match) return false;
+  const month = Number(match[2]);
+  return month >= 1 && month <= 12;
+}
+
+function sanitizeMonthNotes(value: unknown): Record<string, MonthNote> {
+  const out: Record<string, MonthNote> = {};
+  if (!isRecord(value)) return out;
+  for (const [monthKey, entry] of Object.entries(value)) {
+    if (!isValidMonthKey(monthKey)) continue;
+    // Legacy shape: the note itself was a bare string for the month.
+    if (typeof entry === 'string') {
+      out[monthKey] = { reflection: entry };
+      continue;
+    }
+    if (!isRecord(entry)) continue;
+    const note: Record<string, unknown> = { ...entry };
+    for (const field of ['target1', 'target2', 'reflection'] as const) {
+      if (typeof note[field] !== 'string') {
+        delete note[field];
+      }
+    }
+    out[monthKey] = note as MonthNote;
+  }
+  return out;
+}
+
 export function compute24HourBudget(settings: StudySettings, isSunday: boolean) {
   const showRecovery = settings.workspace?.features?.showRecoverySlot !== false;
   const showTech = settings.workspace?.features?.showTechBudget !== false;
@@ -511,12 +729,6 @@ export function normalizeState(parsed: StudyOSState): StudyOSState {
   const resolvedAppName =
     rawName && !legacyDefaultNames.has(rawName) ? rawName : def.settings.workspace.appName;
 
-  const validTracks: TrackCategory[] = ['main12', 'bridgeOrBacklog', 'langPe'];
-  const pickTrack = (val: unknown, fallback: TrackCategory): TrackCategory =>
-    typeof val === 'string' && validTracks.includes(val as TrackCategory)
-      ? (val as TrackCategory)
-      : fallback;
-
   return {
     ...def,
     ...parsed,
@@ -724,6 +936,9 @@ export function normalizeState(parsed: StudyOSState): StudyOSState {
           isBridge: ch.classLevel === 11 ? Boolean(ch.isBridge) : false,
         }))
       : def.chapters,
+    // A wholly malformed dailyLogs (array/string/null from a bad backup)
+    // falls back to the default day rather than reaching render as-is.
+    dailyLogs: sanitizeDailyLogs(parsed.dailyLogs) ?? def.dailyLogs,
     phase3Milestones:
       Array.isArray(parsed.phase3Milestones) && parsed.phase3Milestones.length > 0
         ? parsed.phase3Milestones
@@ -816,14 +1031,8 @@ export function normalizeState(parsed: StudyOSState): StudyOSState {
             h.label.trim().length > 0
         )
       : [],
-    habitLogs:
-      parsed.habitLogs && typeof parsed.habitLogs === 'object'
-        ? parsed.habitLogs
-        : {},
-    monthNotes:
-      parsed.monthNotes && typeof parsed.monthNotes === 'object'
-        ? parsed.monthNotes
-        : {},
+    habitLogs: sanitizeHabitLogs(parsed.habitLogs),
+    monthNotes: sanitizeMonthNotes(parsed.monthNotes),
     weeklyPlans: Array.isArray(parsed.weeklyPlans)
       ? parsed.weeklyPlans.filter(
           (w) => Boolean(w) && typeof w.id === 'string' && typeof w.label === 'string'

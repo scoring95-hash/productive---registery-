@@ -7,22 +7,45 @@ import { fileURLToPath } from 'node:url';
 import { GoogleGenAI } from '@google/genai';
 import { mountMcpRoutes } from './server/mcp.mjs';
 import {
+  apiCorsMiddleware,
   concurrencyMiddleware,
   parseAllowedOrigins,
   rateLimitMiddleware,
-  sameOriginMiddleware,
+  redactSensitiveText,
 } from './server/security.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-const PORT = Number(process.env.PORT) || 3000;
+// PORT=0 asks the OS for an ephemeral port (used by HTTP tests).
+const parsedPort = Number(process.env.PORT);
+const PORT =
+  process.env.PORT !== undefined && Number.isInteger(parsedPort) && parsedPort >= 0 && parsedPort <= 65535
+    ? parsedPort
+    : 3000;
 const IS_PROD = process.env.NODE_ENV === 'production';
 // Bind safely: loopback by default for local dev, all interfaces only in
 // production (cloud hosts) or when HOST is explicitly configured.
 const HOST = process.env.HOST?.trim() || (IS_PROD ? '0.0.0.0' : '127.0.0.1');
 const TRUST_PROXY = process.env.TRUST_PROXY === '1' || process.env.TRUST_PROXY === 'true';
 const ALLOWED_ORIGINS = parseAllowedOrigins(process.env.ALLOWED_ORIGINS);
+
+/** Positive-integer env knob with a safe default and hard bounds. */
+function intEnv(name: string, fallback: number, min: number, max: number): number {
+  const value = Number(process.env[name]);
+  if (!Number.isFinite(value) || value <= 0) return fallback;
+  return Math.min(max, Math.max(min, Math.floor(value)));
+}
+
+// AI abuse budgets (all per minute, in-memory per instance). The global
+// caps protect a shared server key even when many IPs call at once;
+// expensive routes (multi-call / grounded / large-input) get a stricter
+// per-IP sublimit on top of the general per-IP limit.
+const AI_PER_IP_PER_MINUTE = intEnv('AI_PER_IP_PER_MINUTE', 30, 1, 10000);
+const AI_EXPENSIVE_PER_MINUTE = intEnv('AI_EXPENSIVE_PER_MINUTE', 6, 1, 10000);
+const AI_GLOBAL_PER_MINUTE = intEnv('AI_GLOBAL_PER_MINUTE', 120, 1, 100000);
+const AI_GLOBAL_CONCURRENCY = intEnv('AI_GLOBAL_CONCURRENCY', 12, 1, 1000);
+const AI_TIMEOUT_MS = intEnv('AI_TIMEOUT_MS', 45000, 5000, 120000);
 
 const MODEL_FAST = 'gemini-helium';
 
@@ -38,7 +61,7 @@ function getGeminiClient(): GoogleGenAI {
   }
   return new GoogleGenAI({
     apiKey,
-    httpOptions: { headers: { 'User-Agent': 'productive-registry' }, timeout: 45000 },
+    httpOptions: { headers: { 'User-Agent': 'productive-registry' }, timeout: AI_TIMEOUT_MS },
   });
 }
 
@@ -64,7 +87,10 @@ function getErrorStatus(err: unknown): number {
       if (rec.message.includes('API_KEY_INVALID')) return 401;
       if (rec.message.includes('PERMISSION_DENIED')) return 403;
       if (rec.message.includes('RESOURCE_EXHAUSTED')) return 429;
+      if (/timeout|timed out|deadline/i.test(rec.message)) return 504;
     }
+    const name = (err as { name?: unknown }).name;
+    if (name === 'TimeoutError' || name === 'AbortError') return 504;
   }
   return 500;
 }
@@ -82,19 +108,17 @@ function formatErrorMessage(err: unknown): string {
   if (raw.includes('RESOURCE_EXHAUSTED')) {
     return 'Gemini rate limit or quota reached. Try again later or use Local Coach.';
   }
+  if (getErrorStatus(err) === 504) {
+    return 'The AI took too long to answer. Please try again, or use Local Coach.';
+  }
+  if (getErrorStatus(err) === 429) {
+    return 'The AI is busy right now. Please wait a moment and try again, or use Local Coach.';
+  }
   return 'Something went wrong. Please try again, or use Local Coach.';
 }
 
 const SECRET_KEY_PATTERN =
   /api[_-]?key|access[_-]?token|refresh[_-]?token|auth[_-]?token|bearer|password|passphrase|passcode|secret|credential|private[_-]?key/i;
-
-function redactSensitiveText(input: string): string {
-  return String(input ?? '')
-    .replace(/AIza[0-9A-Za-z_-]{10,}/g, '[redacted API key]')
-    .replace(/\b(?:sk|rk|pk)-[A-Za-z0-9_-]{12,}\b/g, '[redacted API key]')
-    .replace(/\bBearer\s+[A-Za-z0-9._~+/=-]{8,}/gi, 'Bearer [redacted]')
-    .replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi, '[redacted email]');
-}
 
 /** Defense-in-depth: strip secret fields and redact text before provider use. */
 function sanitizeForProvider(value: unknown, depth = 0): unknown {
@@ -119,6 +143,12 @@ function sanitizeForProvider(value: unknown, depth = 0): unknown {
     return out;
   }
   return undefined;
+}
+
+/** Optional free-text field: non-strings become '', text is redacted + capped. */
+function cleanOptionalText(value: unknown, maxLength: number): string {
+  if (typeof value !== 'string') return '';
+  return redactSensitiveText(value.trim()).slice(0, maxLength);
 }
 
 function tooLarge(res: Response, label: string): void {
@@ -183,11 +213,24 @@ function extractCitations(steps: InteractionStep[] | undefined): Citation[] {
       for (const block of step.content ?? []) {
         if (block.type === 'text') {
           for (const ann of block.annotations ?? []) {
-            if (ann.type === 'url_citation' && ann.url && !seen.has(ann.url)) {
-              seen.add(ann.url);
-              out.push({ url: ann.url, title: ann.title });
-            }
+          if (ann.type !== 'url_citation' || !ann.url) continue;
+          let parsed: URL;
+          try {
+            parsed = new URL(ann.url);
+          } catch {
+            continue;
           }
+          // Citations are rendered as links: https only, never
+          // http/javascript/data or credential-bearing URLs.
+          if (parsed.protocol !== 'https:' || parsed.username || parsed.password) continue;
+          const href = parsed.href;
+          if (seen.has(href)) continue;
+          seen.add(href);
+          out.push({
+            url: href,
+            title: ann.title ? redactSensitiveText(ann.title).slice(0, 200) : undefined,
+          });
+        }
         }
       }
     }
@@ -240,6 +283,23 @@ const WORKSPACE_TOOLS = [
         dppSolved: { type: 'boolean', description: 'Whether practice problems or exercises were completed.' },
       },
       required: ['subject', 'chapter', 'topic', 'durationMin'],
+    },
+  },
+  {
+    type: 'function' as const,
+    name: 'addScheduledTask',
+    description:
+      'Propose adding a scheduled task to a specific date. Shown for confirmation before applying (auto-apply only if the user opted in).',
+    parameters: {
+      type: 'object',
+      properties: {
+        title: { type: 'string', description: 'Task title.' },
+        date: { type: 'string', description: 'Date in YYYY-MM-DD format.' },
+        slot: { type: 'string', description: 'Time slot label such as Anytime, Morning, or a block name. Defaults to Anytime.' },
+        hours: { type: 'number', description: 'Planned hours, greater than 0 and at most 12.' },
+        isRest: { type: 'boolean', description: 'True if this is a rest/recovery task.' },
+      },
+      required: ['title', 'date'],
     },
   },
   {
@@ -374,6 +434,34 @@ const WORKSPACE_TOOLS = [
   },
   {
     type: 'function' as const,
+    name: 'rebalanceMissedTasks',
+    description:
+      'Propose moving 1-10 incomplete scheduled tasks to other dates/slots, optionally splitting a task into a recovered part. Always shown for confirmation; never auto-applies. Use exact taskId values from the workspace context.',
+    parameters: {
+      type: 'object',
+      properties: {
+        moves: {
+          type: 'array',
+          description: '1-10 moves, one per task (or split part).',
+          items: {
+            type: 'object',
+            properties: {
+              taskId: { type: 'string', description: 'Exact ID of an incomplete scheduled task.' },
+              title: { type: 'string', description: 'Title for a split part; ignored unless isSplitPart is true.' },
+              toDate: { type: 'string', description: 'Target date in YYYY-MM-DD format.' },
+              toSlot: { type: 'string', description: 'Target slot label. Defaults to Off-Day.' },
+              hours: { type: 'number', description: 'Hours for a split part, greater than 0 and at most 12; ignored unless isSplitPart is true.' },
+              isSplitPart: { type: 'boolean', description: 'True to replace the original task with this recovered part instead of moving it whole.' },
+            },
+            required: ['taskId', 'toDate'],
+          },
+        },
+      },
+      required: ['moves'],
+    },
+  },
+  {
+    type: 'function' as const,
     name: 'completeTask',
     description: 'Mark a scheduled task as done.',
     parameters: {
@@ -406,11 +494,38 @@ const WORKSPACE_TOOLS = [
   },
   {
     type: 'function' as const,
+    name: 'markHabitDone',
+    description:
+      'Propose marking an existing habit done. Always shown for confirmation; never auto-applies. Provide habitId (preferred, exact ID from the workspace context) or titleMatch (exact habit label).',
+    parameters: {
+      type: 'object',
+      properties: {
+        habitId: { type: 'string', description: 'Exact habit ID from the workspace context.' },
+        titleMatch: { type: 'string', description: 'Exact habit label, used only when habitId is absent.' },
+        date: { type: 'string', description: 'Date in YYYY-MM-DD format. Defaults to the selected date.' },
+      },
+    },
+  },
+  {
+    type: 'function' as const,
     name: 'addRechargeDate',
     description: 'Protect a date as an off/recharge day.',
     parameters: {
       type: 'object',
       properties: { date: { type: 'string', description: 'YYYY-MM-DD' } },
+      required: ['date'],
+    },
+  },
+  {
+    type: 'function' as const,
+    name: 'removeRechargeDate',
+    description:
+      'Propose removing a protected off/recharge date. Always shown for confirmation; never auto-applies.',
+    parameters: {
+      type: 'object',
+      properties: {
+        date: { type: 'string', description: 'Off/recharge date to remove, in YYYY-MM-DD format.' },
+      },
       required: ['date'],
     },
   },
@@ -516,6 +631,16 @@ function summarizeProposedAction(name: string, args: Record<string, unknown>): s
       return `Switch theme to ${args.theme ?? 'calm'}`;
     case 'setDepthMode':
       return `Set 3D depth to ${args.depth ?? 'sculpted'}`;
+    case 'addScheduledTask':
+      return `Add task "${args.title ?? 'New Task'}" on ${args.date ?? 'selected date'}${args.slot ? ` (${args.slot})` : ''}`;
+    case 'rebalanceMissedTasks': {
+      const moves = Array.isArray(args.moves) ? args.moves : [];
+      return `Rebalance ${moves.length} missed task${moves.length === 1 ? '' : 's'} to new dates`;
+    }
+    case 'markHabitDone':
+      return `Mark habit "${args.titleMatch ?? args.habitId ?? 'habit'}" done`;
+    case 'removeRechargeDate':
+      return `Remove ${args.date ?? 'date'} from off days`;
     default:
       return `Run action: ${name}`;
   }
@@ -563,7 +688,22 @@ async function startServer() {
     }
     next();
   });
-  app.use(express.json({ limit: '2mb' }));
+  // Origin gate first: disallowed cross-origin /api calls are rejected
+  // before any body parsing. Same-origin, the exact Capacitor WebView
+  // origins, and ALLOWED_ORIGINS may call; no wildcard CORS.
+  app.use('/api', apiCorsMiddleware({ allowedOrigins: ALLOWED_ORIGINS, trustProxy: TRUST_PROXY }));
+
+  // JSON body parsing. /mcp is exempt from this global 2mb parser: the
+  // MCP routes mount their own stricter parser so batch/tool-argument
+  // caps there cannot be bypassed or double-parsed.
+  const jsonParser = express.json({ limit: '2mb' });
+  app.use((req, res, next) => {
+    if (req.path === '/mcp' || req.path.startsWith('/mcp/')) {
+      next();
+      return;
+    }
+    jsonParser(req, res, next);
+  });
   app.use(
     (
       err: Error & { type?: string; status?: number },
@@ -584,14 +724,56 @@ async function startServer() {
   );
 
   // Abuse protection for the (potentially owner-funded) AI endpoints:
-  // same-origin for browsers, per-IP rate + concurrency limits for all.
-  // A public deployment must still put platform/auth protection in front
-  // of a server Gemini key — see SECURITY.md.
-  const aiRateLimit = rateLimitMiddleware({ windowMs: 60000, max: 30, trustProxy: TRUST_PROXY });
-  const aiConcurrency = concurrencyMiddleware({ maxPerClient: 3, trustProxy: TRUST_PROXY });
+  // per-IP rate + concurrency limits, a stricter sublimit for expensive
+  // routes, and server-wide (global) rate/concurrency budgets so many
+  // IPs at once cannot drain a shared key. A public deployment must
+  // still put platform/auth protection in front of a server Gemini
+  // key — see SECURITY.md. Order matters: a request rejected by an
+  // earlier limiter does not consume the later budgets.
+  const expensiveAiLimit = rateLimitMiddleware({
+    windowMs: 60000,
+    max: AI_EXPENSIVE_PER_MINUTE,
+    trustProxy: TRUST_PROXY,
+    message:
+      'That heavier AI action has a lower limit to protect the shared AI budget. Please wait a moment and try again.',
+  });
+  const aiRateLimit = rateLimitMiddleware({
+    windowMs: 60000,
+    max: AI_PER_IP_PER_MINUTE,
+    trustProxy: TRUST_PROXY,
+    message: 'Too many AI requests. Please wait a moment and try again, or use Local Coach.',
+  });
+  const aiGlobalLimit = rateLimitMiddleware({
+    windowMs: 60000,
+    max: AI_GLOBAL_PER_MINUTE,
+    scope: 'global',
+    message:
+      'The AI is busy right now (shared server budget reached). Please wait a moment and try again, or use Local Coach.',
+  });
+  const aiConcurrency = concurrencyMiddleware({
+    maxPerClient: 3,
+    maxGlobal: AI_GLOBAL_CONCURRENCY,
+    trustProxy: TRUST_PROXY,
+    message:
+      'Too many AI requests in progress. Please wait for the current one to finish, or use Local Coach.',
+  });
   const lightRateLimit = rateLimitMiddleware({ windowMs: 60000, max: 120, trustProxy: TRUST_PROXY });
-  app.use('/api', sameOriginMiddleware({ allowedOrigins: ALLOWED_ORIGINS, trustProxy: TRUST_PROXY }));
-  app.use(['/api/ai', '/api/youtube/search', '/api/youtube/analyze', '/api/notebooklm'], aiRateLimit, aiConcurrency);
+  app.use(
+    [
+      '/api/youtube/analyze',
+      '/api/youtube/search',
+      '/api/notebooklm',
+      '/api/ai/import-plan',
+      '/api/ai/catchup',
+    ],
+    expensiveAiLimit
+  );
+  app.use(
+    ['/api/ai', '/api/youtube/search', '/api/youtube/analyze', '/api/notebooklm'],
+    aiRateLimit,
+    aiGlobalLimit,
+    aiConcurrency
+  );
   app.use('/api/youtube/oembed', lightRateLimit);
 
   mountMcpRoutes(app);
@@ -647,10 +829,12 @@ async function startServer() {
     }
   };
 
+  // Minimal readiness probe: no versions, paths, or secret material.
   app.get('/api/health', (_req: Request, res: Response) => {
     res.json({
       ok: true,
       geminiConfigured: Boolean(process.env.GEMINI_API_KEY?.trim()),
+      uptimeSec: Math.floor(process.uptime()),
     });
   });
 
@@ -683,7 +867,7 @@ async function startServer() {
 
       const ai = getGeminiClient();
       const contextStr =
-        workspaceContext && typeof workspaceContext === 'object'
+        workspaceContext && typeof workspaceContext === 'object' && !Array.isArray(workspaceContext)
           ? JSON.stringify(sanitizeForProvider(workspaceContext)).slice(0, 12000)
           : '{}';
 
@@ -706,7 +890,7 @@ async function startServer() {
         'You are Personal Assistant, the built-in assistant inside Productive Registry.',
         modeGuidance[selectedMode],
         'Format responses cleanly with short paragraphs, bold labels, or bullet points so they are effortless to scan.',
-        'When the user asks to log a session, add a roadmap chapter/task, add a daily/weekly/monthly goal, record an error/mistake, create a Grill Me flashcard, schedule a test, toggle MVD mode, or update Tech/AI minutes, call the matching tool function.',
+        'When the user asks to log a session, add a scheduled task, rebalance missed tasks, mark a habit done, add or remove an off/recharge day, add a roadmap chapter/task, add a daily/weekly/monthly goal, record an error/mistake, create a Grill Me flashcard, schedule a test, toggle MVD mode, or update Tech/AI minutes, call the matching tool function.',
         'Every tool call is shown to the user as a confirmation card before executing.',
         dryRun
           ? 'Dry-Run Mode is ON: clearly mention that proposed actions are previews and will not be applied unless the user switches Dry-Run off or clicks Confirm.'
@@ -749,7 +933,10 @@ async function startServer() {
       });
 
       const steps = (interaction.steps ?? []) as InteractionStep[];
-      const toolCalls = steps.filter((s) => s.type === 'function_call' && s.name);
+      const toolNames = new Set<string>(WORKSPACE_TOOLS.map((tool) => tool.name));
+      const toolCalls = steps.filter(
+        (s) => s.type === 'function_call' && s.name && toolNames.has(s.name)
+      );
 
       const proposedActions = toolCalls.map((call, idx) => {
         const args =
@@ -834,7 +1021,9 @@ async function startServer() {
         return;
       }
 
-      const cacheKey = `${String(subject || '').trim().toLowerCase()}::${query.trim().toLowerCase()}`;
+      const safeQuery = redactSensitiveText(query.trim());
+      const safeSubject = cleanOptionalText(subject, 100);
+      const cacheKey = `${safeSubject.toLowerCase()}::${safeQuery.toLowerCase()}`;
       const cachedSearch = searchCache.get(cacheKey);
       if (cachedSearch && cachedSearch.exp > Date.now()) {
         res.json({ results: cachedSearch.data, cached: true });
@@ -844,8 +1033,8 @@ async function startServer() {
       const ai = getGeminiClient();
       const searchPrompt = [
         `Find up to 6 real, high-quality YouTube videos for this topic.`,
-        `Topic: ${query.trim()}`,
-        subject ? `Subject/Context: ${subject}` : '',
+        `Topic: ${safeQuery}`,
+        safeSubject ? `Subject/Context: ${safeSubject}` : '',
         `Include direct https://www.youtube.com/watch?v=... links from reputable educational channels.`,
       ]
         .filter(Boolean)
@@ -874,7 +1063,7 @@ async function startServer() {
       };
 
       for (const c of citations) pushUrl(c.url);
-      const urlMatches = rawText.match(/https?:\/\/(?:www\.|m\.)?(?:youtube\.com\/watch\?[^\s)"'>]+|youtu\.be\/[A-Za-z0-9_-]{11})/gi) ?? [];
+      const urlMatches = rawText.match(/https:\/\/(?:www\.|m\.)?(?:youtube\.com\/watch\?[^\s)"'>]+|youtu\.be\/[A-Za-z0-9_-]{11})/gi) ?? [];
       for (const m of urlMatches) pushUrl(m);
 
       const topIds = candidateIds.slice(0, 5);
@@ -919,6 +1108,10 @@ async function startServer() {
       }
 
       const canonicalUrl = `https://www.youtube.com/watch?v=${videoId}`;
+      const safeTitle = cleanOptionalText(title, 300);
+      const safeAuthor = cleanOptionalText(author, 300);
+      const safeSubject = cleanOptionalText(subject, 300);
+      const safeChapter = cleanOptionalText(chapter, 300);
       const hasNotes =
         typeof transcriptOrNotes === 'string' && transcriptOrNotes.trim().length > 20;
       const ai = getGeminiClient();
@@ -928,17 +1121,17 @@ async function startServer() {
       let citations: Citation[] = [];
 
       if (hasNotes) {
-        researchNotes = transcriptOrNotes.trim().slice(0, 24000);
+        researchNotes = redactSensitiveText(transcriptOrNotes.trim()).slice(0, 24000);
       } else {
         const lookup = await ai.interactions.create({
           model: MODEL_FAST,
           input: [
             `Inspect this YouTube video and summarize its real topic, core concepts, formulas/frameworks, and practical takeaways.`,
             `URL: ${canonicalUrl}`,
-            title ? `Video Title: ${title}` : '',
-            author ? `Channel: ${author}` : '',
-            subject ? `Subject: ${subject}` : '',
-            chapter ? `Chapter/Focus: ${chapter}` : '',
+            safeTitle ? `Video Title: ${safeTitle}` : '',
+            safeAuthor ? `Channel: ${safeAuthor}` : '',
+            safeSubject ? `Subject: ${safeSubject}` : '',
+            safeChapter ? `Chapter/Focus: ${safeChapter}` : '',
             `Be honest if full transcript text cannot be accessed directly—stick to verified facts from the page and search results.`,
           ]
             .filter(Boolean)
@@ -946,7 +1139,7 @@ async function startServer() {
           tools: [{ type: 'url_context' }, { type: 'google_search' }],
           store: false,
         });
-        researchNotes = (lookup.output_text ?? '').trim();
+        researchNotes = redactSensitiveText((lookup.output_text ?? '').trim());
         citations = extractCitations(lookup.steps as InteractionStep[] | undefined);
       }
 
@@ -955,10 +1148,10 @@ async function startServer() {
         model: MODEL_FAST,
         input: [
           `Convert the video information below into a clean, accurate study pack for Productive Registry and Google NotebookLM.`,
-          `Video Title: ${title || canonicalUrl}`,
-          `Channel: ${author || 'Unknown'}`,
-          `Subject: ${subject || 'General'}`,
-          `Chapter: ${chapter || 'General'}`,
+          `Video Title: ${safeTitle || canonicalUrl}`,
+          `Channel: ${safeAuthor || 'Unknown'}`,
+          `Subject: ${safeSubject || 'General'}`,
+          `Chapter: ${safeChapter || 'General'}`,
           `URL: ${canonicalUrl}`,
           `Source Material:\n${researchNotes || 'No detailed transcript provided—build a clear topic overview and study framework based on the title and subject.'}`,
         ].join('\n\n'),
@@ -1058,9 +1251,9 @@ async function startServer() {
         model: MODEL_FAST,
         input: [
           `Extract actionable study items from this Google NotebookLM output.`,
-          `Default subject: ${defaultSubject || 'General'}`,
-          `Default chapter/topic: ${defaultChapter || 'NotebookLM Import'}`,
-          `Pasted NotebookLM Content:\n${text.trim().slice(0, 24000)}`,
+          `Default subject: ${cleanOptionalText(defaultSubject, 100) || 'General'}`,
+          `Default chapter/topic: ${cleanOptionalText(defaultChapter, 100) || 'NotebookLM Import'}`,
+          `Pasted NotebookLM Content:\n${redactSensitiveText(text.trim()).slice(0, 24000)}`,
         ].join('\n\n'),
         system_instruction:
           'Turn pasted NotebookLM notes, FAQs, or study guides into concise active-recall flashcards and short roadmap tasks. Keep answers accurate to the pasted text.',
@@ -1157,9 +1350,14 @@ async function startServer() {
         return;
       }
 
-      const safeText = text.trim().slice(0, 28000);
+      const safeText = redactSensitiveText(text.trim()).slice(0, 28000);
       const subjectsHint = Array.isArray(defaultSubjects)
-        ? defaultSubjects.filter((s): s is string => typeof s === 'string').slice(0, 20).join(', ')
+        ? defaultSubjects
+            .filter((s): s is string => typeof s === 'string')
+            .slice(0, 20)
+            .map((s) => cleanOptionalText(s, 100))
+            .filter(Boolean)
+            .join(', ')
         : '';
       const dateHint =
         typeof todayDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(todayDate)
@@ -1531,7 +1729,7 @@ async function startServer() {
   app.post('/api/ai/catchup', async (req: Request, res: Response) => {
     try {
       const { snapshot } = req.body ?? {};
-      if (!snapshot || typeof snapshot !== 'object') {
+      if (!snapshot || typeof snapshot !== 'object' || Array.isArray(snapshot)) {
         res.status(400).json({ error: 'Workspace snapshot is required for catch-up analysis.' });
         return;
       }
@@ -1673,16 +1871,71 @@ async function startServer() {
     }
   });
 
+  // Unknown /api routes always answer JSON (never the SPA shell):
+  // 405 for a known path with the wrong method, 404 otherwise.
+  const knownApiPaths = new Map<string, string>([
+    ['/api/health', 'GET'],
+    ['/api/ai/chat', 'POST'],
+    ['/api/ai/import-plan', 'POST'],
+    ['/api/ai/catchup', 'POST'],
+    ['/api/youtube/oembed', 'POST'],
+    ['/api/youtube/search', 'POST'],
+    ['/api/youtube/analyze', 'POST'],
+    ['/api/notebooklm/parse', 'POST'],
+  ]);
+  app.use('/api', (req: Request, res: Response) => {
+    const allowedMethod = knownApiPaths.get(`${req.baseUrl}${req.path}`);
+    if (allowedMethod && req.method !== allowedMethod) {
+      res.setHeader('Allow', `${allowedMethod}, OPTIONS`);
+      res.status(405).json({ error: 'Method not allowed.' });
+      return;
+    }
+    res.status(404).json({ error: 'API route not found.' });
+  });
+
   if (IS_PROD) {
     const distDir = path.resolve(__dirname, 'dist');
-    if (fs.existsSync(distDir)) {
-      app.use(express.static(distDir));
+    if (fs.existsSync(path.join(distDir, 'index.html'))) {
+      // Hashed build assets under /assets/ never change at a given URL,
+      // so cache them immutably for a year. Everything else (index.html,
+      // manifest, theme-init.js, favicon) is unhashed and must
+      // revalidate so deploys take effect immediately.
+      app.use(
+        express.static(distDir, {
+          index: false,
+          fallthrough: true,
+          setHeaders: (res, filePath) => {
+            const relative = path.relative(distDir, filePath).split(path.sep).join('/');
+            if (relative.startsWith('assets/')) {
+              res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+            } else {
+              res.setHeader('Cache-Control', 'no-cache');
+            }
+          },
+        })
+      );
+      // SPA fallback: only extensionless page navigations get the shell.
+      // Missing assets/files (anything with an extension) and non-HTML
+      // requests get a JSON 404 instead of HTML masquerading as JS/CSS.
       app.get('*', (req: Request, res: Response) => {
-        if (req.path.startsWith('/api/')) {
-          res.status(404).json({ error: 'API route not found.' });
+        const accept = String(req.headers.accept || '');
+        const wantsHtml =
+          accept === '' || accept.includes('text/html') || accept.includes('*/*');
+        if (
+          req.path.startsWith('/api/') ||
+          req.path === '/mcp' ||
+          req.path.startsWith('/.well-known/') ||
+          path.posix.extname(req.path) !== '' ||
+          !wantsHtml
+        ) {
+          res.status(404).json({ error: 'Not found.' });
           return;
         }
+        res.setHeader('Cache-Control', 'no-cache');
         res.sendFile(path.join(distDir, 'index.html'));
+      });
+      app.use((_req: Request, res: Response) => {
+        res.status(404).json({ error: 'Not found.' });
       });
     }
   } else {
@@ -1694,14 +1947,69 @@ async function startServer() {
     app.use(vite.middlewares);
   }
 
-  app.listen(PORT, HOST, () => {
-    console.log(`Productive Registry server running at http://${HOST}:${PORT}`);
+  // Last-resort JSON error handler (routes handle their own errors;
+  // this catches anything unexpected without leaking internals).
+  app.use(
+    (
+      err: Error,
+      _req: Request,
+      res: Response,
+      next: (err?: unknown) => void
+    ) => {
+      console.error('[server]', redactSensitiveText(err?.message || 'Unexpected error').slice(0, 300));
+      if (res.headersSent) {
+        next(err);
+        return;
+      }
+      res.status(500).json({ error: 'Something went wrong. Please try again.' });
+    }
+  );
+
+  const server = app.listen(PORT, HOST, () => {
+    const address = server.address();
+    const actualPort = address && typeof address === 'object' ? address.port : PORT;
+    console.log(`Productive Registry server running at http://${HOST}:${actualPort}`);
+    if (IS_PROD && !TRUST_PROXY) {
+      console.warn(
+        '[security] TRUST_PROXY is not set in production. Behind a platform proxy (e.g. Cloud Run) per-IP rate limiting and origin checks will see the proxy address instead of the client — set TRUST_PROXY=1 if your platform sets X-Forwarded-* headers. See SECURITY.md.'
+      );
+    }
     if (IS_PROD && process.env.GEMINI_API_KEY?.trim()) {
       console.warn(
-        '[security] A server GEMINI_API_KEY is configured. AI endpoints are rate-limited and same-origin checked, but a public deployment must also use platform/auth protection or user BYOK — see SECURITY.md.'
+        '[security] A server GEMINI_API_KEY is configured. AI endpoints are rate-limited and origin checked, but a public deployment must also use platform/auth protection or user BYOK — see SECURITY.md.'
       );
     }
   });
+  // Slow-loris / hung-socket bounds. requestTimeout stays above the
+  // longest AI handler (analyze can make two sequential provider calls).
+  server.headersTimeout = 20000;
+  server.requestTimeout = Math.max(180000, AI_TIMEOUT_MS * 3);
+  server.keepAliveTimeout = 10000;
+  server.on('error', (err) => {
+    console.error('Server error:', redactSensitiveText(err.message).slice(0, 300));
+    process.exit(1);
+  });
+
+  // Graceful shutdown: stop accepting, drain in-flight requests, then
+  // force-close stragglers before the platform grace period expires.
+  let shuttingDown = false;
+  const shutdown = (signal: string) => {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    console.log(`[server] ${signal} received; shutting down gracefully.`);
+    const forceTimer = setTimeout(() => {
+      server.closeAllConnections?.();
+      process.exit(1);
+    }, 9000);
+    forceTimer.unref();
+    server.close(() => {
+      clearTimeout(forceTimer);
+      process.exit(0);
+    });
+    server.closeIdleConnections?.();
+  };
+  process.once('SIGTERM', () => shutdown('SIGTERM'));
+  process.once('SIGINT', () => shutdown('SIGINT'));
 }
 
 startServer().catch((err) => {

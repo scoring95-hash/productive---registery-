@@ -87,9 +87,13 @@ audit trails with their source.
 ## Safe deployment checklist
 
 1. **Do not expose an unrestricted owner-funded Gemini key to the public
-   internet.** The AI endpoints are same-origin checked for browsers and
-   per-IP rate/concurrency limited with input caps and timeouts, but that is
-   abuse *mitigation*, not authentication. For a public deployment, either
+   internet.** The AI endpoints are origin checked for browsers (same-origin,
+   the exact Capacitor WebView origins, and `ALLOWED_ORIGINS`; no wildcard
+   CORS) and limited per-IP, per expensive route, and by server-wide
+   rate/concurrency budgets (`AI_GLOBAL_PER_MINUTE`,
+   `AI_GLOBAL_CONCURRENCY`, `AI_EXPENSIVE_PER_MINUTE`) with input caps and
+   provider timeouts (`AI_TIMEOUT_MS`), but that is abuse *mitigation*, not
+   authentication. For a public deployment, either
    omit `GEMINI_API_KEY` (users bring their own key or use Local Coach), or
    put platform/auth protection (e.g. your host's access control, a reverse
    proxy with auth) in front of `/api/*`.
@@ -97,10 +101,17 @@ audit trails with their source.
    discovery URLs never derive from request headers.
 3. Only set `TRUST_PROXY=1` behind a proxy you control that strips/sets
    `X-Forwarded-*` headers; rate limiting and origin checks then use them.
-4. Set `ALLOWED_ORIGINS` / `MCP_ALLOWED_ORIGINS` if a separate frontend or
-   specific MCP clients must call the API cross-origin. MCP tools are
-   read-only and credential-free; CORS defaults to `*` for client
-   compatibility and can be restricted with `MCP_ALLOWED_ORIGINS`.
+   On hosted platforms such as Cloud Run this is normally required —
+   without it every client appears to share the proxy's IP and per-IP
+   limits collapse into one bucket. The server warns at startup in
+   production when it is unset.
+4. Set `ALLOWED_ORIGINS` if a separate frontend must call `/api`
+   cross-origin (exact origins only; wildcards are ignored). The packaged
+   Capacitor app origins (`https://localhost`, `http://localhost`,
+   `capacitor://localhost`) are always allowed exactly. MCP tools are
+   read-only and credential-free, but browser-based MCP clients must be
+   allowlisted with `MCP_ALLOWED_ORIGINS` — there is no wildcard CORS;
+   non-browser MCP clients send no `Origin` and need no entry.
 5. `HOST` defaults to `127.0.0.1` in development and `0.0.0.0` in
    production; override explicitly if your host requires it.
 6. Keep dependencies updated (Dependabot is configured) and CI green
@@ -118,7 +129,15 @@ audit trails with their source.
 
 Production responses use CSP, `Referrer-Policy: no-referrer`, restrictive
 Permissions-Policy, frame denial, and `Cache-Control: no-store` for API/MCP
-responses. External links use `noopener noreferrer`; YouTube embeds use the
+responses. Hashed `/assets/*` files are cached immutably for a year while
+`index.html` and other unhashed files revalidate (`no-cache`); missing
+files return JSON 404s rather than the SPA shell. The server sets
+header/request timeouts and drains in-flight requests on SIGTERM/SIGINT.
+MCP request bodies are capped at 1 MB with a 256 KiB per-tool-argument
+limit, JSON-RPC batches charge the rate limiter per message, and
+discovery GETs are lightly rate-limited. Credential-shaped text is
+redacted server-side from YouTube/NotebookLM/import inputs before provider
+use, and provider citations are filtered to credential-free `https:` URLs. External links use `noopener noreferrer`; YouTube embeds use the
 privacy-enhanced host and no-referrer. Discreet Mode is visual
 shoulder-surfing protection only — it is not encryption and does not hide
 content from assistive technology or someone controlling the device.
@@ -134,8 +153,11 @@ content from assistive technology or someone controlling the device.
 - LAN AI endpoints are plaintext HTTP on your local network by design
   (loopback/private addresses only, explicit user configuration, timeouts
   and response-size caps). Only connect to servers you run.
-- Rate limiting is in-memory per instance; multi-instance deployments need
-  platform-level limits as well.
+- Rate limiting (including the global AI budgets) is in-memory per
+  instance; multi-instance deployments need platform-level limits as well,
+  and the effective global budget scales with instance count.
+- Credential redaction is best-effort pattern matching; it cannot catch
+  every secret shape, so never paste real credentials into AI inputs.
 - There is no account system or authenticated per-user server workspace.
   Live linked-AI access to personal data therefore cannot be safely offered
   by the public MCP endpoint yet; it needs scoped agent identity/auth,

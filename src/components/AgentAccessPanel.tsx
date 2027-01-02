@@ -127,6 +127,68 @@ export function AgentAccessPanel({ privacyMode, strictOffline }: AgentAccessPane
     settings.proposalScopes.length === 0 &&
     pending.length === 0;
 
+  // One-flow setup guidance for Raphael, derived only from the existing
+  // Phase 1 state. A step can show as ready/done from local settings, but
+  // nothing here claims a live connection: sharing and importing still
+  // happen only when the owner copies/pastes below.
+  const setupSteps: Array<{ title: string; detail: string; done: boolean }> = [
+    {
+      title: 'You stay the owner; Private overrides everything',
+      detail: globalBlocked
+        ? 'Global Private / Strict Offline Shield is on, so Raphael gets nothing. Only leave it above if you deliberately want to share a scoped summary.'
+        : 'Global Private / Strict Offline Shield is off. Turning either back on immediately blocks linked AI and cancels pending proposals.',
+      done: !globalBlocked,
+    },
+    {
+      title: 'Choose how Raphael may help',
+      detail:
+        settings.mode === 'private'
+          ? 'Pick Read-only for advice from a summary, or Ask Before Writing if Raphael should manage by proposing changes for your approval.'
+          : settings.paused
+            ? 'Linked AI is paused. Resume below when you want to share or import again.'
+            : settings.mode === 'ask'
+              ? 'Ask Before Writing is on: Raphael can propose, but every write waits for your approval.'
+              : 'Read-only is on: Raphael can advise from a summary you copy, but cannot send proposals back.',
+      done: settings.mode !== 'private' && !settings.paused && !globalBlocked,
+    },
+    {
+      title: 'Grant only the scopes Raphael needs',
+      detail:
+        settings.readScopes.length === 0
+          ? 'Select at least one “may see” scope below. Notes, recall answers, keys, and passcodes are never included.'
+          : settings.mode === 'ask' && settings.proposalScopes.length === 0
+            ? 'Summary scopes are chosen. Add at least one “may propose” scope so Raphael can return an action packet.'
+            : 'Scopes are chosen. You can narrow or remove them at any time; unselected areas stay out of the summary and packet validation.',
+      done:
+        settings.readScopes.length > 0 &&
+        (settings.mode !== 'ask' || settings.proposalScopes.length > 0) &&
+        !isBlocked,
+    },
+    {
+      title: 'Copy the instructions + scoped summary to Raphael',
+      detail: canShareAgentSummary(settings, gate)
+        ? 'Ready below: use “Copy instructions”, then check the summary preview and “Copy summary”. Paste both into Raphael yourself — there is no live or public access to this app or your data.'
+        : 'This becomes ready after the steps above. Raphael cannot open this browser, browse your workspace, or pull data on its own.',
+      done: canShareAgentSummary(settings, gate),
+    },
+    {
+      title: 'Approve Raphael’s proposals before anything writes',
+      detail:
+        pending.length > 0
+          ? `${pending.length} proposal(s) are waiting in the approval queue below. Preview, edit, approve, or reject each one.`
+          : canImportAgentPacket(settings, gate)
+            ? 'Ask Raphael for a JSON action packet, paste it under “Import action packet”, then preview/edit/approve it. Nothing auto-applies.'
+            : 'In Ask Before Writing mode, Raphael’s packet is pasted back here and queued for approval. Nothing auto-applies.',
+      done: pending.length > 0 || canImportAgentPacket(settings, gate),
+    },
+    {
+      title: 'Pause or disconnect any time',
+      detail:
+        'Use Pause, switch back to Private, or “Disconnect all agents” at the bottom. Disconnecting clears scopes and pending proposals; your workspace data itself is not deleted.',
+      done: alreadyDisconnected,
+    },
+  ];
+
   const updateSettings = (patch: Partial<AgentAccessStore['settings']>) => {
     persist({
       ...store,
@@ -276,6 +338,49 @@ export function AgentAccessPanel({ privacyMode, strictOffline }: AgentAccessPane
           </span>
         </p>
       )}
+
+      <section aria-labelledby="connect-raphael-heading" className="space-y-3 rounded-xl bg-surface/70 p-3 sm:p-4">
+        <div className="flex flex-wrap items-start justify-between gap-2">
+          <div className="min-w-0">
+            <h4 id="connect-raphael-heading" className="text-xs font-bold text-ink">
+              Connect Raphael privately
+            </h4>
+            <p className="mt-1 max-w-2xl text-[11px] leading-relaxed text-ink-secondary">
+              One guided flow using today’s Phase 1 controls: Raphael can act as your
+              manager across the scopes you grant — planning and proposing — while you
+              remain the owner and final approver. This is <strong>not</strong> a live
+              connection yet and your data is never made public: Raphael sees only the
+              scoped summary you copy to it, and writes only after you approve a packet here.
+            </p>
+          </div>
+          <span className="shrink-0 rounded-full bg-surface-muted/60 px-2.5 py-1 text-[11px] font-semibold text-ink-secondary">
+            Phase 1 · manual, approval-first
+          </span>
+        </div>
+        <ol className="space-y-2">
+          {setupSteps.map((step, index) => (
+            <li key={step.title} className="flex min-w-0 items-start gap-3 rounded-xl bg-surface-muted/35 p-3">
+              <span
+                aria-hidden="true"
+                className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[11px] font-bold ${step.done ? 'bg-primary text-primary-ink' : 'bg-surface text-ink-secondary'}`}
+              >
+                {step.done ? <Check className="h-3.5 w-3.5" /> : index + 1}
+              </span>
+              <span className="min-w-0">
+                <span className="block text-xs font-semibold text-ink">
+                  {step.title}
+                  <span className="sr-only">{step.done ? ' (ready or done)' : ' (not yet)'}</span>
+                </span>
+                <span className="mt-0.5 block text-[11px] leading-relaxed text-ink-muted">{step.detail}</span>
+              </span>
+            </li>
+          ))}
+        </ol>
+        <p className="text-[11px] leading-relaxed text-ink-muted">
+          A future live connection would need authenticated, scoped, revocable access —
+          it is not enabled by this checklist, and no unauthenticated endpoint is created.
+        </p>
+      </section>
 
       <div className="grid grid-cols-1 gap-2 sm:grid-cols-3" role="group" aria-label="Linked AI mode">
         {MODE_COPY.map((mode) => {

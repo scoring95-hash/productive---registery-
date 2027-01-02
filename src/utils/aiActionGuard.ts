@@ -35,9 +35,13 @@ export const AI_ACTION_ALLOWLIST = new Set([
   'setDepthMode',
 ]);
 
-/** Additive, easily reversible actions eligible for opt-in auto-apply. */
+/**
+ * Additive, easily reversible actions eligible for opt-in auto-apply.
+ * Accountability metrics (logStudySession, logTechMinutes) are deliberately
+ * excluded: recording completed work or leisure time always needs explicit
+ * confirmation, even when auto-apply is on.
+ */
 export const AUTO_APPLY_SAFE_ACTIONS = new Set([
-  'logStudySession',
   'addScheduledTask',
   'addChapterItem',
   'addGoalItem',
@@ -45,7 +49,6 @@ export const AUTO_APPLY_SAFE_ACTIONS = new Set([
   'addGrillCard',
   'addScheduledTest',
   'addRechargeDate',
-  'logTechMinutes',
 ]);
 
 export function isAutoApplySafe(actionName: string): boolean {
@@ -111,6 +114,229 @@ export function guardAiAction(name: unknown, args: unknown): GuardedAction {
       ? (sanitizeValue(args, 0) as Record<string, unknown>)
       : {};
   return { ok: true, args: clean };
+}
+
+const DATE_KEY_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+/**
+ * Canonical, client-generated detail line for a confirmation card.
+ *
+ * The card summary is model/local-coach prose and can misdescribe the
+ * action, so this line is derived only from the guarded (allowlisted +
+ * sanitized) name and args, mirroring the executor's defaults and clamps
+ * where they change the effect. Returns null for a disallowed action so
+ * callers render no detail rather than echoing untrusted input.
+ * `selectedDate` is the executor's fallback date for dateless actions;
+ * pass the live value so the preview stays truthful if it changes.
+ */
+export function describeAiActionDetail(
+  name: unknown,
+  args: unknown,
+  selectedDate?: string
+): string | null {
+  const guarded = guardAiAction(name, args);
+  if (!guarded.ok || typeof name !== 'string') return null;
+  const a = guarded.args;
+
+  const text = (value: unknown, fallback: string): string => {
+    const raw = typeof value === 'string' && value.trim() ? value.trim() : fallback;
+    const clean = redactSensitiveText(raw);
+    return clean.length > 140 ? `${clean.slice(0, 139)}…` : clean;
+  };
+  const quoted = (value: unknown, fallback: string): string => `"${text(value, fallback)}"`;
+  const dateKey = (value: unknown, fallback: string): string =>
+    typeof value === 'string' && DATE_KEY_RE.test(value) ? value : fallback;
+  const fallbackDate =
+    selectedDate && DATE_KEY_RE.test(selectedDate) ? selectedDate : 'selected date';
+  const actionDate = dateKey(a.date, fallbackDate);
+  const yesNo = (value: unknown): string => (value ? 'yes' : 'no');
+  // Executor resolves an ID first; titleMatch is exact-title only.
+  const target = (idKey: string): string => {
+    const id = typeof a[idKey] === 'string' && a[idKey].trim() ? a[idKey].trim() : '';
+    if (id) return `id ${text(id, id)}`;
+    return `exact title ${quoted(a.titleMatch, '(missing titleMatch)')}`;
+  };
+  const parts = (...items: Array<string | null | undefined>): string =>
+    [name, ...items.filter((item): item is string => Boolean(item))].join(' · ');
+
+  switch (name) {
+    case 'logStudySession': {
+      const durationMin = Math.max(5, Math.min(600, Number(a.durationMin) || 60));
+      const chapter = text(a.chapter, 'General');
+      const track =
+        a.track === 'bridgeOrBacklog' || a.track === 'langPe' ? a.track : 'main12';
+      return parts(
+        actionDate,
+        `${durationMin}m`,
+        text(a.subject, '(default subject)'),
+        chapter,
+        text(a.topic, chapter),
+        `track ${track}`,
+        `notes revised ${yesNo(a.notesRevised)}`,
+        `practice solved ${yesNo(a.dppSolved)}`
+      );
+    }
+    case 'addScheduledTask': {
+      const hoursRaw = Number(a.hours);
+      const hours =
+        Number.isFinite(hoursRaw) && hoursRaw > 0 ? `${Math.min(12, hoursRaw)}h` : null;
+      return parts(
+        quoted(a.title, 'New Task'),
+        dateKey(a.date, fallbackDate),
+        text(a.slot, 'Anytime'),
+        hours,
+        a.isRest ? 'rest' : null
+      );
+    }
+    case 'rescheduleTask':
+      return parts(
+        target('taskId'),
+        `→ ${dateKey(a.toDate, fallbackDate)}`,
+        text(a.toSlot, 'Off-Day')
+      );
+    case 'rebalanceMissedTasks': {
+      const moves = Array.isArray(a.moves) ? a.moves : [];
+      const described = moves.map((move) => {
+        const m =
+          move && typeof move === 'object' && !Array.isArray(move)
+            ? (move as Record<string, unknown>)
+            : {};
+        const taskId =
+          typeof m.taskId === 'string' && m.taskId.trim()
+            ? `id ${text(m.taskId, m.taskId)}`
+            : '(missing taskId)';
+        const dest = `→ ${dateKey(m.toDate, fallbackDate)} ${text(m.toSlot, 'Off-Day')}`;
+        // Only split parts use title/hours; a plain move ignores them.
+        return m.isSplitPart
+          ? `${taskId} split part ${quoted(m.title, 'Recovered task')} ${Number(m.hours) || 1}h ${dest}`
+          : `${taskId} ${dest}`;
+      });
+      return parts(
+        `${moves.length} move${moves.length === 1 ? '' : 's'}`,
+        described.length > 0 ? described.join('; ') : '(no moves)'
+      );
+    }
+    case 'completeTask':
+      return parts(target('taskId'));
+    case 'addChapterItem': {
+      const classLevel = Number(a.classLevel) === 11 ? 11 : 12;
+      const status =
+        a.status === 'Done' ||
+        a.status === 'Needs Practice' ||
+        a.status === 'Priority Pending' ||
+        a.status === 'Backlog'
+          ? a.status
+          : 'Priority Pending';
+      const isBridge = classLevel === 11 ? Boolean(a.isBridge ?? true) : false;
+      return parts(
+        quoted(a.title, 'New Topic'),
+        text(a.subject, '(default subject)'),
+        `class ${classLevel}`,
+        status,
+        isBridge ? 'bridge' : null,
+        a.highRoi ? 'high ROI' : null
+      );
+    }
+    case 'updateChapterStatus': {
+      const status =
+        a.status === 'Done' ||
+        a.status === 'Needs Practice' ||
+        a.status === 'Priority Pending' ||
+        a.status === 'Backlog'
+          ? a.status
+          : 'Done';
+      return parts(target('chapterId'), `→ ${status}`);
+    }
+    case 'addGoalItem': {
+      const horizon = a.horizon === 'weekly' || a.horizon === 'monthly' ? a.horizon : 'daily';
+      const targetValue =
+        typeof a.targetValue === 'number' && Number.isFinite(a.targetValue) && a.targetValue > 0
+          ? `target ${a.targetValue}${typeof a.unit === 'string' && a.unit.trim() ? ` ${text(a.unit, '')}` : ''}`
+          : null;
+      return parts(
+        horizon,
+        quoted(a.title, 'New Goal'),
+        typeof a.subject === 'string' && a.subject.trim() ? text(a.subject, '') : null,
+        typeof a.dueDate === 'string' && DATE_KEY_RE.test(a.dueDate)
+          ? `due ${a.dueDate}`
+          : null,
+        targetValue
+      );
+    }
+    case 'completeGoal':
+      return parts(target('goalId'));
+    case 'addErrorLogEntry':
+      return parts(
+        actionDate,
+        text(a.subject, '(default subject)'),
+        text(a.chapter, 'General'),
+        text(a.mistakeType, '(default mistake type)'),
+        quoted(a.summary, 'Logged mistake'),
+        `takeaway ${quoted(a.takeaway, 'Review before next test.')}`
+      );
+    case 'addGrillCard':
+      return parts(
+        text(a.subject, '(default subject)'),
+        text(a.chapter, 'General'),
+        text(a.level, '(default level)'),
+        `Q ${quoted(a.question, 'Recall question')}`,
+        `A ${quoted(a.answer, 'Answer')}`,
+        typeof a.formulaCue === 'string' && a.formulaCue.trim()
+          ? `cue ${quoted(a.formulaCue, '')}`
+          : null
+      );
+    case 'generateErrorFlashcards':
+      return parts(`up to ${Math.max(1, Math.min(10, Number(a.limit) || 5))} open mistakes`);
+    case 'addScheduledTest':
+      return parts(
+        quoted(a.title, 'Checkpoint Test'),
+        text(a.type, '(default test type)'),
+        text(a.scope, 'Selected topics'),
+        dateKey(a.scheduledDate, 'today')
+      );
+    case 'markHabitDone':
+      return parts(target('habitId'), actionDate);
+    case 'addRechargeDate':
+      return parts(dateKey(a.date, 'today'));
+    case 'removeRechargeDate':
+      // Executor removes the exact string given, valid date or not.
+      return parts(text(a.date, '(missing date)'));
+    case 'setMvdMode':
+      return parts(actionDate, a.enabled ? 'on' : 'off');
+    case 'logTechMinutes': {
+      const minutes = Math.max(0, Math.round(Number(a.minutes) || 0));
+      return parts(actionDate, a.mode === 'set' ? `set ${minutes}m` : `add ${minutes}m`);
+    }
+    case 'startFocusTimer':
+      return parts(text(a.slot, '(first focus block)'));
+    case 'pauseFocusTimer':
+      return parts('pause active timer');
+    case 'navigateToTab': {
+      const valid = ['overview', 'today', 'syllabus', 'tests', 'grill', 'ai', 'customize'];
+      return parts(typeof a.tab === 'string' && valid.includes(a.tab) ? a.tab : 'overview');
+    }
+    case 'setAppTheme': {
+      const aliases: Record<string, string> = {
+        dark: 'night',
+        light: 'paper',
+        harbor: 'cyan',
+        parchment: 'magenta',
+        sage: 'lime',
+      };
+      const valid = ['calm', 'paper', 'night', 'cyan', 'magenta', 'lime'];
+      const theme =
+        typeof a.theme === 'string' && valid.includes(a.theme)
+          ? a.theme
+          : typeof a.theme === 'string' && aliases[a.theme]
+            ? aliases[a.theme]
+            : 'calm';
+      return parts(theme);
+    }
+    case 'setDepthMode':
+      return parts(a.depth === 'immersive' || a.depth === 'flat' ? a.depth : 'sculpted');
+    default:
+      return null;
+  }
 }
 
 export interface AiActionAuditEntry {

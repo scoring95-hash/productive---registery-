@@ -30,12 +30,18 @@ import {
 import { useStudy } from '../../context/StudyContext';
 import { loadLastNotebookExport, markNotebookExportedNow } from '../../utils/aiChatStorage';
 import { loadOpenJarvisConfig, sendOpenJarvisChat } from '../../utils/openJarvis';
-import { getWebEdgeSnapshot, streamWebEdgeChat } from '../../utils/webEdgeAI';
+import {
+  getWebEdgeSnapshot,
+  streamWebEdgeChat,
+  subscribeWebEdge,
+} from '../../utils/webEdgeAI';
 import {
   GEMINI_HELIUM_LABEL,
+  getGeminiHeliumStatus,
   parseNotebookWithGeminiHelium,
   sendGeminiHeliumChat,
 } from '../../utils/geminiHelium';
+import { getPrivacyPrefs } from '../../utils/privacyCrypto';
 import {
   isSpeechSynthesisSupported,
   speakLocalText,
@@ -208,8 +214,23 @@ export function NotebookLMTab({
   const [confirmDeleteNoteId, setConfirmDeleteNoteId] = useState<string | null>(null);
   const customFileRef = useRef<HTMLInputElement | null>(null);
 
-  // Checked sources inside Local Studio
-  const [uncheckedIds, setUncheckedIds] = useState<Record<string, boolean>>({});
+  // Checked sources inside Local Studio. Defaults follow aiContextFlags
+  // (notes/errors/youtube/roadmap start unchecked when their category is
+  // off); checkedOverrides records only explicit user choices, which win
+  // over the default and survive flag changes.
+  const [aiContextFlags, setAiContextFlags] = useState(
+    () => getPrivacyPrefs().aiContextFlags
+  );
+  const [checkedOverrides, setCheckedOverrides] = useState<Record<string, boolean>>({});
+  const defaultCheckedForSource = (id: string): boolean => {
+    if (id.startsWith('note:')) return aiContextFlags.notes;
+    if (id.startsWith('yt:')) return aiContextFlags.youtube;
+    if (id === 'ws:errors') return aiContextFlags.errors;
+    if (id === 'ws:roadmap') return aiContextFlags.roadmap;
+    return true;
+  };
+  const isSourceChecked = (id: string): boolean =>
+    checkedOverrides[id] ?? defaultCheckedForSource(id);
   const [studioQuery, setStudioQuery] = useState('');
   const [studioBusy, setStudioBusy] = useState(false);
   const [studioMessages, setStudioMessages] = useState<ChatTurn[]>([]);
@@ -219,6 +240,39 @@ export function NotebookLMTab({
   const [revealedCards, setRevealedCards] = useState<Record<string, boolean>>({});
   const studioBusyRef = useRef(false);
   const askGenRef = useRef(0);
+
+  // Live engine/privacy snapshot for the Ask destination line; kept in
+  // sync so the line never promises a route that is no longer selected.
+  const [askRoute, setAskRoute] = useState(() => ({
+    provider: loadOpenJarvisConfig().provider,
+    privacy: getPrivacyPrefs(),
+    edgeReady: getWebEdgeSnapshot().status === 'ready',
+    heliumStatus: getGeminiHeliumStatus(),
+  }));
+  useEffect(() => {
+    const sync = () => {
+      const privacy = getPrivacyPrefs();
+      setAiContextFlags(privacy.aiContextFlags);
+      setAskRoute({
+        provider: loadOpenJarvisConfig().provider,
+        privacy,
+        edgeReady: getWebEdgeSnapshot().status === 'ready',
+        heliumStatus: getGeminiHeliumStatus(),
+      });
+    };
+    const unsubEdge = subscribeWebEdge(sync);
+    window.addEventListener('pr-openjarvis-config-updated', sync);
+    window.addEventListener('pr-privacy-prefs-updated', sync);
+    window.addEventListener('pr-gemini-status-updated', sync);
+    window.addEventListener('pr-gemini-config-updated', sync);
+    return () => {
+      unsubEdge();
+      window.removeEventListener('pr-openjarvis-config-updated', sync);
+      window.removeEventListener('pr-privacy-prefs-updated', sync);
+      window.removeEventListener('pr-gemini-status-updated', sync);
+      window.removeEventListener('pr-gemini-config-updated', sync);
+    };
+  }, []);
 
   // Voice input + TTS read-aloud
   const [listening, setListening] = useState(false);
@@ -236,11 +290,21 @@ export function NotebookLMTab({
   // Export & Import view state
   const nbFileInputRef = useRef<HTMLInputElement | null>(null);
   const [nbSubjectFilter, setNbSubjectFilter] = useState<string>('all');
-  const [includeSyllabus, setIncludeSyllabus] = useState(true);
-  const [includeErrors, setIncludeErrors] = useState(true);
-  const [includeYouTube, setIncludeYouTube] = useState(true);
+  // Export defaults follow aiContextFlags; the user can still toggle each
+  // category explicitly before copying/downloading a pack.
+  const [includeSyllabus, setIncludeSyllabus] = useState(
+    () => getPrivacyPrefs().aiContextFlags.roadmap
+  );
+  const [includeErrors, setIncludeErrors] = useState(
+    () => getPrivacyPrefs().aiContextFlags.errors
+  );
+  const [includeYouTube, setIncludeYouTube] = useState(
+    () => getPrivacyPrefs().aiContextFlags.youtube
+  );
   const [includeSessions, setIncludeSessions] = useState(true);
-  const [includeLocalNotes, setIncludeLocalNotes] = useState(true);
+  const [includeLocalNotes, setIncludeLocalNotes] = useState(
+    () => getPrivacyPrefs().aiContextFlags.notes
+  );
   const [lastExportIso, setLastExportIso] = useState<string | null>(() => loadLastNotebookExport());
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
@@ -364,8 +428,10 @@ export function NotebookLMTab({
   }, [youtubeSources, customNotes, state.chapters, state.errorLog, activeLog.pwLectures, selectedDate, ws]);
 
   const activeSources = useMemo(
-    () => allSources.filter((s) => !uncheckedIds[s.id]),
-    [allSources, uncheckedIds]
+    () => allSources.filter((s) => isSourceChecked(s.id)),
+    // isSourceChecked reads checkedOverrides + aiContextFlags.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [allSources, checkedOverrides, aiContextFlags]
   );
 
   // Accurate citation index map matching activeSources ordering (fixes numbering bug!)
@@ -433,7 +499,7 @@ export function NotebookLMTab({
     if (highlightedCitation && !activeSources.some((s) => s.id === highlightedCitation.sourceId)) {
       setHighlightedCitation(null);
     }
-    setUncheckedIds((prev) => {
+    setCheckedOverrides((prev) => {
       const stale = Object.keys(prev).filter((id) => !ids.has(id));
       if (stale.length === 0) return prev;
       const next = { ...prev };
@@ -457,15 +523,17 @@ export function NotebookLMTab({
   }, [flashcards, state.customGrillCards]);
 
   const toggleSource = (id: string) => {
-    setUncheckedIds((prev) => ({ ...prev, [id]: !prev[id] }));
+    setCheckedOverrides((prev) => ({
+      ...prev,
+      [id]: !(prev[id] ?? defaultCheckedForSource(id)),
+    }));
   };
 
   const setAllFilteredChecked = (checked: boolean) => {
-    setUncheckedIds((prev) => {
+    setCheckedOverrides((prev) => {
       const next = { ...prev };
       filteredSources.forEach((s) => {
-        if (checked) delete next[s.id];
-        else next[s.id] = true;
+        next[s.id] = checked;
       });
       return next;
     });
@@ -622,14 +690,21 @@ export function NotebookLMTab({
       let finalText = grounded.text;
       let engineLabel = 'Local Grounded';
 
-      // Upgrade answer with active WebGPU / Local Server LLM when ready & online
+      // Upgrade answer with the selected engine when ready. Cloud and
+      // LAN routes are blocked in Private mode / Strict Offline Shield;
+      // cloud also requires a ready server or personal key, so a
+      // needs-key Ask never sends source excerpts anywhere.
       const cfg = loadOpenJarvisConfig();
+      const privacy = getPrivacyPrefs();
+      const networkBlocked = privacy.strictOffline || privacy.mode === 'private';
+      const heliumStatus = getGeminiHeliumStatus();
+      const cloudReady = heliumStatus === 'server-ready' || heliumStatus === 'byok-ready';
       const sourceContext = sourcesSnapshot
         .map((s, i) => `[${i + 1}] ${s.title}: ${s.content.slice(0, 900)}`)
         .join('\n\n')
         .slice(0, 4800);
 
-      if (cfg.provider === 'gemini' && sourcesSnapshot.length > 0) {
+      if (cfg.provider === 'gemini' && !networkBlocked && cloudReady && sourcesSnapshot.length > 0) {
         try {
           const res = await sendGeminiHeliumChat({
             message: [
@@ -665,7 +740,7 @@ export function NotebookLMTab({
         } catch {
           // Graceful fallback to grounded extractor
         }
-      } else if (cfg.provider === 'openjarvis' && sourcesSnapshot.length > 0) {
+      } else if (cfg.provider === 'openjarvis' && !networkBlocked && sourcesSnapshot.length > 0) {
         try {
           const res = await sendOpenJarvisChat({
             baseUrl: cfg.baseUrl,
@@ -894,6 +969,30 @@ export function NotebookLMTab({
   );
   const packReadMin = Math.max(1, Math.round(packWordCount / 220));
   const lastExportLabel = formatShortTimestamp(lastExportIso || undefined);
+  // Export readiness: the pack is built from the category toggles + subject
+  // scope below, NOT from the checked sources in the Notebook studio.
+  const exportCounts = {
+    notes: customNotes.filter((n) => matchesSubject(n.subject)).length,
+    youtube: filteredYouTube.length,
+    roadmap: state.chapters.filter((c) => matchesSubject(c.subject)).length,
+    errors: state.errorLog.filter((e) => matchesSubject(e.subject)).length,
+    sessions: activeLog.pwLectures.filter((l) => matchesSubject(l.subject)).length,
+  };
+  const exportCategories = [
+    { label: 'Notes', count: exportCounts.notes, included: includeLocalNotes },
+    { label: 'YouTube', count: exportCounts.youtube, included: includeYouTube },
+    { label: 'Roadmap & Tasks', count: exportCounts.roadmap, included: includeSyllabus },
+    { label: ws.errorLogTitle, count: exportCounts.errors, included: includeErrors },
+    { label: 'Today Sessions', count: exportCounts.sessions, included: includeSessions },
+  ];
+  const exportIncludedCategories = exportCategories.filter((c) => c.included);
+  const exportItemCount = exportIncludedCategories.reduce((acc, c) => acc + c.count, 0);
+  const exportReady = exportIncludedCategories.length > 0 && exportItemCount > 0;
+  const exportReadiness = exportReady
+    ? `Ready to export: ${exportItemCount} item${exportItemCount === 1 ? '' : 's'} across ${exportIncludedCategories.length} categor${exportIncludedCategories.length === 1 ? 'y' : 'ies'} (${exportIncludedCategories.map((c) => `${c.label} ${c.count}`).join(' · ')}) in ${nbSubjectFilter === 'all' ? 'All Subjects' : nbSubjectFilter} scope.`
+    : exportIncludedCategories.length === 0
+      ? 'Not ready to export: no categories are selected. Tick at least one category below — the pack would otherwise contain only headings.'
+      : `Not ready to export: the selected categories have no items in ${nbSubjectFilter === 'all' ? 'All Subjects' : nbSubjectFilter} scope. Change the subject scope or tick a category that has items.`;
 
   const copyText = async (key: string, text: string, label: string): Promise<boolean> => {
     try {
@@ -991,7 +1090,11 @@ export function NotebookLMTab({
     setNbParsing(true);
     try {
       const cfg = loadOpenJarvisConfig();
-      if (cfg.provider === 'gemini') {
+      const privacy = getPrivacyPrefs();
+      const networkBlocked = privacy.strictOffline || privacy.mode === 'private';
+      const heliumStatus = getGeminiHeliumStatus();
+      const cloudReady = heliumStatus === 'server-ready' || heliumStatus === 'byok-ready';
+      if (cfg.provider === 'gemini' && !networkBlocked && cloudReady) {
         try {
           const res = await parseNotebookWithGeminiHelium({
             text,
@@ -1111,6 +1214,36 @@ export function NotebookLMTab({
     return nbResult.tasks.filter((t) => !existing.has(taskFingerprint(t.title, t.subject)));
   }, [nbResult, state.chapters]);
 
+  // Where an Ask will actually go, mirroring handleStudioAsk's routing.
+  const askDestination = (() => {
+    const checkedCount = activeSources.length;
+    const checkedLabel = `${checkedCount} checked source${checkedCount === 1 ? '' : 's'}`;
+    if (checkedCount === 0) {
+      return 'Destination: this device only — check a source above to ask across it. Nothing is sent.';
+    }
+    const networkBlocked =
+      askRoute.privacy.strictOffline || askRoute.privacy.mode === 'private';
+    if (askRoute.provider === 'browser-edge') {
+      return askRoute.edgeReady
+        ? `Destination: on-device AI in this browser — your question and excerpts from ${checkedLabel} stay on this device.`
+        : 'Destination: this device only (Local Grounded) — the on-device model is not loaded, so nothing is sent.';
+    }
+    if (networkBlocked) {
+      return `Destination: this device only (Local Grounded) — Private/Shield blocks cloud and local-server routes, so excerpts from ${checkedLabel} stay here.`;
+    }
+    if (askRoute.provider === 'gemini') {
+      const cloudReady =
+        askRoute.heliumStatus === 'server-ready' || askRoute.heliumStatus === 'byok-ready';
+      return cloudReady
+        ? `Destination: cloud Personal Assistant — your question and excerpts from ${checkedLabel} will be sent. Unchecked sources stay on this device.`
+        : 'Destination: this device only (Local Grounded) — cloud needs a configured server or your key, so nothing is sent.';
+    }
+    if (askRoute.provider === 'openjarvis') {
+      return `Destination: your local server — your question and excerpts from ${checkedLabel} go to that computer on your network, not the cloud. Unchecked sources stay on this device.`;
+    }
+    return `Destination: this device only (Local Grounded) — excerpts from ${checkedLabel} stay here.`;
+  })();
+
   return (
     <section className="pr-ios-notebook space-y-4">
       {/* Mode Switcher */}
@@ -1143,9 +1276,9 @@ export function NotebookLMTab({
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5 text-xs text-ink-muted">
-          <span className="tabular-nums">
-            <strong className="font-medium text-ink">{activeSources.length}</strong>/{allSources.length} checked ·{' '}
-            <strong className="font-medium text-ink">{totalWords}</strong> words
+          <span className="tabular-nums" title="Checked sources feed Ask, Guide, Glossary, Cards and Audio. Unchecked sources are not used there. Export uses its own category toggles.">
+            <strong className="font-medium text-ink">{activeSources.length}</strong> of {allSources.length} sources checked ·{' '}
+            <strong className="font-medium text-ink">{totalWords}</strong> words in checked sources
           </span>
           <button
             type="button"
@@ -1225,6 +1358,15 @@ export function NotebookLMTab({
             </div>
 
             {allSources.length > 0 && (
+              <p className="text-[11px] leading-relaxed text-ink-muted">
+                {activeSources.length} of {allSources.length} checked for Ask, Guide,
+                Glossary, Cards &amp; Audio. Unchecked sources are left out of those tools
+                {(sourceSearch.trim() || sourceSubjectFilter !== 'all') &&
+                  ` · showing ${filteredSources.length} matching the current search/filter`}
+                .
+              </p>
+            )}
+            {allSources.length > 0 && (
               <div className="space-y-2">
                 <div className="relative">
                   <Search className="pointer-events-none absolute left-2.5 top-2 h-3.5 w-3.5 text-ink-muted" aria-hidden="true" />
@@ -1252,27 +1394,53 @@ export function NotebookLMTab({
                   <button
                     type="button"
                     onClick={() => {
-                      const allChecked = filteredSources.every((s) => !uncheckedIds[s.id]);
+                      const allChecked = filteredSources.every((s) => isSourceChecked(s.id));
                       setAllFilteredChecked(!allChecked);
                     }}
                     className="px-1.5 py-1 text-[11px] font-medium text-primary hover:underline cursor-pointer whitespace-nowrap"
                   >
-                    {filteredSources.every((s) => !uncheckedIds[s.id]) ? 'None' : 'All'}
+                    {filteredSources.every((s) => isSourceChecked(s.id)) ? 'None' : 'All'}
                   </button>
                 </div>
               </div>
             )}
 
             {allSources.length === 0 ? (
-              <p className="pr-card bg-canvas p-3 text-xs leading-relaxed text-ink-secondary">
-                Tap <strong className="text-ink">+ New Note</strong> to start writing, upload a <code className="font-mono">.md/.txt</code> file, or save YouTube videos in the <strong className="text-ink">YouTube</strong> tab.
-              </p>
+              <div className="pr-card bg-canvas p-3 space-y-2 text-xs leading-relaxed text-ink-secondary">
+                <p className="font-semibold text-ink">No sources yet — start with one:</p>
+                <ol className="list-decimal space-y-1 pl-4">
+                  <li>Tap <strong className="text-ink">+ New Note</strong> and write or paste notes, upload a <code className="font-mono">.md/.txt</code> file, or save YouTube videos in the <strong className="text-ink">YouTube</strong> tab.</li>
+                  <li>Keep it checked here so Ask, Guide, Cards &amp; Audio can use it.</li>
+                  <li>Ask a question, or open the Cards tool and send cards to {ws.navLabels.grill}.</li>
+                </ol>
+                <button
+                  type="button"
+                  onClick={handleCreateNewNote}
+                  className="pr-pill inline-flex items-center gap-1.5 bg-primary px-3 py-1.5 text-[11px] font-semibold text-primary-ink hover:bg-primary-hover cursor-pointer"
+                >
+                  <Plus className="h-3 w-3" /> New Note
+                </button>
+              </div>
             ) : filteredSources.length === 0 ? (
-              <p className="py-4 text-center text-xs text-ink-muted">No matching sources.</p>
+              <div className="space-y-2 py-4 text-center">
+                <p className="text-xs text-ink-muted">
+                  No sources match this search/filter. Your {allSources.length} source{allSources.length === 1 ? '' : 's'} ({activeSources.length} checked) are unchanged.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSourceSearch('');
+                    setSourceSubjectFilter('all');
+                  }}
+                  className="pr-pill border border-line bg-surface px-3 py-1.5 text-[11px] font-medium text-ink hover:border-line-strong cursor-pointer"
+                >
+                  Clear search &amp; filter
+                </button>
+              </div>
             ) : (
               <div className="space-y-1.5 max-h-[58dvh] lg:max-h-[470px] overflow-y-auto pr-0.5 pr-scroll-subtle">
                 {filteredSources.map((src) => {
-                  const checked = !uncheckedIds[src.id];
+                  const checked = isSourceChecked(src.id);
                   const citeNum = citationIndexById.get(src.id);
                   const isCustom = src.id.startsWith('note:');
                   const isSelected = selectedSourceId === src.id && centerMode === 'editor';
@@ -1597,9 +1765,42 @@ export function NotebookLMTab({
                 <div className="flex-1 space-y-3 overflow-y-auto py-3 pr-1 max-h-[52dvh] lg:max-h-[400px] pr-scroll-subtle">
                   {studioMessages.length === 0 ? (
                     <div className="space-y-3 pt-2">
-                      <p className="text-xs text-ink-muted">
-                        Ask anything across your {activeSources.length} checked source{activeSources.length === 1 ? '' : 's'} — uses your active AI when ready, otherwise fast offline citation search:
-                      </p>
+                      {allSources.length === 0 ? (
+                        <div className="space-y-2">
+                          <p className="text-xs leading-relaxed text-ink-muted">
+                            Nothing to ask across yet. Create a note, upload a .md/.txt
+                            file, or save a YouTube video first — then check it in Sources
+                            and ask here.
+                          </p>
+                          <button
+                            type="button"
+                            onClick={handleCreateNewNote}
+                            className="pr-pill inline-flex items-center gap-1.5 bg-primary px-3 py-1.5 text-[11px] font-semibold text-primary-ink hover:bg-primary-hover cursor-pointer"
+                          >
+                            <Plus className="h-3 w-3" /> New Note
+                          </button>
+                        </div>
+                      ) : activeSources.length === 0 ? (
+                        <div className="space-y-2">
+                          <p className="text-xs leading-relaxed text-ink-muted">
+                            No sources are checked, so Ask, Guide, Cards &amp; Audio have
+                            nothing to use. Check at least one of your {allSources.length}{' '}
+                            source{allSources.length === 1 ? '' : 's'} in the Sources rail —
+                            unchecked sources stay out and are not sent anywhere.
+                          </p>
+                          <button
+                            type="button"
+                            onClick={() => setMobilePane('sources')}
+                            className="pr-pill border border-line bg-surface px-3 py-1.5 text-[11px] font-medium text-ink hover:border-line-strong cursor-pointer lg:hidden"
+                          >
+                            Choose sources
+                          </button>
+                        </div>
+                      ) : (
+                        <p className="text-xs text-ink-muted">
+                          Ask anything across your {activeSources.length} checked source{activeSources.length === 1 ? '' : 's'} (of {allSources.length} total):
+                        </p>
+                      )}
                       <div className="space-y-1.5">
                         {suggestedQuestions.map((sq) => (
                           <button
@@ -1709,12 +1910,15 @@ export function NotebookLMTab({
                   </div>
                 )}
 
+                <p className="mt-auto border-t border-line pt-3 text-[11px] leading-relaxed text-ink-muted">
+                  {askDestination}
+                </p>
                 <form
                   onSubmit={(e) => {
                     e.preventDefault();
                     void handleStudioAsk();
                   }}
-                  className="mt-auto flex items-center gap-2 border-t border-line pt-3"
+                  className="flex items-center gap-2 pt-2"
                 >
                   <button
                     type="button"
@@ -1843,6 +2047,15 @@ export function NotebookLMTab({
 
               {dockTab === 'cards' && (
                 <div className="space-y-2.5">
+                  {flashcards.length === 0 && (
+                    <p className="text-xs leading-relaxed text-ink-muted">
+                      {activeSources.length === 0
+                        ? 'No cards yet — check at least one source in the Sources rail and cards will be generated from it here.'
+                        : 'No cards could be generated from the checked sources yet. Add more detail to a checked note (definitions, formulas, steps), then send the cards to ' +
+                          ws.navLabels.grill +
+                          ' from here.'}
+                    </p>
+                  )}
                   {flashcards.length > 0 && (
                     <div className="flex items-center gap-2">
                       <button
@@ -2042,7 +2255,7 @@ export function NotebookLMTab({
                     <span className="inline-flex items-center gap-1">
                       <FileText className="h-3 w-3" /> {packWordCount} words (~{packReadMin} min read)
                     </span>
-                    {lastExportLabel && <span>· Exported {lastExportLabel}</span>}
+                    {lastExportLabel && <span>· Last exported {lastExportLabel}</span>}
                   </p>
                 </div>
                 <div className="flex items-center gap-2">
@@ -2086,11 +2299,11 @@ export function NotebookLMTab({
 
               <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 text-xs">
                 {[
-                  { label: `Notes (${customNotes.length})`, val: includeLocalNotes, set: setIncludeLocalNotes },
-                  { label: `YouTube (${filteredYouTube.length})`, val: includeYouTube, set: setIncludeYouTube },
-                  { label: 'Roadmap & Tasks', val: includeSyllabus, set: setIncludeSyllabus },
-                  { label: ws.errorLogTitle, val: includeErrors, set: setIncludeErrors },
-                  { label: 'Today Sessions', val: includeSessions, set: setIncludeSessions },
+                  { label: `Notes (${exportCounts.notes})`, val: includeLocalNotes, set: setIncludeLocalNotes },
+                  { label: `YouTube (${exportCounts.youtube})`, val: includeYouTube, set: setIncludeYouTube },
+                  { label: `Roadmap & Tasks (${exportCounts.roadmap})`, val: includeSyllabus, set: setIncludeSyllabus },
+                  { label: `${ws.errorLogTitle} (${exportCounts.errors})`, val: includeErrors, set: setIncludeErrors },
+                  { label: `Today Sessions (${exportCounts.sessions})`, val: includeSessions, set: setIncludeSessions },
                 ].map((opt) => (
                   <label
                     key={opt.label}
@@ -2109,6 +2322,18 @@ export function NotebookLMTab({
                 ))}
               </div>
 
+              <p
+                role={exportReady ? undefined : 'alert'}
+                className={`pr-card px-3 py-2 text-[11px] leading-relaxed ${
+                  exportReady
+                    ? 'border-primary/30 bg-primary-soft/25 text-ink-secondary'
+                    : 'border-alert/40 bg-alert-soft text-alert'
+                }`}
+              >
+                {exportReadiness} Export uses these categories and the subject scope —
+                not the checked sources in the Notebook studio.
+              </p>
+
               <pre className="pr-control max-h-72 min-w-0 overflow-x-hidden overflow-y-auto whitespace-pre-wrap p-3 font-sans text-xs leading-relaxed text-ink-secondary pr-scroll-subtle [overflow-wrap:anywhere]">
                 {packMarkdown}
               </pre>
@@ -2116,23 +2341,29 @@ export function NotebookLMTab({
               <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
+                  disabled={!exportReady}
+                  title={exportReady ? undefined : 'Select a category with items in this scope before exporting'}
                   onClick={() => handleExportPack('copy')}
-                  className="pr-pill inline-flex items-center gap-1.5 border border-primary bg-primary-soft px-3.5 py-2 text-xs font-semibold text-primary hover:bg-primary hover:text-primary-ink cursor-pointer"
+                  className="pr-pill inline-flex items-center gap-1.5 border border-primary bg-primary-soft px-3.5 py-2 text-xs font-semibold text-primary hover:bg-primary hover:text-primary-ink cursor-pointer disabled:cursor-not-allowed disabled:opacity-50"
                 >
                   {copiedKey === 'nb-pack' ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
                   <span>{copiedKey === 'nb-pack' ? 'Copied' : 'Copy Pack'}</span>
                 </button>
                 <button
                   type="button"
+                  disabled={!exportReady}
+                  title={exportReady ? undefined : 'Select a category with items in this scope before exporting'}
                   onClick={() => handleExportPack('md')}
-                  className="pr-pill inline-flex items-center gap-1.5 border border-line bg-surface px-3.5 py-2 text-xs font-medium text-ink hover:border-line-strong cursor-pointer"
+                  className="pr-pill inline-flex items-center gap-1.5 border border-line bg-surface px-3.5 py-2 text-xs font-medium text-ink hover:border-line-strong cursor-pointer disabled:cursor-not-allowed disabled:opacity-50"
                 >
                   <Download className="h-3.5 w-3.5" /> Download .md
                 </button>
                 <button
                   type="button"
+                  disabled={!exportReady}
+                  title={exportReady ? undefined : 'Select a category with items in this scope before exporting'}
                   onClick={() => handleExportPack('txt')}
-                  className="pr-pill inline-flex items-center gap-1.5 border border-line bg-surface px-3.5 py-2 text-xs font-medium text-ink hover:border-line-strong cursor-pointer"
+                  className="pr-pill inline-flex items-center gap-1.5 border border-line bg-surface px-3.5 py-2 text-xs font-medium text-ink hover:border-line-strong cursor-pointer disabled:cursor-not-allowed disabled:opacity-50"
                 >
                   <Download className="h-3.5 w-3.5" /> Download .txt
                 </button>

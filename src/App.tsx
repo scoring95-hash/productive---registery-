@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { Suspense, lazy, useEffect, useMemo, useState } from 'react';
+import React, { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
 import { AlertTriangle } from 'lucide-react';
 import { NavTab } from './types/study';
 import { StudyProvider, useStudy } from './context/StudyContext';
@@ -91,6 +91,80 @@ import { applyDepthMode, loadDepthMode } from './data/themes';
 
 const TAB_ORDER: NavTab[] = ['overview', 'today', 'syllabus', 'tests', 'grill', 'ai', 'customize'];
 
+const CHUNK_RELOAD_GUARD_KEY = 'pr-chunk-reload-attempted';
+
+/** A stale tab after a deploy fails to load the new lazy chunks. */
+function isChunkLoadError(error: Error): boolean {
+  return /ChunkLoadError|Loading chunk|dynamically imported module|Failed to fetch dynamically|Importing a module script failed|error loading dynamically imported/i.test(
+    `${error.name} ${error.message}`
+  );
+}
+
+/**
+ * Simple boundary around the views and the root. A chunk-load error
+ * (new deploy, stale tab) auto-reloads exactly once per session —
+ * sessionStorage guard prevents a reload loop — then offers a manual
+ * "Update available / Reload". Other errors show their message with a
+ * Reload button instead of a blank screen.
+ */
+class AppErrorBoundary extends React.Component<
+  { children: React.ReactNode },
+  { error: Error | null }
+> {
+  state: { error: Error | null } = { error: null };
+
+  static getDerivedStateFromError(error: Error) {
+    return { error };
+  }
+
+  componentDidCatch(error: Error) {
+    if (!isChunkLoadError(error)) return;
+    try {
+      if (window.sessionStorage.getItem(CHUNK_RELOAD_GUARD_KEY) === '1') return;
+      window.sessionStorage.setItem(CHUNK_RELOAD_GUARD_KEY, '1');
+    } catch {
+      // Storage restricted: do not auto-reload blindly; the manual
+      // Reload button below still recovers.
+      return;
+    }
+    window.location.reload();
+  }
+
+  render() {
+    const { error } = this.state;
+    if (!error) return this.props.children;
+    const chunkError = isChunkLoadError(error);
+    return (
+      <div className="mx-auto flex min-h-[50dvh] w-full max-w-xl items-center px-4 py-10">
+        <div
+          role="alert"
+          className="pr-panel w-full px-6 py-6 text-center"
+        >
+          <AlertTriangle
+            className="mx-auto h-6 w-6 text-boards"
+            aria-hidden="true"
+          />
+          <h1 className="pr-heading mt-3 text-xl font-semibold text-ink">
+            {chunkError ? 'Update available' : 'Something went wrong'}
+          </h1>
+          <p className="mt-2 text-sm leading-relaxed text-ink-secondary">
+            {chunkError
+              ? 'A newer version of the app is ready and this tab could not load part of it. Reload to get the latest — your data stays on this device.'
+              : error.message || 'An unexpected error stopped this view.'}
+          </p>
+          <button
+            type="button"
+            onClick={() => window.location.reload()}
+            className="pr-pill mt-5 inline-flex min-h-[44px] items-center bg-primary px-5 py-2 text-sm font-semibold text-primary-ink shadow-xs transition-colors hover:bg-primary-hover cursor-pointer"
+          >
+            Reload
+          </button>
+        </div>
+      </div>
+    );
+  }
+}
+
 function StudyShell() {
   const {
     state,
@@ -126,11 +200,27 @@ function StudyShell() {
   const ws = state.settings.workspace;
   const appName = ws.appName || 'Productive Registry';
 
-  // Ensure every tab switch lands cleanly at the top
+  // Tab switches land instantly at the top (CSS smooth-scroll must not
+  // animate through the new view), update the title, and move focus to main
+  // content for keyboard/screen-reader users after the first mount.
+  const firstTabRenderRef = useRef(true);
   useEffect(() => {
-    window.scrollTo({ top: 0, left: 0, behavior: 'auto' });
+    window.scrollTo({ top: 0, left: 0, behavior: 'instant' as ScrollBehavior });
     document.documentElement.dataset.activeTab = activeTab;
-  }, [activeTab]);
+    const tabLabels: Record<NavTab, string> = {
+      overview: 'Overview', today: 'Today', syllabus: 'Roadmap',
+      tests: 'Tests & Log', grill: 'Recall', ai: 'Personal Assistant',
+      customize: 'Customize',
+    };
+    if (document.documentElement.getAttribute('data-privacy-blur') !== 'true') {
+      document.title = `${tabLabels[activeTab]} · ${appName}`;
+    }
+    if (firstTabRenderRef.current) {
+      firstTabRenderRef.current = false;
+    } else {
+      document.getElementById('main-content')?.focus({ preventScroll: true });
+    }
+  }, [activeTab, appName]);
 
   // Android hardware back returns to Overview before minimizing the app.
   useEffect(() => {
@@ -403,15 +493,18 @@ function StudyShell() {
           tabIndex={-1}
           className="pr-ios-main mx-auto w-full max-w-[1360px] flex-1 px-4 pb-28 pt-4 sm:px-8 sm:pt-7 lg:px-11 lg:pb-20"
         >
-          <Suspense fallback={<ViewLoading />}>
-            {activeTab === 'overview' && <OverviewView />}
-            {activeTab === 'today' && <TodayView />}
-            {activeTab === 'syllabus' && <SyllabusRoadmapView />}
-            {activeTab === 'tests' && <TestsErrorLogView />}
-            {activeTab === 'grill' && <GrillMeView />}
-            {activeTab === 'ai' && <FreefallAIView />}
-            {activeTab === 'customize' && <CustomizeView />}
-          </Suspense>
+          {/* Keyed by tab so a crashed view does not block the others. */}
+          <AppErrorBoundary key={activeTab}>
+            <Suspense fallback={<ViewLoading />}>
+              {activeTab === 'overview' && <OverviewView />}
+              {activeTab === 'today' && <TodayView />}
+              {activeTab === 'syllabus' && <SyllabusRoadmapView />}
+              {activeTab === 'tests' && <TestsErrorLogView />}
+              {activeTab === 'grill' && <GrillMeView />}
+              {activeTab === 'ai' && <FreefallAIView />}
+              {activeTab === 'customize' && <CustomizeView />}
+            </Suspense>
+          </AppErrorBoundary>
         </main>
 
         <footer className="hidden lg:block px-11 pb-8 pt-2">
@@ -464,8 +557,10 @@ function StudyShell() {
 
 export default function App() {
   return (
-    <StudyProvider>
-      <StudyShell />
-    </StudyProvider>
+    <AppErrorBoundary>
+      <StudyProvider>
+        <StudyShell />
+      </StudyProvider>
+    </AppErrorBoundary>
   );
 }

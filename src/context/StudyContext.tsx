@@ -44,6 +44,7 @@ import {
   YouTubeSource,
 } from '../types/study';
 import { createDefaultState, STATE_VERSION } from '../data/defaults';
+import type { WorkspaceBlueprint } from '../data/blueprints';
 import {
   applySurfaceFinish,
   DepthMode,
@@ -55,7 +56,6 @@ import {
   saveDepthMode,
   ThemeId,
 } from '../data/themes';
-import { WORKSPACE_BLUEPRINTS } from '../data/blueprints';
 import {
   clearWorkspaceOverwriteBlock,
   EMPTY_BLOCK_LOG,
@@ -146,7 +146,6 @@ interface StudyContextValue {
 
   // Timer
   timer: PersistedTimerState | null;
-  timerElapsedSec: number;
   startTimer: (slot: TimerSlotKey) => void;
   pauseTimer: () => void;
   resetTimer: () => void;
@@ -352,7 +351,6 @@ export function StudyProvider({ children }: { children: React.ReactNode }) {
   const [timer, setTimer] = useState<PersistedTimerState | null>(() =>
     isVaultLocked() ? null : loadTimerState()
   );
-  const [nowTick, setNowTick] = useState<number>(() => Date.now());
 
   const latestStateRef = useRef<StudyOSState>(state);
   latestStateRef.current = state;
@@ -488,15 +486,6 @@ export function StudyProvider({ children }: { children: React.ReactNode }) {
     saveTimerState(timer);
   }, [timer]);
 
-  // Date.now()-anchored timer tick
-  useEffect(() => {
-    if (!timer || !timer.running) return;
-    const id = window.setInterval(() => {
-      setNowTick(Date.now());
-    }, 1000);
-    return () => window.clearInterval(id);
-  }, [timer?.running, timer?.slot, timer?.dateKey]);
-
   // Midnight rollover: split a running timer at midnight, and move the
   // selected date forward when the user was viewing "today".
   const lastObservedTodayRef = useRef<string>(getTodayKey());
@@ -549,7 +538,6 @@ export function StudyProvider({ children }: { children: React.ReactNode }) {
       }
       latestTimerRef.current = split.nextTimer;
       setTimer(split.nextTimer);
-      setNowTick(now);
       setToast({
         id: makeId('toast'),
         text: split.nextTimer
@@ -559,9 +547,13 @@ export function StudyProvider({ children }: { children: React.ReactNode }) {
       });
     };
     checkRollover();
-    const id = window.setInterval(checkRollover, 15000);
+    // 1s cadence matches the old nowTick-driven checks while a timer ran
+    // (midnight split/toast within ~1s). This only reads refs/Date and
+    // sets state when the date actually rolls over, so it never
+    // re-renders the provider or its consumers per second.
+    const id = window.setInterval(checkRollover, 1000);
     return () => window.clearInterval(id);
-  }, [nowTick]);
+  }, []);
 
   // Auto-dismiss toast (longer when an Undo action is present)
   useEffect(() => {
@@ -621,18 +613,9 @@ export function StudyProvider({ children }: { children: React.ReactNode }) {
     [state.dailyLogs, selectedDate]
   );
 
-  const timerElapsedSec = useMemo(() => {
-    if (!timer) return 0;
-    if (timer.running && timer.startedAtMs !== null) {
-      return timer.accumulatedSec + Math.max(0, Math.floor((nowTick - timer.startedAtMs) / 1000));
-    }
-    return timer.accumulatedSec;
-  }, [timer, nowTick]);
-
   const startTimer = useCallback(
     (slot: TimerSlotKey) => {
       const now = Date.now();
-      setNowTick(now);
       const prev = latestTimerRef.current;
       // Timer identity is (date, slot) and a fresh timer always belongs to
       // today — viewing a past/future date must not log focus there.
@@ -1018,31 +1001,45 @@ export function StudyProvider({ children }: { children: React.ReactNode }) {
 
   const applyBlueprint = useCallback(
     (blueprintId: string) => {
-      const bp = WORKSPACE_BLUEPRINTS.find((b) => b.id === blueprintId);
-      if (!bp) return;
-      prepareWorkspaceReplacement('Workspace template loaded.');
-      const next = normalizeState(bp.build());
-      setQuickStartDismissed(true);
-      setState((prev) => ({
-        ...next,
-        onboardingTemplateId: bp.id,
-        lastBackupAt: prev.lastBackupAt,
-        settings: {
-          ...next.settings,
-          theme: normalizeThemeId(prev.settings.theme),
-          studentName: prev.settings.studentName || next.settings.studentName,
-          workspace: {
-            ...next.settings.workspace,
-            // Primary navigation labels stay consistent across templates;
-            // users can still rename them later in Customize.
-            navLabels: createDefaultState().settings.workspace.navLabels,
+      // Blueprints (~84KB of template builders) load on demand instead of
+      // in the initial bundle. Callers stay fire-and-forget; the workspace
+      // is only touched after the chunk loads and the id resolves, and the
+      // success toast fires after the profile is applied. In practice the
+      // calling views (Overview/Customize) already loaded this chunk.
+      void (async () => {
+        let bp: WorkspaceBlueprint | undefined;
+        try {
+          const { WORKSPACE_BLUEPRINTS } = await import('../data/blueprints');
+          bp = WORKSPACE_BLUEPRINTS.find((b) => b.id === blueprintId);
+        } catch {
+          showToast('Could not load that profile. Please try again.', 'warning');
+          return;
+        }
+        if (!bp) return;
+        prepareWorkspaceReplacement('Workspace template loaded.');
+        const next = normalizeState(bp.build());
+        setQuickStartDismissed(true);
+        setState((prev) => ({
+          ...next,
+          onboardingTemplateId: bp.id,
+          lastBackupAt: prev.lastBackupAt,
+          settings: {
+            ...next.settings,
+            theme: normalizeThemeId(prev.settings.theme),
+            studentName: prev.settings.studentName || next.settings.studentName,
+            workspace: {
+              ...next.settings.workspace,
+              // Primary navigation labels stay consistent across templates;
+              // users can still rename them later in Customize.
+              navLabels: createDefaultState().settings.workspace.navLabels,
+            },
           },
-        },
-      }));
-      setSelectedDateRaw(getTodayKey());
-      setSundayPreviewOverride(null);
-      setTimer(null);
-      showToast(`Loaded profile: ${bp.name}`, 'success');
+        }));
+        setSelectedDateRaw(getTodayKey());
+        setSundayPreviewOverride(null);
+        setTimer(null);
+        showToast(`Loaded profile: ${bp.name}`, 'success');
+      })();
     },
     [showToast, prepareWorkspaceReplacement]
   );
@@ -3441,131 +3438,161 @@ export function StudyProvider({ children }: { children: React.ReactNode }) {
     showToast('Workspace reset to defaults.', 'info');
   }, [showToast, prepareWorkspaceReplacement]);
 
-  const value: StudyContextValue = {
-    state,
-    activeTab,
-    setActiveTab,
-    selectedDate,
-    setSelectedDate,
-    sundayPreviewOverride,
-    setSundayPreviewOverride,
-    quickLogOpen,
-    setQuickLogOpen,
-    quickLogMode,
-    openQuickLog,
-    planImportOpen,
-    setPlanImportOpen,
-    focusModeOpen,
-    focusModeKind,
-    openFocusMode,
-    closeFocusMode,
-    activeLog,
-    toast,
-    showToast,
-    dismissToast,
-    storageWarning,
-    timer,
-    timerElapsedSec,
-    startTimer,
-    pauseTimer,
-    resetTimer,
-    saveTimerToBlock,
-    updateSettings,
-    updateWorkspace,
-    updateFeatures,
-    updateNavLabels,
-    updateStatusLabels,
-    updateBlockTrack,
-    updateBlockConfig,
-    setTheme,
-    toggleTheme,
-    applyBlueprint,
-    updateBlock,
-    addExecutionBlock,
-    updateExecutionBlock,
-    deleteExecutionBlock,
-    moveExecutionBlock,
-    toggleMvdMode,
-    toggleMvdCheck,
-    updateMvdTask,
-    toggleSundayCheck,
-    adjustTechMinutes,
-    addBudgetTracker,
-    updateBudgetTracker,
-    deleteBudgetTracker,
-    moveBudgetTracker,
-    adjustTrackerMinutes,
-    addExtraStudyMinutes,
-    addPwLecture,
-    togglePwLectureCheck,
-    deletePwLecture,
-    addChapter,
-    updateChapter,
-    setChapterStatus,
-    startChapterTimeBox,
-    clearChapterTimeBox,
-    deleteChapter,
-    togglePhase3Milestone,
-    addPhase3Milestone,
-    deletePhase3Milestone,
-    addTest,
-    updateTest,
-    rescheduleTest,
-    deleteTest,
-    addErrorLog,
-    updateErrorLog,
-    reviewErrorLog,
-    deleteErrorLog,
-    updatePhaseCard,
-    resetPhaseCards,
-    updateExamCard,
-    resetExamCards,
-    addGrillCard,
-    updateGrillCard,
-    reviewGrillCard,
-    deleteGrillCard,
-    addYouTubeSource,
-    updateYouTubeSource,
-    toggleYouTubeWatched,
-    deleteYouTubeSource,
-    applyProposedAction,
-    applyProposedActionsBatch,
-    undoLastHeliumRun,
-    canUndoHelium,
-    addGoal,
-    addGoalsBatch,
-    toggleGoal,
-    updateGoal,
-    deleteGoal,
-    addChaptersBatch,
-    addTestsBatch,
-    setLastCatchUp,
-    stepChapterUnit,
-    setPlanMeta,
-    setBudgetPlan,
-    toggleRechargeDate,
-    addRechargeDatesBatch,
-    addHabit,
-    addHabitsBatch,
-    updateHabit,
-    moveHabit,
-    deleteHabit,
-    cycleHabitMark,
-    setHabitMark,
-    setMonthNote,
-    addWeeklyPlan,
-    addWeeklyPlansBatch,
-    toggleWeeklyPlan,
-    deleteWeeklyPlan,
-    addScheduledTask,
-    addScheduledTasksBatch,
-    toggleScheduledTask,
-    deleteScheduledTask,
-    importJsonState,
-    markBackupExported,
-    mergeMonthlyArchive,
-    resetAllData,
-  };
+  // Memoized so a provider re-render that changes nothing in the value
+  // does not re-render every consumer. Deps must list every field below
+  // (all are state, stable setters, or useCallback/useMemo results).
+  const value = useMemo<StudyContextValue>(
+    () => ({
+      state,
+      activeTab,
+      setActiveTab,
+      selectedDate,
+      setSelectedDate,
+      sundayPreviewOverride,
+      setSundayPreviewOverride,
+      quickLogOpen,
+      setQuickLogOpen,
+      quickLogMode,
+      openQuickLog,
+      planImportOpen,
+      setPlanImportOpen,
+      focusModeOpen,
+      focusModeKind,
+      openFocusMode,
+      closeFocusMode,
+      activeLog,
+      toast,
+      showToast,
+      dismissToast,
+      storageWarning,
+      timer,
+      startTimer,
+      pauseTimer,
+      resetTimer,
+      saveTimerToBlock,
+      updateSettings,
+      updateWorkspace,
+      updateFeatures,
+      updateNavLabels,
+      updateStatusLabels,
+      updateBlockTrack,
+      updateBlockConfig,
+      setTheme,
+      toggleTheme,
+      applyBlueprint,
+      updateBlock,
+      addExecutionBlock,
+      updateExecutionBlock,
+      deleteExecutionBlock,
+      moveExecutionBlock,
+      toggleMvdMode,
+      toggleMvdCheck,
+      updateMvdTask,
+      toggleSundayCheck,
+      adjustTechMinutes,
+      addBudgetTracker,
+      updateBudgetTracker,
+      deleteBudgetTracker,
+      moveBudgetTracker,
+      adjustTrackerMinutes,
+      addExtraStudyMinutes,
+      addPwLecture,
+      togglePwLectureCheck,
+      deletePwLecture,
+      addChapter,
+      updateChapter,
+      setChapterStatus,
+      startChapterTimeBox,
+      clearChapterTimeBox,
+      deleteChapter,
+      togglePhase3Milestone,
+      addPhase3Milestone,
+      deletePhase3Milestone,
+      addTest,
+      updateTest,
+      rescheduleTest,
+      deleteTest,
+      addErrorLog,
+      updateErrorLog,
+      reviewErrorLog,
+      deleteErrorLog,
+      updatePhaseCard,
+      resetPhaseCards,
+      updateExamCard,
+      resetExamCards,
+      addGrillCard,
+      updateGrillCard,
+      reviewGrillCard,
+      deleteGrillCard,
+      addYouTubeSource,
+      updateYouTubeSource,
+      toggleYouTubeWatched,
+      deleteYouTubeSource,
+      applyProposedAction,
+      applyProposedActionsBatch,
+      undoLastHeliumRun,
+      canUndoHelium,
+      addGoal,
+      addGoalsBatch,
+      toggleGoal,
+      updateGoal,
+      deleteGoal,
+      addChaptersBatch,
+      addTestsBatch,
+      setLastCatchUp,
+      stepChapterUnit,
+      setPlanMeta,
+      setBudgetPlan,
+      toggleRechargeDate,
+      addRechargeDatesBatch,
+      addHabit,
+      addHabitsBatch,
+      updateHabit,
+      moveHabit,
+      deleteHabit,
+      cycleHabitMark,
+      setHabitMark,
+      setMonthNote,
+      addWeeklyPlan,
+      addWeeklyPlansBatch,
+      toggleWeeklyPlan,
+      deleteWeeklyPlan,
+      addScheduledTask,
+      addScheduledTasksBatch,
+      toggleScheduledTask,
+      deleteScheduledTask,
+      importJsonState,
+      markBackupExported,
+      mergeMonthlyArchive,
+      resetAllData,
+    }),
+    [
+    state, activeTab, setActiveTab, selectedDate, setSelectedDate, sundayPreviewOverride,
+    setSundayPreviewOverride, quickLogOpen, setQuickLogOpen, quickLogMode, openQuickLog,
+    planImportOpen, setPlanImportOpen, focusModeOpen, focusModeKind, openFocusMode, closeFocusMode,
+    activeLog, toast, showToast, dismissToast, storageWarning, timer, startTimer, pauseTimer,
+    resetTimer, saveTimerToBlock, updateSettings, updateWorkspace, updateFeatures, updateNavLabels,
+    updateStatusLabels, updateBlockTrack, updateBlockConfig, setTheme, toggleTheme, applyBlueprint,
+    updateBlock, addExecutionBlock, updateExecutionBlock, deleteExecutionBlock, moveExecutionBlock,
+    toggleMvdMode, toggleMvdCheck, updateMvdTask, toggleSundayCheck, adjustTechMinutes,
+    addBudgetTracker, updateBudgetTracker, deleteBudgetTracker, moveBudgetTracker,
+    adjustTrackerMinutes, addExtraStudyMinutes, addPwLecture, togglePwLectureCheck,
+    deletePwLecture, addChapter, updateChapter, setChapterStatus, startChapterTimeBox,
+    clearChapterTimeBox, deleteChapter, togglePhase3Milestone, addPhase3Milestone,
+    deletePhase3Milestone, addTest, updateTest, rescheduleTest, deleteTest, addErrorLog,
+    updateErrorLog, reviewErrorLog, deleteErrorLog, updatePhaseCard, resetPhaseCards,
+    updateExamCard, resetExamCards, addGrillCard, updateGrillCard, reviewGrillCard,
+    deleteGrillCard, addYouTubeSource, updateYouTubeSource, toggleYouTubeWatched,
+    deleteYouTubeSource, applyProposedAction, applyProposedActionsBatch, undoLastHeliumRun,
+    canUndoHelium, addGoal, addGoalsBatch, toggleGoal, updateGoal, deleteGoal, addChaptersBatch,
+    addTestsBatch, setLastCatchUp, stepChapterUnit, setPlanMeta, setBudgetPlan, toggleRechargeDate,
+    addRechargeDatesBatch, addHabit, addHabitsBatch, updateHabit, moveHabit, deleteHabit,
+    cycleHabitMark, setHabitMark, setMonthNote, addWeeklyPlan, addWeeklyPlansBatch,
+    toggleWeeklyPlan, deleteWeeklyPlan, addScheduledTask, addScheduledTasksBatch,
+    toggleScheduledTask, deleteScheduledTask, importJsonState, markBackupExported,
+    mergeMonthlyArchive, resetAllData
+    ]
+  );
 
   return <StudyContext.Provider value={value}>{children}</StudyContext.Provider>;
 }
@@ -3576,4 +3603,43 @@ export function useStudy() {
     throw new Error('useStudy must be used inside StudyProvider');
   }
   return ctx;
+}
+
+/**
+ * Live elapsed seconds for the active timer, ticking locally in the
+ * calling component only. The provider deliberately does not tick:
+ * a per-second context update used to re-render every useStudy()
+ * consumer in the app. Only components that display the running
+ * clock (TopBar/Sidebar, Focus Mode, Today) should call this.
+ *
+ * Value semantics match the old provider computation exactly:
+ * accumulatedSec plus whole seconds since startedAtMs while running,
+ * accumulatedSec when paused, 0 with no timer. Pause/resume/save are
+ * still computed from Date.now() in the provider handlers, so the
+ * displayed second can lag the wall clock by <1s (interval phase)
+ * but logged minutes never depend on this hook.
+ */
+export function useTimerElapsedSec(): number {
+  const { timer } = useStudy();
+  const [nowTick, setNowTick] = useState<number>(() => Date.now());
+  const running = Boolean(timer?.running);
+  const startedAtMs = timer?.startedAtMs ?? null;
+
+  useEffect(() => {
+    if (!running) return;
+    setNowTick(Date.now());
+    const id = window.setInterval(() => {
+      setNowTick(Date.now());
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [running, startedAtMs]);
+
+  if (!timer) return 0;
+  if (timer.running && timer.startedAtMs !== null) {
+    return (
+      timer.accumulatedSec +
+      Math.max(0, Math.floor((nowTick - timer.startedAtMs) / 1000))
+    );
+  }
+  return timer.accumulatedSec;
 }

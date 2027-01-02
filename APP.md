@@ -30,14 +30,35 @@ npm run android:debug
 GitHub Actions also builds a debug APK artifact on every relevant push to
 `main` (workflow: **Mobile Apps** → `productive-registry-debug-apk`).
 
-Play Store release (signed AAB) still needs your upload keystore:
+Stable signed release builds use your upload keystore. Never commit the
+keystore or its passwords, and never paste them in chat.
+
+For GitHub Actions, add these repository secrets in
+**GitHub → Settings → Secrets and variables → Actions**:
+
+- `ANDROID_KEYSTORE_BASE64` — base64 of your `.jks`/`.keystore` file
+- `ANDROID_KEYSTORE_PASSWORD`
+- `ANDROID_KEY_ALIAS`
+- `ANDROID_KEY_PASSWORD`
+
+When those secrets exist, the **Mobile Apps** workflow also builds a signed
+release APK + AAB artifact (`productive-registry-signed-release`). When they
+are absent, that job is skipped and only the debug APK is built.
+
+For a local signed build, either set `ANDROID_KEYSTORE_PATH`,
+`ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, and `ANDROID_KEY_PASSWORD`,
+or create an ignored `android/keystore.properties` file with `storeFile`,
+`storePassword`, `keyAlias`, and `keyPassword`, then run:
 
 ```bash
 npm run android:release
 # android/app/build/outputs/bundle/release/app-release.aab
 ```
 
-Never commit the keystore or its passwords.
+Important: the first signed release APK will not install over a debug-signed
+APK because the signature changes. Export an encrypted backup first, uninstall
+the debug build once, install the signed build, then future signed updates can
+install over it normally.
 
 ## iOS
 

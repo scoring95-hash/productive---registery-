@@ -39,6 +39,7 @@ import {
   vaultSetItem,
 } from '../utils/privacyCrypto';
 import { updateAiThreadActionStatuses } from '../utils/aiChatStorage';
+import { describeAiActionDetail } from '../utils/aiActionGuard';
 
 const AUTO_APPLY_KEY = 'productive_registry_helium_auto_apply_v1';
 
@@ -441,7 +442,7 @@ export function HeliumCommandHead({
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
           <p className="text-[11px] leading-relaxed text-white/70" role="status">
             {autoApply
-              ? 'Auto-apply is on for low-impact additions only. Moves, completions, and removals still preview first, with undo after applying.'
+              ? 'Auto-apply is on for low-impact additions only. Moves, completions, removals, and study/tech logs still preview first, with undo after applying.'
               : 'Changes preview first. You confirm.'}
           </p>
           <details className="group relative">
@@ -461,7 +462,7 @@ export function HeliumCommandHead({
                     saveAutoApply(next);
                     showToast(
                       next
-                        ? 'Auto-apply ON for low-impact additions only. Moves, completions, and removals always wait for your review (Undo available).'
+                        ? 'Auto-apply ON for low-impact additions only. Moves, completions, removals, and study/tech logs always wait for your review (Undo available).'
                         : 'Ask-first ON: your Personal Assistant previews actions before applying.',
                       'info'
                     );
@@ -611,12 +612,20 @@ export function HeliumCommandHead({
                 <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
                   {actionsState.map((act) => {
                     const done = act.status === 'applied';
+                    const detail = describeAiActionDetail(act.name, act.args, selectedDate);
                     return (
                       <div
                         key={act.id}
                         className="flex items-center justify-between gap-2 rounded-xl bg-white/12 px-3 py-2 text-[11px] ring-1 ring-white/20"
                       >
-                        <span className="min-w-0 font-medium leading-snug text-white">{act.summary}</span>
+                        <span className="min-w-0">
+                          <span className="block font-medium leading-snug text-white">{act.summary}</span>
+                          {detail && (
+                            <span className="mt-0.5 block break-words leading-snug text-white/70">
+                              Exact change: {detail}
+                            </span>
+                          )}
+                        </span>
                         {done ? (
                           <span className="inline-flex shrink-0 items-center gap-1 text-emerald-200 font-semibold">
                             <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />

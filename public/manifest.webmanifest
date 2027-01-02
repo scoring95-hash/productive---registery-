@@ -1,5 +1,5 @@
 {
-  "name": "Productive Registry — Focus & Study OS",
+  "name": "Productive Registry \u2014 Focus & Study OS",
   "short_name": "Registry",
   "description": "A distraction-free, local-first personal operating system built around flexible daily focus blocks, active recall drills, and curated luxury themes.",
   "start_url": "/",
@@ -13,5 +13,13 @@
       "type": "image/svg+xml",
       "purpose": "any maskable"
     }
+  ],
+  "id": "/",
+  "scope": "/",
+  "lang": "en",
+  "dir": "ltr",
+  "categories": [
+    "productivity",
+    "education"
   ]
 }

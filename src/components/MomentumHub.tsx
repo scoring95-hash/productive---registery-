@@ -2,7 +2,6 @@ import React, { useMemo } from 'react';
 import {
   Flame,
   History,
-  NotebookPen,
   Play,
   ShieldCheck,
   Sunrise,
@@ -21,19 +20,12 @@ import { formatReadableDate, getTodayKey } from '../utils/storage';
 
 /**
  * Comeback + assistant brief + rewards + trust, sequenced as one compact
- * hub under Easy Start so Overview does not fill with competing cards.
- * Every number is derived from real local history.
+ * hub after Progress/metrics so Overview does not fill with competing
+ * cards. Every number is derived from real local history.
  */
 export function MomentumHub() {
-  const {
-    state,
-    timer,
-    startTimer,
-    openFocusMode,
-    openQuickLog,
-    setActiveTab,
-    showToast,
-  } = useStudy();
+  const { state, timer, startTimer, openFocusMode, setActiveTab, showToast } =
+    useStudy();
   const todayKey = getTodayKey();
   const hour = new Date().getHours();
 
@@ -115,14 +107,8 @@ export function MomentumHub() {
                 <Play className="h-4 w-4" aria-hidden="true" />
                 {timer ? 'Open Focus Mode' : 'Start smallest block'}
               </button>
-              <button
-                type="button"
-                onClick={() => openQuickLog()}
-                className="pr-pill inline-flex min-h-[44px] items-center gap-1.5 px-3 py-2 text-sm font-medium text-ink-muted transition-colors hover:bg-surface-muted hover:text-ink cursor-pointer"
-              >
-                <NotebookPen className="h-4 w-4" aria-hidden="true" />
-                Log in seconds
-              </button>
+              {/* No duplicate log button here: Easy Start already owns
+                  the one-tap quick-log entry. */}
             </div>
           </div>
         </div>
@@ -225,29 +211,33 @@ export function MomentumHub() {
             </p>
           </div>
 
-          <div className="pr-panel px-5 py-4">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div className="min-w-0">
-                <p className="inline-flex items-center gap-1.5 text-sm font-semibold text-ink">
-                  <ShieldCheck className="h-4 w-4 text-primary" aria-hidden="true" />
-                  Your data stays on this device
-                </p>
-                <p className={`mt-1 text-xs leading-relaxed ${backup.due ? 'font-medium text-alert' : 'text-ink-muted'}`}>
-                  {backup.message}
-                  {keyMode
-                    ? ` API key is kept ${keyMode === 'persistent' ? 'in the encrypted browser vault' : 'in current page memory only (lost on reload)'}.`
-                    : ' No browser API key is saved.'}
-                </p>
+          {/* Backup/trust card only when a backup is actually due —
+              otherwise it is permanent noise next to the rewards. */}
+          {backup.due && (
+            <div className="pr-panel px-5 py-4">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <p className="inline-flex items-center gap-1.5 text-sm font-semibold text-ink">
+                    <ShieldCheck className="h-4 w-4 text-primary" aria-hidden="true" />
+                    Your data stays on this device
+                  </p>
+                  <p className="mt-1 text-xs leading-relaxed font-medium text-alert">
+                    {backup.message}
+                    {keyMode
+                      ? ` API key is kept ${keyMode === 'persistent' ? 'in the encrypted browser vault' : 'in current page memory only (lost on reload)'}.`
+                      : ' No browser API key is saved.'}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={openPrivacy}
+                  className="pr-pill inline-flex min-h-[44px] shrink-0 items-center border border-line bg-surface px-4 py-2 text-sm font-medium text-ink-secondary transition-colors hover:border-line-strong hover:text-ink cursor-pointer"
+                >
+                  Protected backup
+                </button>
               </div>
-              <button
-                type="button"
-                onClick={openPrivacy}
-                className="pr-pill inline-flex min-h-[44px] shrink-0 items-center border border-line bg-surface px-4 py-2 text-sm font-medium text-ink-secondary transition-colors hover:border-line-strong hover:text-ink cursor-pointer"
-              >
-                Protected backup
-              </button>
             </div>
-          </div>
+          )}
         </div>
       </div>
     </section>

@@ -92,6 +92,16 @@ approve or reject it. **Nothing auto-applies**, there is no live remote read
 or write, and the MCP endpoint's packet tools are stateless validators only.
 Disconnect-all and reset are available in the same panel.
 
+The panel opens with a **“Connect Raphael privately”** checklist that walks
+the owner through this same Phase 1 flow in order — leave Private only
+deliberately, choose Read-only or Ask Before Writing, grant scopes, copy the
+instructions and scoped summary to Raphael, then approve any returned packet.
+It is setup guidance only: it does not create a live/public connection, grant
+Raphael independent access, or add an unauthenticated endpoint. The owner
+remains in control, Private/Strict Offline overrides linked AI, and pause or
+disconnect is always available. An authenticated live connection is a future
+Phase 2 design, not an enabled feature.
+
 > **Public deployment warning:** do not expose an unrestricted owner-funded
 > Gemini key to the internet. AI endpoints are rate-limited and same-origin
 > checked, but that is not authentication — prefer user BYOK or platform/auth

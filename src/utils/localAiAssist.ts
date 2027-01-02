@@ -2,6 +2,7 @@ import { CustomGrillCard, StudyOSState } from '../types/study';
 import { GEMINI_HELIUM_LABEL, sendGeminiHeliumChat } from './geminiHelium';
 import { loadLocalCustomNotes } from './notebookEngine';
 import { loadOpenJarvisConfig, sendOpenJarvisChat } from './openJarvis';
+import { getPrivacyPrefs } from './privacyCrypto';
 import { getBlockLog, getExecutionBlocks } from './storage';
 import { getWebEdgeSnapshot, streamWebEdgeChat } from './webEdgeAI';
 
@@ -58,11 +59,17 @@ function tryExtractJson(raw: string): Record<string, unknown> | null {
 
 async function runActiveLocalModel(
   systemPrompt: string,
-  userPrompt: string
+  userPrompt: string,
+  options?: { cloudAllowed?: boolean }
 ): Promise<LocalAiTextResult | null> {
   const cfg = loadOpenJarvisConfig();
+  const privacy = getPrivacyPrefs();
+  // Private mode / Strict Offline Shield block cloud and LAN routes;
+  // the on-device model may still run (nothing leaves the device).
+  const networkBlocked = privacy.strictOffline || privacy.mode === 'private';
 
   if (cfg.provider === 'gemini') {
+    if (networkBlocked || options?.cloudAllowed === false) return null;
     try {
       const res = await sendGeminiHeliumChat({
         message: [
@@ -107,6 +114,7 @@ async function runActiveLocalModel(
   }
 
   if (cfg.provider === 'openjarvis') {
+    if (networkBlocked) return null;
     try {
       const res = await sendOpenJarvisChat({
         baseUrl: cfg.baseUrl,
@@ -187,14 +195,18 @@ export async function suggestTodayFocus(
     engineLabel: 'Local Coach · On-device',
   };
 
+  const flags = getPrivacyPrefs().aiContextFlags;
   const modelOut = await runActiveLocalModel(
     'Respond ONLY with valid JSON: {"headline":"short calm sentence","bullets":["2-3 short concrete actions"]}. Do not include markdown fences.',
     JSON.stringify({
       date: selectedDate,
       incompleteBlocks: incompleteBlocks.slice(0, 3).map((b) => b.title),
       openTasks: dayTasks.slice(0, 3).map((t) => t.title),
-      topPendingTopics: pendingTopics.slice(0, 3).map((c) => `${c.title} (${c.subject})`),
-      openReviewItems: openErrors.length,
+      // Roadmap titles / mistake counts only when those categories are on.
+      topPendingTopics: flags.roadmap
+        ? pendingTopics.slice(0, 3).map((c) => `${c.title} (${c.subject})`)
+        : [],
+      openReviewItems: flags.errors ? openErrors.length : 0,
     })
   );
 
@@ -256,6 +268,9 @@ export async function suggestRoadmapNext(state: StudyOSState): Promise<RoadmapFo
     engineLabel: 'Local Coach · On-device',
   };
 
+  // Roadmap titles go to an engine only when that category is enabled;
+  // otherwise the deterministic local pick above stands.
+  if (!getPrivacyPrefs().aiContextFlags.roadmap) return fallback;
   const modelOut = await runActiveLocalModel(
     'Respond ONLY with valid JSON: {"headline":"1 short recommendation","bullets":["up to 3 concise picks with reason"]}. No markdown.',
     JSON.stringify({
@@ -338,19 +353,25 @@ export async function analyzeErrorPatterns(state: StudyOSState): Promise<ErrorPa
     engineLabel: 'Local Coach · On-device',
   };
 
-  const modelOut = await runActiveLocalModel(
-    'Respond ONLY with valid JSON: {"headline":"1 short insight","bullets":["up to 3 short pattern bullets & fixes"]}. No markdown.',
-    JSON.stringify({
-      openCount: open.length,
-      entries: (open.length > 0 ? open : all).slice(0, 8).map((e) => ({
-        subject: e.subject,
-        chapter: e.chapter,
-        type: e.mistakeType,
-        summary: e.summary,
-        takeaway: e.takeaway,
-      })),
-    })
-  );
+  // Mistake summaries go to cloud (or any engine) only when the errors
+  // context category is enabled; otherwise stay deterministic/local.
+  const flags = getPrivacyPrefs().aiContextFlags;
+  const modelOut = flags.errors
+    ? await runActiveLocalModel(
+        'Respond ONLY with valid JSON: {"headline":"1 short insight","bullets":["up to 3 short pattern bullets & fixes"]}. No markdown.',
+        JSON.stringify({
+          openCount: open.length,
+          entries: (open.length > 0 ? open : all).slice(0, 8).map((e) => ({
+            subject: e.subject,
+            chapter: e.chapter,
+            type: e.mistakeType,
+            summary: e.summary,
+            takeaway: e.takeaway,
+          })),
+        }),
+        { cloudAllowed: flags.errors }
+      )
+    : null;
 
   if (!modelOut) return fallback;
   const parsed = tryExtractJson(modelOut.text);
@@ -423,14 +444,24 @@ export async function generateCardsWithLocalAi(
     });
   }
 
-  // Ask active local LLM if connected for richer cards
+  // Ask active local LLM if connected for richer cards. Roadmap titles
+  // and mistake summaries are included only when those categories are on;
+  // the deterministic cards above are built locally either way.
+  const flags = getPrivacyPrefs().aiContextFlags;
   const modelOut = await runActiveLocalModel(
     'Generate 3 concise active-recall flashcards as ONLY valid JSON: {"cards":[{"subject":"short","chapter":"short","question":"clear prompt","answer":"concise answer"}]}. No markdown.',
     JSON.stringify({
       topic: topicHint || 'priority weak areas',
       subjects: ws.subjects.slice(0, 4),
-      pendingTopics: state.chapters.filter((c) => c.status !== 'Done').slice(0, 5).map((c) => c.title),
-      mistakes: state.errorLog.filter((e) => e.status === 'Revisit').slice(0, 4).map((e) => `${e.chapter}: ${e.takeaway || e.summary}`),
+      pendingTopics: flags.roadmap
+        ? state.chapters.filter((c) => c.status !== 'Done').slice(0, 5).map((c) => c.title)
+        : [],
+      mistakes: flags.errors
+        ? state.errorLog
+            .filter((e) => e.status === 'Revisit')
+            .slice(0, 4)
+            .map((e) => `${e.chapter}: ${e.takeaway || e.summary}`)
+        : [],
     })
   );
 

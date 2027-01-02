@@ -18,7 +18,7 @@ import {
   X,
 } from 'lucide-react';
 import { Subject, TrackCategory } from '../types/study';
-import { useStudy } from '../context/StudyContext';
+import { useStudy, useTimerElapsedSec } from '../context/StudyContext';
 import {
   compute24HourBudget,
   computeDayTotals,
@@ -52,6 +52,15 @@ function makeButtonLabel(label: string, fallback: string): string {
   return base.length > 14 ? `${base.slice(0, 12)}…` : base;
 }
 
+/**
+ * Leaf clock badge: ticks locally so the (large) TodayView does not
+ * re-render every second while a timer runs.
+ */
+function TimerElapsedText() {
+  const timerElapsedSec = useTimerElapsedSec();
+  return <>{formatSecondsTimer(timerElapsedSec)}</>;
+}
+
 export function TodayView() {
   const {
     state,
@@ -63,7 +72,6 @@ export function TodayView() {
     openQuickLog,
     setActiveTab,
     timer,
-    timerElapsedSec,
     startTimer,
     pauseTimer,
     resetTimer,
@@ -1026,15 +1034,29 @@ export function TodayView() {
                     <div className="flex min-w-0 flex-1 items-center gap-1.5 sm:gap-2.5">
                       <button
                         type="button"
-                        onClick={() =>
+                        onClick={() => {
+                          // Honest completion: toggling done never
+                          // invents minutes. minutesLogged is left
+                          // untouched (the expanded row's minutes input
+                          // is the explicit way to log time); completing
+                          // with 0 logged prompts for the actual minutes
+                          // instead of auto-crediting the full target.
+                          const completingWithNoMinutes =
+                            !block.completed && block.minutesLogged === 0;
                           updateBlock(selectedDate, meta.id, {
                             completed: !block.completed,
-                            minutesLogged:
-                              !block.completed && block.minutesLogged === 0
-                                ? Math.round(targetMin)
-                                : block.minutesLogged,
-                          })
-                        }
+                          });
+                          if (completingWithNoMinutes) {
+                            showToast(
+                              `Marked “${meta.title}” complete with 0 minutes logged — add your actual minutes so progress stays honest.`,
+                              'info',
+                              {
+                                label: 'Add minutes',
+                                onClick: () => setExpandedBlockId(meta.id),
+                              }
+                            );
+                          }
+                        }}
                         aria-label={`Mark ${meta.title} ${block.completed ? 'incomplete' : 'complete'}`}
                         className="flex h-[44px] w-[44px] shrink-0 items-center justify-center rounded-full cursor-pointer sm:h-8 sm:w-8"
                       >
@@ -1081,7 +1103,7 @@ export function TodayView() {
                     <div className="flex items-center gap-1.5 shrink-0">
                       {isTimerForThis && (
                         <span className="pr-pill bg-surface px-2.5 py-1 font-mono text-xs font-semibold tabular-nums text-ink border border-line">
-                          {formatSecondsTimer(timerElapsedSec)}
+                          <TimerElapsedText />
                         </span>
                       )}
                       {isTimerForThis && timer.running ? (
