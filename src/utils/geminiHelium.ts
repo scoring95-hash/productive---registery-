@@ -4,10 +4,10 @@ import {
   hasMemoryOnlyGeminiKey,
   isStrictOfflineEnabled,
   isVaultEncryptionEnabled,
+  savePersistentGeminiKeyToEncryptedVault,
   setMemoryOnlyGeminiKey,
   vaultGetItem,
   vaultRemoveItem,
-  vaultSetItem,
 } from './privacyCrypto';
 import { redactSensitiveText, sanitizeForAi } from './privacy';
 
@@ -412,7 +412,7 @@ export function saveGeminiApiKey(
   if (actualMode === 'session') {
     setMemoryOnlyGeminiKey(clean);
   } else {
-    const saved = vaultSetItem(GEMINI_KEY_STORAGE_KEY, clean);
+    const saved = savePersistentGeminiKeyToEncryptedVault(clean);
     if (!saved.ok) {
       setMemoryOnlyGeminiKey(clean);
       actualMode = 'session';

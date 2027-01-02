@@ -712,6 +712,34 @@ export function clearMemoryOnlyGeminiKey(): void {
   removeLegacyGeminiKeyCopies();
 }
 
+/**
+ * Dedicated persistent Gemini-key path. The key is held only in the decrypted
+ * in-memory vault cache and reaches web storage solely inside the AES-GCM
+ * encrypted vault envelope written by persistVaultSnapshot(). It is never
+ * passed through the generic vaultSetItem()/localStorage path.
+ */
+export function savePersistentGeminiKeyToEncryptedVault(
+  value: string
+): { ok: boolean; error?: string } {
+  if (typeof window === 'undefined') return { ok: false, error: 'Browser storage unavailable.' };
+  const clean = value.trim();
+  if (!clean) return { ok: false, error: 'Gemini API key is empty.' };
+  if (!isVaultEncryptionEnabled()) {
+    return {
+      ok: false,
+      error: 'Persistent Gemini API key storage requires the encrypted workspace vault.',
+    };
+  }
+  if (!activeVaultKey) {
+    return { ok: false, error: 'Workspace is locked.' };
+  }
+  vaultMemoryCache.set(GEMINI_KEY_STORAGE_KEY, clean);
+  memoryOnlyGeminiKey = null;
+  removeLegacyGeminiKeyCopies();
+  scheduleVaultFlush();
+  return { ok: true };
+}
+
 // ---------- Synchronous Vault-Backed Storage Accessors ----------
 
 export function vaultGetItem(key: string): string | null {
@@ -742,6 +770,15 @@ export function vaultGetItem(key: string): string | null {
 
 export function vaultSetItem(key: string, value: string): { ok: boolean; error?: string } {
   if (typeof window === 'undefined') return { ok: false, error: 'Browser storage unavailable.' };
+  if (key === GEMINI_KEY_STORAGE_KEY) {
+    // Reject rather than redirect: API keys must use
+    // savePersistentGeminiKeyToEncryptedVault() or setMemoryOnlyGeminiKey(),
+    // never this generic storage path.
+    return {
+      ok: false,
+      error: 'Gemini API keys must use dedicated encrypted-vault or memory-only storage.',
+    };
+  }
   if (isVaultEncryptionEnabled()) {
     if (!activeVaultKey) {
       return { ok: false, error: 'Workspace is locked.' };
@@ -752,17 +789,7 @@ export function vaultSetItem(key: string, value: string): { ok: boolean; error?:
     } catch {
       // Ignore
     }
-    if (key === GEMINI_KEY_STORAGE_KEY) {
-      memoryOnlyGeminiKey = null;
-      removeLegacyGeminiKeyCopies();
-    }
     scheduleVaultFlush();
-    return { ok: true };
-  }
-  if (key === GEMINI_KEY_STORAGE_KEY) {
-    // Persistent API keys require the encrypted vault. Without a passcode
-    // lock, keep the key in current page memory only.
-    setMemoryOnlyGeminiKey(value);
     return { ok: true };
   }
   try {
@@ -1093,12 +1120,19 @@ export async function clearAppPasscode(): Promise<void> {
   // the lock, except the Gemini API key: without the encrypted vault it
   // moves to current page memory only and is never restored to web storage.
   if (oldKey) {
-    for (const [k, v] of vaultMemoryCache.entries()) {
-      if (k === GEMINI_KEY_STORAGE_KEY) {
-        memoryOnlyGeminiKey = v.trim() || null;
-        removeLegacyGeminiKeyCopies();
-        continue;
-      }
+    // Extract the Gemini key to page memory and remove it from the cache
+    // before constructing the entries that will be restored to localStorage,
+    // so the sensitive value is never part of the restore loop.
+    const persistentGeminiKey = vaultMemoryCache.get(GEMINI_KEY_STORAGE_KEY);
+    vaultMemoryCache.delete(GEMINI_KEY_STORAGE_KEY);
+    if (persistentGeminiKey !== undefined) {
+      memoryOnlyGeminiKey = persistentGeminiKey.trim() || null;
+      removeLegacyGeminiKeyCopies();
+    }
+    const restorableEntries = [...vaultMemoryCache.entries()].filter(
+      ([k]) => k !== GEMINI_KEY_STORAGE_KEY
+    );
+    for (const [k, v] of restorableEntries) {
       try {
         window.localStorage.setItem(k, v);
       } catch {

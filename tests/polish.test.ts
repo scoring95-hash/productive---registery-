@@ -629,3 +629,39 @@ test('session Gemini key and YouTube draft are memory-only, never web storage', 
   assert.match(youtube, /ytSessionMemoryCache/);
   assert.match(youtube, /sessionStorage\.removeItem\(YT_LEGACY_SESSION_KEY\)/);
 });
+
+test('persistent Gemini key bypasses generic vault storage and passcode-clear restore loop', () => {
+  const privacyCrypto = readFileSync('src/utils/privacyCrypto.ts', 'utf8');
+  const gemini = readFileSync('src/utils/geminiHelium.ts', 'utf8');
+
+  // API-key caller uses the dedicated encrypted-vault function only.
+  assert.match(gemini, /savePersistentGeminiKeyToEncryptedVault\(clean\)/);
+  assert.doesNotMatch(gemini, /vaultSetItem\(GEMINI_KEY_STORAGE_KEY/);
+
+  // Generic setter rejects the Gemini key before any storage branch.
+  const genericSetter = privacyCrypto.slice(
+    privacyCrypto.indexOf('export function vaultSetItem'),
+    privacyCrypto.indexOf('export function vaultRemoveItem')
+  );
+  assert.match(genericSetter, /key === GEMINI_KEY_STORAGE_KEY/);
+  assert.ok(
+    genericSetter.indexOf('key === GEMINI_KEY_STORAGE_KEY') <
+      genericSetter.indexOf('window.localStorage.setItem')
+  );
+
+  // Clearing the passcode extracts/deletes the key before building the
+  // entries restored to localStorage.
+  const clearPasscode = privacyCrypto.slice(
+    privacyCrypto.indexOf('export async function clearAppPasscode'),
+    privacyCrypto.indexOf('// ---------- Persistent Cooldown')
+  );
+  assert.ok(
+    clearPasscode.indexOf('vaultMemoryCache.delete(GEMINI_KEY_STORAGE_KEY)') <
+      clearPasscode.indexOf('const restorableEntries')
+  );
+  assert.ok(
+    clearPasscode.indexOf('const restorableEntries') <
+      clearPasscode.indexOf('window.localStorage.setItem(k, v)')
+  );
+  assert.match(clearPasscode, /filter\(\s*\(\[k\]\) => k !== GEMINI_KEY_STORAGE_KEY\s*\)/);
+});
