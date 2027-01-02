@@ -199,18 +199,21 @@ export function DesktopAppTab({
       showToast('Paste a valid Gemini API key from Google AI Studio.', 'warning');
       return;
     }
-    saveGeminiApiKey(clean, keyStorageMode);
+    const actualStorageMode = saveGeminiApiKey(clean, keyStorageMode);
+    if (actualStorageMode) setKeyStorageMode(actualStorageMode);
     setSavedKeyExists(true);
     setHeliumTestResult(null);
     setActiveProvider('gemini');
     saveOpenJarvisConfig({ baseUrl, model: selectedModel, provider: 'gemini' });
     showToast(
-      keyStorageMode === 'session'
-        ? 'Gemini API key kept for this browser session only.'
-        : keyStorageEncrypted
-          ? 'Gemini API key saved encrypted in your workspace vault.'
-          : 'Gemini API key saved on this device (plaintext — workspace lock is off).',
-      keyStorageMode === 'persistent' && !keyStorageEncrypted ? 'warning' : 'success'
+      actualStorageMode === 'persistent'
+        ? 'Gemini API key saved encrypted in your workspace vault.'
+        : keyStorageMode === 'persistent'
+          ? 'Gemini API key kept for this browser session only. Enable the workspace lock to save it encrypted on this device.'
+          : 'Gemini API key kept for this browser session only.',
+      actualStorageMode === 'session' && keyStorageMode === 'persistent'
+        ? 'warning'
+        : 'success'
     );
   };
 
@@ -583,19 +586,24 @@ export function DesktopAppTab({
                   the tab closes. Recommended when workspace lock is off.
                 </span>
               </label>
-              <label className="flex min-h-[44px] items-center gap-2 text-[11px] text-ink-secondary cursor-pointer">
+              <label
+                className={`flex min-h-[44px] items-center gap-2 text-[11px] text-ink-secondary ${
+                  keyStorageEncrypted ? 'cursor-pointer' : 'cursor-not-allowed opacity-70'
+                }`}
+              >
                 <input
                   type="radio"
                   name="gemini-key-storage"
                   checked={keyStorageMode === 'persistent'}
+                  disabled={!keyStorageEncrypted}
                   onChange={() => setKeyStorageMode('persistent')}
                   className="mt-0.5 accent-primary"
                 />
                 <span>
-                  <strong className="text-ink">Save on this device</strong> —{' '}
+                  <strong className="text-ink">Save encrypted on this device</strong> —{' '}
                   {keyStorageEncrypted
                     ? 'AES-256-GCM encrypted in your workspace vault.'
-                    : 'stored as plaintext in browser localStorage because workspace lock is OFF. Anyone with access to this browser profile could read it. Enable the workspace lock in Customize → Privacy to encrypt it.'}
+                    : 'requires the workspace lock. Without it, your key stays session-only and is never saved as plaintext. Enable the lock in Customize → Privacy first.'}
                 </span>
               </label>
             </fieldset>

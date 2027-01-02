@@ -41,6 +41,7 @@ const NB_EXPORT_META_KEY = 'productive_registry_nb_export_v1';
 const LOCAL_NOTES_KEY = 'productive_registry_local_notes_v1';
 const OPENJARVIS_CONFIG_KEY = 'productive_registry_openjarvis_v1';
 const GEMINI_KEY_STORAGE_KEY = 'productive_registry_gemini_key_v1';
+const GEMINI_KEY_SESSION_KEY = 'productive_registry_gemini_key_session_v1';
 const PROFILE_USAGE_KEY = 'productive_registry_profile_usage_v1';
 const QUICK_START_DISMISSED_KEY = 'productive_registry_quick_start_dismissed_v1';
 const SURFACE_FINISH_KEY = 'productive_registry_finish_v1';
@@ -634,6 +635,21 @@ export function flushVaultNow(): Promise<void> {
   return pendingFlushPromise;
 }
 
+function moveGeminiKeyToSession(value: string): boolean {
+  try {
+    window.sessionStorage.setItem(GEMINI_KEY_SESSION_KEY, value);
+    return true;
+  } catch {
+    return false;
+  } finally {
+    try {
+      window.localStorage.removeItem(GEMINI_KEY_STORAGE_KEY);
+    } catch {
+      // Ignore restricted storage
+    }
+  }
+}
+
 // ---------- Synchronous Vault-Backed Storage Accessors ----------
 
 export function vaultGetItem(key: string): string | null {
@@ -643,6 +659,21 @@ export function vaultGetItem(key: string): string | null {
     return vaultMemoryCache.get(key) ?? null;
   }
   try {
+    if (key === GEMINI_KEY_STORAGE_KEY) {
+      const sessionValue = window.sessionStorage.getItem(GEMINI_KEY_SESSION_KEY);
+      if (sessionValue) {
+        window.localStorage.removeItem(GEMINI_KEY_STORAGE_KEY);
+        return sessionValue;
+      }
+      const legacyPlaintext = window.localStorage.getItem(GEMINI_KEY_STORAGE_KEY);
+      if (legacyPlaintext) {
+        // Migrate legacy plaintext keys to session-only storage; never leave
+        // a persistent API key unencrypted in localStorage.
+        moveGeminiKeyToSession(legacyPlaintext);
+        return legacyPlaintext;
+      }
+      return null;
+    }
     return window.localStorage.getItem(key);
   } catch {
     return null;
@@ -658,11 +689,21 @@ export function vaultSetItem(key: string, value: string): { ok: boolean; error?:
     vaultMemoryCache.set(key, value);
     try {
       window.localStorage.removeItem(key);
+      if (key === GEMINI_KEY_STORAGE_KEY) {
+        window.sessionStorage.removeItem(GEMINI_KEY_SESSION_KEY);
+      }
     } catch {
       // Ignore
     }
     scheduleVaultFlush();
     return { ok: true };
+  }
+  if (key === GEMINI_KEY_STORAGE_KEY) {
+    // Persistent API keys require the encrypted vault. Without a passcode
+    // lock, fall back to session-only storage instead of plaintext.
+    return moveGeminiKeyToSession(value)
+      ? { ok: true }
+      : { ok: false, error: 'Browser session storage unavailable.' };
   }
   try {
     window.localStorage.setItem(key, value);
@@ -682,6 +723,9 @@ export function vaultRemoveItem(key: string): void {
     vaultMemoryCache.delete(key);
     try {
       window.localStorage.removeItem(key);
+      if (key === GEMINI_KEY_STORAGE_KEY) {
+        window.sessionStorage.removeItem(GEMINI_KEY_SESSION_KEY);
+      }
     } catch {
       // Ignore
     }
@@ -690,6 +734,9 @@ export function vaultRemoveItem(key: string): void {
   }
   try {
     window.localStorage.removeItem(key);
+    if (key === GEMINI_KEY_STORAGE_KEY) {
+      window.sessionStorage.removeItem(GEMINI_KEY_SESSION_KEY);
+    }
   } catch {
     // Ignore
   }
@@ -974,9 +1021,15 @@ export async function clearAppPasscode(): Promise<void> {
   }
   flushGeneration += 1;
 
-  // Restore decrypted entries back to normal localStorage before removing lock
+  // Restore decrypted entries back to normal localStorage before removing
+  // the lock, except the Gemini API key: without the encrypted vault it
+  // moves to session-only storage and is never restored as plaintext.
   if (oldKey) {
     for (const [k, v] of vaultMemoryCache.entries()) {
+      if (k === GEMINI_KEY_STORAGE_KEY) {
+        moveGeminiKeyToSession(v);
+        continue;
+      }
       try {
         window.localStorage.setItem(k, v);
       } catch {

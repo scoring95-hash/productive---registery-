@@ -974,7 +974,7 @@ export function PrivacySettingsPanel({ onLockNow }: PrivacySettingsPanelProps) {
                         ? 'for this browser session only'
                         : vaultEncrypted
                           ? 'in the encrypted browser vault'
-                          : 'persistently on this device without vault encryption'
+                          : 'for this browser session only (persistent saving requires the encrypted vault)'
                     } and is never included in backups.`
                   : ' No browser API key is saved, and backups never include API keys.'}
               </p>

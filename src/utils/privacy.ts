@@ -251,7 +251,7 @@ export function buildPrivacyChecklist(input: {
             ? 'Kept for this browser session only and never included in backups.'
             : input.vaultEncrypted
               ? 'Saved in the encrypted browser vault and never included in backups.'
-              : 'Saved persistently without vault encryption. Use session-only or enable the passcode lock.',
+              : 'Persistent saving requires the encrypted vault; without the passcode lock the key stays session-only.',
     },
     {
       id: 'backup',

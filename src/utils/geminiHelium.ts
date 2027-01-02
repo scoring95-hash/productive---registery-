@@ -26,6 +26,10 @@ export function getGeminiKeyStorageMode(): GeminiKeyStorageMode | null {
   } catch {
     // Ignore restricted storage
   }
+  if (!isVaultEncryptionEnabled()) {
+    // Reading migrates any legacy plaintext key to session storage.
+    return vaultGetItem(GEMINI_KEY_STORAGE_KEY) ? 'session' : null;
+  }
   return vaultGetItem(GEMINI_KEY_STORAGE_KEY) ? 'persistent' : null;
 }
 const GEMINI_INTERACTIONS_URL = 'https://generativelanguage.googleapis.com/v1/interactions';
@@ -402,35 +406,44 @@ export function hasGeminiApiKey(): boolean {
 export function saveGeminiApiKey(
   apiKey: string,
   mode: GeminiKeyStorageMode = 'session'
-): void {
+): GeminiKeyStorageMode | null {
   const clean = apiKey.trim();
   if (!clean) {
     clearGeminiApiKey();
-    return;
+    return null;
   }
-  if (mode === 'session') {
-    // Session-only: kept in sessionStorage, gone when the tab closes,
-    // and any persistent copy is removed.
+  // Persistent storage is encrypted-vault-only. Without the workspace lock,
+  // a request to save on this device falls back to session-only storage;
+  // the API key is never written as plaintext localStorage.
+  const actualMode: GeminiKeyStorageMode =
+    mode === 'persistent' && isVaultEncryptionEnabled() ? 'persistent' : 'session';
+  if (actualMode === 'session') {
     try {
       window.sessionStorage.setItem(GEMINI_KEY_SESSION_KEY, clean);
     } catch {
       // Ignore restricted storage
     }
     vaultRemoveItem(GEMINI_KEY_STORAGE_KEY);
+    // vaultRemoveItem also clears the session copy for this key, so restore
+    // the session value after removing any persistent/legacy copy.
+    try {
+      window.sessionStorage.setItem(GEMINI_KEY_SESSION_KEY, clean);
+    } catch {
+      // Ignore restricted storage
+    }
   } else {
     try {
       window.sessionStorage.removeItem(GEMINI_KEY_SESSION_KEY);
     } catch {
       // Ignore restricted storage
     }
-    // Persistent: AES-256-GCM encrypted when workspace lock is on;
-    // plaintext localStorage when it is off (UI warns about this).
     vaultSetItem(GEMINI_KEY_STORAGE_KEY, clean);
   }
   if (typeof window !== 'undefined') {
     window.dispatchEvent(new Event('pr-gemini-config-updated'));
   }
   notifyGeminiStatus();
+  return actualMode;
 }
 
 export function clearGeminiApiKey(): void {

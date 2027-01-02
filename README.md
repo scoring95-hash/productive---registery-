@@ -67,9 +67,10 @@ For richer reasoning you can connect Gemini in either of two ways:
    (see `.env.example`). The key stays on the server; the browser only
    calls `/api/ai/*`.
 2. **Your own key (BYOK)** — paste your Google AI Studio key in
-   **Assistant → Engines**. Session-only storage is the default; persistent
-   storage is optional and encrypted only when the workspace passcode vault
-   is enabled. The key is used to call Google directly and is never included
+   **Assistant → Engines**. Session-only storage is the default. Persistent
+   storage is available only inside the encrypted workspace passcode vault;
+   without the lock, the key remains session-only and is never saved as
+   plaintext. The key is used to call Google directly and is never included
    in backups.
 
 Other built-in engines: on-device WebGPU models and a self-hosted local

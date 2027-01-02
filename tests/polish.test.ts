@@ -596,6 +596,10 @@ test('privacy retention and checklist are explicit and accurate', () => {
   });
   assert.equal(checklist.find((item) => item.id === 'api-key')?.status, 'attention');
   assert.match(
+    checklist.find((item) => item.id === 'api-key')?.detail ?? '',
+    /Persistent saving requires the encrypted vault/
+  );
+  assert.match(
     checklist.find((item) => item.id === 'linked-ai')?.detail ?? '',
     /Private by default/
   );

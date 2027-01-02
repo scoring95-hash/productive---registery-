@@ -71,12 +71,13 @@ audit trails with their source.
 ## API-key handling
 
 - **Your browser key (BYOK):** **session-only by default** (removed when
-  the tab closes) or persistently on the device if you choose it. Persistent
-  storage is AES-256-GCM encrypted when the workspace lock is on, and
-  **plaintext localStorage when it is off** — the UI warns about this
-  explicitly. A saved key is not prefilled into the settings form, can be
-  deleted in Privacy or Engines, is never included in backups/exports, and
-  is sent only to `generativelanguage.googleapis.com`.
+  the tab closes). Persistent storage is available only as AES-256-GCM
+  ciphertext inside the workspace passcode vault; without the lock, saving
+  falls back to session-only and the key is **never written as plaintext
+  localStorage**. Removing the passcode moves the key to session storage.
+  A saved key is not prefilled into the settings form, can be deleted in
+  Privacy or Engines, is never included in backups/exports, and is sent
+  only to `generativelanguage.googleapis.com`.
 - **Server key (`GEMINI_API_KEY`):** read from the server environment only.
   Never commit it; `.env` is git-ignored and `.env.example` contains
   placeholders only.

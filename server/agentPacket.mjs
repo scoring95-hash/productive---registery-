@@ -280,13 +280,30 @@ function validateAction(action, proposalScopes) {
   };
 }
 
+function stripPacketFence(input) {
+  let start = 0;
+  let end = input.length;
+  while (start < end && /\s/.test(input[start])) start += 1;
+  while (end > start && /\s/.test(input[end - 1])) end -= 1;
+  if (input.startsWith('```', start)) {
+    start += 3;
+    if (input.slice(start, start + 4).toLowerCase() === 'json') start += 4;
+    while (start < end && /\s/.test(input[start])) start += 1;
+  }
+  if (end - start >= 3 && input.slice(end - 3, end) === '```') {
+    end -= 3;
+    while (end > start && /\s/.test(input[end - 1])) end -= 1;
+  }
+  return input.slice(start, end);
+}
+
 export function validateAgentPacket(input, options = {}) {
   let raw = input;
   if (typeof input === 'string') {
     if (Buffer.byteLength(input, 'utf8') > MAX_PACKET_BYTES) {
       return { ok: false, error: `Packet is too large (max ${MAX_PACKET_BYTES / 1000} KB).` };
     }
-    const text = input.trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '');
+    const text = stripPacketFence(input);
     const start = text.indexOf('{');
     const end = text.lastIndexOf('}');
     if (start < 0 || end <= start) return { ok: false, error: 'Paste one JSON action packet object.' };
