@@ -2603,6 +2603,13 @@ body,
   -webkit-backdrop-filter: blur(14px);
 }
 
+/* Match Tailwind lg:hidden — unlayered display: flex would otherwise override it */
+@media (min-width: 1024px) {
+  .pr-floating-actions {
+    display: none;
+  }
+}
+
 .pr-floating-action {
   display: inline-flex;
   min-height: 48px;

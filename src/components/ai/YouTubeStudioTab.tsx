@@ -1044,7 +1044,7 @@ export function YouTubeStudioTab({
                         title={ytTitleEdit || ytDraft.title}
                         src={embedUrl}
                         className="h-full w-full"
-                        referrerPolicy="no-referrer"
+                        referrerPolicy="strict-origin-when-cross-origin"
                         allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
                         allowFullScreen
                       />
