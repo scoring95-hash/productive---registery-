@@ -90,7 +90,7 @@ test('wave4: overview quick-start, trust dedupe, server-ai copy, toast, composer
   // API setup itself remains (asserted in the setup test above).
   assert.doesNotMatch(gemini, /Personal Assistant · Add Key/);
   assert.match(gemini, /Server AI is the default when configured/);
-  assert.match(gemini, /Optionally add your own Gemini\/API key in Assistant → Setup/);
+  assert.doesNotMatch(gemini, /Optionally add your own Gemini/);
   // Toast no longer top-anchored over the page title.
   assert.doesNotMatch(toast, /4\.75rem/);
   assert.match(css, /\.pr-toast-mobile-offset\{\s*top:auto!important;/);
