@@ -53,8 +53,20 @@ export function createDefaultState(): StudyOSState {
       ],
       examDates: {
         halfYearly: addDaysFromToday(30),
-        jeeMain: addDaysFromToday(90),
-        cbseBoards: addDaysFromToday(60),
+        jeeMain: '2027-01-20',
+        cbseBoards: '2027-02-16',
+      },
+      examRevision: {
+        enabled: true,
+        exams: [
+          { id: 'jeeMain', name: 'JEE Main', date: '2027-01-20' },
+          { id: 'cbseBoards', name: 'CBSE Boards', date: '2027-02-16' },
+        ],
+        dailyRevisionMinutes: 90,
+        dailyChapterTarget: 2,
+        errorReviewEnabled: true,
+        dailyErrorReviewCount: 5,
+        errorReviewDueOnly: true,
       },
       phaseCards: [
         {
@@ -91,14 +103,14 @@ export function createDefaultState(): StudyOSState {
         },
         {
           id: 'cbseBoards',
-          label: 'Checkpoint 2',
-          note: 'Mid-term target',
+          label: 'CBSE Boards',
+          note: 'Starts 16 Feb 2027 · editable',
           accent: 'boards',
         },
         {
           id: 'jeeMain',
-          label: 'Main Target',
-          note: 'Editable goal date',
+          label: 'JEE Main',
+          note: 'Starts 20 Jan 2027 · editable',
           accent: 'jee',
         },
       ],

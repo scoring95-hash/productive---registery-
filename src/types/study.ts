@@ -267,6 +267,22 @@ export interface WorkspaceConfig {
   };
 }
 
+export interface ExamRevisionExam {
+  id: 'jeeMain' | 'cbseBoards';
+  name: string;
+  date: string; // YYYY-MM-DD
+}
+
+export interface ExamRevisionSettings {
+  enabled: boolean;
+  exams: ExamRevisionExam[];
+  dailyRevisionMinutes: number;
+  dailyChapterTarget: number;
+  errorReviewEnabled: boolean;
+  dailyErrorReviewCount: number;
+  errorReviewDueOnly: boolean;
+}
+
 export interface StudySettings {
   studentName: string;
   theme: ThemeId;
@@ -299,6 +315,8 @@ export interface StudySettings {
   };
   phaseCards: PhaseCardConfig[];
   examCards: ExamCardConfig[];
+  /** Optional for backward compatibility with older saved workspaces. */
+  examRevision?: ExamRevisionSettings;
   workspace: WorkspaceConfig;
   activePhase: 1 | 2 | 3;
 }

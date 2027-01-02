@@ -28,6 +28,7 @@ import { getActiveAiInfo, runUnifiedCatchUp } from '../utils/localCatchUp';
 import { HeliumCommandHead } from './HeliumCommandHead';
 import { EasyStartBar } from './EasyStartBar';
 import { MomentumHub } from './MomentumHub';
+import { ExamCountdownRevisionPanel } from './ExamCountdownRevisionPanel';
 import { subscribeWebEdge } from '../utils/webEdgeAI';
 import { PlanMetaBudgetPanel } from './PlanMetaBudgetPanel';
 import { WeeklyReviewPanel } from './WeeklyReviewPanel';
@@ -1455,6 +1456,8 @@ export function OverviewView() {
       {/* Momentum after Progress/metrics: comeback, time-aware assistant
           brief, rewards, and trust status. */}
       <MomentumHub />
+
+      <ExamCountdownRevisionPanel />
 
       {/* One-Click AI Catch-Up Error Alert */}
       {catchUpError && (

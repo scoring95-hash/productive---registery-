@@ -23,6 +23,7 @@ import { isDarkTheme, normalizeThemeId } from '../data/themes';
 import { vaultGetItem, vaultRemoveItem, vaultSetItem } from './privacyCrypto';
 import { normalizeReviewFields } from './reviewSchedule';
 import { stripSecretFields } from './privacy';
+import { normalizeExamRevisionSettings } from './examRevision';
 
 export interface PersistedTimerState {
   dateKey: string;
@@ -806,6 +807,7 @@ export function normalizeState(parsed: StudyOSState): StudyOSState {
         ...def.settings.examDates,
         ...(parsed.settings?.examDates || {}),
       },
+      examRevision: normalizeExamRevisionSettings(parsed.settings?.examRevision),
       mvdTasks:
         Array.isArray(parsed.settings?.mvdTasks) && parsed.settings.mvdTasks.length > 0
           ? parsed.settings.mvdTasks
