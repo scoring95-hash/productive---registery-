@@ -1,51 +1,55 @@
 name: Mobile Apps
 
 on:
-  push:
-    branches: [main]
-  pull_request:
-    branches: [main]
   workflow_dispatch:
-
-permissions:
-  contents: read
+  push:
+    branches:
+      - main
+    paths:
+      - 'android/**'
+      - 'ios/**'
+      - 'src/**'
+      - 'public/**'
+      - 'index.html'
+      - 'package.json'
+      - 'package-lock.json'
+      - 'capacitor.config.ts'
+      - 'scripts/generate-mobile-assets.py'
+      - '.github/workflows/mobile.yml'
 
 jobs:
   android-debug-apk:
-    name: Android debug APK
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-      - name: Set up Node
-        uses: actions/setup-node@v4
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
         with:
           node-version: 24
           cache: npm
-      - name: Install dependencies
-        run: npm ci
-      - name: Build web assets
-        run: npm run build
-      - name: Sync Capacitor Android
-        run: npx cap sync android
-      - name: Set up Java
-        uses: actions/setup-java@v4
+      - run: npm ci --no-audit --no-fund
+      - run: npm run build
+      - name: Generate mobile assets
+        run: |
+          python3 -m pip install --user pillow
+          python3 scripts/generate-mobile-assets.py
+      - run: npx cap sync android
+      - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: 21
-          cache: gradle
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.14.3'
       - name: Build debug APK
         working-directory: android
-        run: ./gradlew assembleDebug
-      - name: Upload debug APK
-        uses: actions/upload-artifact@v4
+        run: gradle assembleDebug --no-daemon
+      - uses: actions/upload-artifact@v4
         with:
           name: productive-registry-debug-apk
           path: android/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
 
   android-signed-release:
-    name: Android signed release
     runs-on: ubuntu-latest
     steps:
       - name: Check signing secrets
@@ -62,31 +66,33 @@ jobs:
             echo "available=false" >> "$GITHUB_OUTPUT"
             echo "::notice::Skipping signed Android release because signing secrets are not configured."
           fi
-      - name: Checkout
-        if: steps.signing.outputs.available == 'true'
+      - if: steps.signing.outputs.available == 'true'
         uses: actions/checkout@v4
-      - name: Set up Node
-        if: steps.signing.outputs.available == 'true'
+      - if: steps.signing.outputs.available == 'true'
         uses: actions/setup-node@v4
         with:
           node-version: 24
           cache: npm
-      - name: Install dependencies
-        if: steps.signing.outputs.available == 'true'
-        run: npm ci
-      - name: Build web assets
-        if: steps.signing.outputs.available == 'true'
+      - if: steps.signing.outputs.available == 'true'
+        run: npm ci --no-audit --no-fund
+      - if: steps.signing.outputs.available == 'true'
         run: npm run build
-      - name: Sync Capacitor Android
+      - name: Generate mobile assets
         if: steps.signing.outputs.available == 'true'
+        run: |
+          python3 -m pip install --user pillow
+          python3 scripts/generate-mobile-assets.py
+      - if: steps.signing.outputs.available == 'true'
         run: npx cap sync android
-      - name: Set up Java
-        if: steps.signing.outputs.available == 'true'
+      - if: steps.signing.outputs.available == 'true'
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: 21
-          cache: gradle
+      - if: steps.signing.outputs.available == 'true'
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.14.3'
       - name: Decode Android keystore
         if: steps.signing.outputs.available == 'true'
         env:
@@ -103,9 +109,8 @@ jobs:
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
-        run: ./gradlew assembleRelease bundleRelease
-      - name: Upload signed release APK and AAB
-        if: steps.signing.outputs.available == 'true'
+        run: gradle assembleRelease bundleRelease --no-daemon
+      - if: steps.signing.outputs.available == 'true'
         uses: actions/upload-artifact@v4
         with:
           name: productive-registry-signed-release
@@ -115,22 +120,20 @@ jobs:
           if-no-files-found: error
 
   ios-build-check:
-    name: iOS build check
-    runs-on: macos-latest
+    runs-on: macos-15
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-      - name: Set up Node
-        uses: actions/setup-node@v4
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
         with:
           node-version: 24
           cache: npm
-      - name: Install dependencies
-        run: npm ci
-      - name: Build web assets
-        run: npm run build
-      - name: Sync Capacitor iOS
-        run: npx cap sync ios
-      - name: Build iOS app without signing
+      - run: npm ci --no-audit --no-fund
+      - run: npm run build
+      - name: Generate mobile assets
         run: |
-          xcodebuild -project ios/App/App.xcodeproj -scheme App -configuration Debug -sdk iphonesimulator CODE_SIGNING_ALLOWED=NO build
+          python3 -m pip install --user pillow
+          python3 scripts/generate-mobile-assets.py
+      - run: npx cap sync ios
+      - name: Build iOS simulator app
+        working-directory: ios/App
+        run: xcodebuild -project App.xcodeproj -scheme App -configuration Debug -sdk iphonesimulator -derivedDataPath build CODE_SIGNING_ALLOWED=NO build
