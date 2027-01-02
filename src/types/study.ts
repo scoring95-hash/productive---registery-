@@ -399,6 +399,7 @@ export type AiActionName =
   | 'addGrillCard'
   | 'generateErrorFlashcards'
   | 'addScheduledTest'
+  | 'markHabitDone'
   | 'addRechargeDate'
   | 'removeRechargeDate'
   | 'setMvdMode'

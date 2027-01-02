@@ -46,6 +46,7 @@ const QUICK_START_DISMISSED_KEY = 'productive_registry_quick_start_dismissed_v1'
 const SURFACE_FINISH_KEY = 'productive_registry_finish_v1';
 const DEPTH_MODE_KEY = 'productive_registry_depth_v1';
 const MODEL_META_KEY = 'pr_web_edge_saved_models_v1';
+export const AGENT_ACCESS_STORAGE_KEY = 'pr_agent_access_v1';
 
 export const VAULT_PROTECTED_KEYS = [
   WORKSPACE_STORAGE_KEY,
@@ -56,6 +57,7 @@ export const VAULT_PROTECTED_KEYS = [
   LOCAL_NOTES_KEY,
   OPENJARVIS_CONFIG_KEY,
   GEMINI_KEY_STORAGE_KEY,
+  AGENT_ACCESS_STORAGE_KEY,
 ] as const;
 
 export const MAX_FAILED_ATTEMPTS = 5;
@@ -120,7 +122,7 @@ export interface EncryptedWorkspaceBackup {
 }
 
 export interface LocalDataBucket {
-  id: 'workspace' | 'chats' | 'notes' | 'config' | 'months' | 'models';
+  id: 'workspace' | 'chats' | 'notes' | 'config' | 'months' | 'models' | 'linked-ai';
   label: string;
   detail: string;
   bytes: number;
@@ -1196,6 +1198,8 @@ export async function getLocalDataInventory(): Promise<LocalDataBucket[]> {
   let configCount = 0;
   let modelBytes = 0;
   let modelCount = 0;
+  let agentBytes = 0;
+  let agentPending = 0;
 
   try {
     wsBytes =
@@ -1233,6 +1237,15 @@ export async function getLocalDataInventory(): Promise<LocalDataBucket[]> {
       byteLen(finishRaw) +
       byteLen(depthRaw);
     configCount = [ojRaw, geminiKeyRaw, usageRaw, qsRaw, finishRaw, depthRaw].filter(Boolean).length;
+
+    const agentRaw = vaultGetItem(AGENT_ACCESS_STORAGE_KEY);
+    agentBytes = byteLen(agentRaw);
+    if (agentRaw) {
+      const parsed = JSON.parse(agentRaw) as { proposals?: Array<{ status?: string }> };
+      agentPending = Array.isArray(parsed.proposals)
+        ? parsed.proposals.filter((p) => p.status === 'pending').length
+        : 0;
+    }
 
     const modelsRaw = window.localStorage.getItem(MODEL_META_KEY);
     if (modelsRaw) {
@@ -1294,6 +1307,14 @@ export async function getLocalDataInventory(): Promise<LocalDataBucket[]> {
       encrypted,
     },
     {
+      id: 'linked-ai',
+      label: 'Linked AI (MCP) Access',
+      detail: `${agentPending} pending proposal${agentPending === 1 ? '' : 's'} · settings, approval queue, and audit ${encrypted ? 'encrypted' : 'on this device'} · never in backups`,
+      bytes: agentBytes,
+      count: agentPending,
+      encrypted,
+    },
+    {
       id: 'models',
       label: 'Cached Local AI Models',
       detail: `${modelCount} downloaded model file${modelCount === 1 ? '' : 's'}`,
@@ -1309,6 +1330,16 @@ export function clearAiChatHistory(): void {
     vaultRemoveItem(AI_THREADS_KEY);
     vaultRemoveItem(AI_CHAT_KEY);
     vaultRemoveItem(NB_EXPORT_META_KEY);
+    window.dispatchEvent(new Event('pr-local-data-cleared'));
+  } catch {
+    // Ignore
+  }
+}
+
+export function clearAgentAccessData(): void {
+  try {
+    vaultRemoveItem(AGENT_ACCESS_STORAGE_KEY);
+    window.dispatchEvent(new Event('pr-agent-access-updated'));
     window.dispatchEvent(new Event('pr-local-data-cleared'));
   } catch {
     // Ignore

@@ -5,11 +5,18 @@ import {
   rateLimitMiddleware,
   resolvePublicBaseUrl,
 } from './security.mjs';
+import {
+  AGENT_PACKET_SCHEMA,
+  createAgentPacket,
+  getAgentAccessInfo,
+  validateAgentPacket,
+} from './agentPacket.mjs';
 
 const TRUST_PROXY = process.env.TRUST_PROXY === '1' || process.env.TRUST_PROXY === 'true';
 const MCP_ALLOWED_ORIGINS = parseAllowedOrigins(process.env.MCP_ALLOWED_ORIGINS);
 const MAX_BATCH = 10;
 const MAX_TOOL_ARGS_BYTES = 1500000;
+const SNAPSHOT_ANALYSIS_ENABLED = process.env.MCP_ENABLE_SNAPSHOT_ANALYSIS === '1';
 
 export const MCP_SERVER_INFO = {
   name: 'productive-registry',
@@ -128,12 +135,12 @@ MCP Endpoint (Streamable HTTP): ${DEFAULT_PUBLIC_URL}/mcp
 - **Today**: Dynamic execution blocks, 24-hour budget bar, live session timer, lecture/task desk, leisure cap, streak & 14-day consistency grid.
 - **Syllabus & Roadmap**: Track chapters/modules across statuses (Done, Needs Practice, Priority Pending, Backlog) with bridge & high-priority flags.
 - **Tests & Error Log**: Log mock scores and mistake takeaways to turn weak spots into revision targets.
-- **Grill Me**: Timed active-recall flashcards mixing open error log entries, custom cards, and the built-in 25-card PCM/English/PE bank.
+- **Grill Me**: Timed active-recall flashcards from open error log entries and custom cards.
 - **AI**: Free-first hub featuring **Local Coach** (offline), **YouTube Focus** (distraction-free embed + timestamp jump pills), **NotebookLM Studio** (local study guide + 2-host audio overview), and **Local AI** (on-device WebGPU Gemma via \`@litert-lm/core\` with OPFS caching + optional OpenJarvis / Ollama / LiteRT-LM server).
 - **Customize**: 6 themes, 10 starter profiles (Class 1–5, School, JEE, NEET, Class 11–12 Boards, Degree, Skilled Work & Coding), module visibility, labels, blocks, and JSON backup import/export.
 
 ## Data Privacy Note
-Personal study logs and cards are stored privately in each user's browser \`localStorage\` — this remote MCP endpoint cannot read your browser directly and receives no personal data by default. Linked AI is separate from the built-in Assistant. Do not pass a full backup to an MCP server you do not trust; \`analyze_workspace_snapshot\` sends whatever object you pass to that server, rejects credential-like fields, and should be treated as a manual legacy fallback until scoped summaries are available.
+Personal study logs and cards are stored privately in each user's browser \`localStorage\` — this remote MCP endpoint cannot read your browser directly and receives no personal data by default. The built-in Personal Assistant remains the in-app manager. Linked AI is separate in Privacy & Security → Linked AI (MCP): Private by default, scoped summary copy/download only, and action packets require user preview/approval. Nothing auto-applies and there are no live remote writes. Legacy \`analyze_workspace_snapshot\` is disabled unless the deployment explicitly sets \`MCP_ENABLE_SNAPSHOT_ANALYSIS=1\`; never pass a full backup or secrets to an untrusted server.
 `;
 
 const SECRET_KEY_PATTERN =
@@ -353,7 +360,7 @@ const READ_ONLY_ANNOTATIONS = {
   openWorldHint: false,
 };
 
-const TOOLS = [
+const ALL_TOOLS = [
   {
     name: 'get_app_info',
     title: 'Get Productive Registry Info',
@@ -441,7 +448,7 @@ const TOOLS = [
     name: 'query_grill_bank',
     title: 'Query Grill Me Question Bank',
     description:
-      'Searches or samples active-recall flashcards from the built-in 25-card Productive Registry Grill Me bank (Physics, Chemistry, Mathematics, English, Physical Education).',
+      'Searches or samples active-recall flashcards from the built-in Productive Registry Grill Me bank resource (currently empty; personal cards are not exposed).',
     inputSchema: {
       type: 'object',
       properties: {
@@ -489,10 +496,64 @@ const TOOLS = [
     annotations: READ_ONLY_ANNOTATIONS,
   },
   {
+    name: 'get_agent_access_info',
+    title: 'Get Linked AI (MCP) Access Info',
+    description:
+      'Explains Phase 1 local-first manual approval: Private by default, scoped summaries only, packet preview/approval, no live personal-data access, no live writes, no auto-apply.',
+    inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+    annotations: READ_ONLY_ANNOTATIONS,
+  },
+  {
+    name: 'create_action_packet',
+    title: 'Create Linked-AI Action Packet',
+    description:
+      'Statelessly validates and formats a Productive Registry action packet for the user to paste into Privacy & Security → Linked AI (MCP). This does not apply anything.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        source: { type: 'string', description: 'Linked AI name (max 60 chars).' },
+        reason: { type: 'string', description: 'Short reason (max 240 chars).' },
+        proposalScopes: {
+          type: 'array',
+          items: { type: 'string' },
+          description: 'Proposal scopes the user enabled, used only for validation.',
+        },
+        actions: {
+          type: 'array',
+          description: '1–10 actions: {name, args, summary}. Use exact IDs from the scoped summary.',
+          items: { type: 'object' },
+        },
+      },
+      required: ['actions'],
+      additionalProperties: false,
+    },
+    annotations: READ_ONLY_ANNOTATIONS,
+  },
+  {
+    name: 'validate_action_packet',
+    title: 'Validate Linked-AI Action Packet',
+    description:
+      'Statelessly validates a packet object or JSON string against Phase 1 scopes/schema. This does not store or apply anything.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        packet: { description: 'Packet object or JSON string.' },
+        proposalScopes: {
+          type: 'array',
+          items: { type: 'string' },
+          description: 'Proposal scopes the user enabled, used only for validation.',
+        },
+      },
+      required: ['packet'],
+      additionalProperties: false,
+    },
+    annotations: READ_ONLY_ANNOTATIONS,
+  },
+  {
     name: 'analyze_workspace_snapshot',
     title: 'Analyze Exported Workspace Backup',
     description:
-      'Manual legacy fallback: analyzes a JSON backup object you explicitly pass to summarize progress, open errors, priority items, and next actions. WARNING: the entire object is sent to this MCP server — only use a deployment you trust, prefer a minimized summary, and never include API keys or secrets. Credential-like fields are rejected.',
+      'Legacy only, disabled unless MCP_ENABLE_SNAPSHOT_ANALYSIS=1: analyzes a JSON backup object you explicitly pass. WARNING: the entire object is sent to this MCP server — only use a deployment you trust, prefer the scoped summary, and never include API keys or secrets. Credential-like fields are rejected.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -507,6 +568,10 @@ const TOOLS = [
     annotations: READ_ONLY_ANNOTATIONS,
   },
 ];
+
+const TOOLS = ALL_TOOLS.filter(
+  (tool) => SNAPSHOT_ANALYSIS_ENABLED || tool.name !== 'analyze_workspace_snapshot'
+);
 
 const RESOURCES = [
   {
@@ -530,10 +595,18 @@ const RESOURCES = [
   {
     uri: 'productive-registry://grill-bank',
     name: 'Grill Me Question Bank',
-    description: 'Full 25-card active-recall question bank across Physics, Chemistry, Mathematics, English, and PE.',
+    description: 'Built-in Grill Me question bank resource (currently empty; user cards stay in the browser).',
     mimeType: 'application/json',
   },
 ];
+
+const AGENT_ACCESS_RESOURCE = {
+  uri: 'productive-registry://agent-access/schema',
+  name: 'Linked AI Action Packet Schema',
+  description: 'Phase 1 scoped-summary/action-packet contract, scopes, limits, and manual-approval rules.',
+  mimeType: 'application/json',
+};
+RESOURCES.push(AGENT_ACCESS_RESOURCE);
 
 const PROMPTS = [
   {
@@ -552,6 +625,14 @@ const PROMPTS = [
       { name: 'subject', description: 'Subject (Physics, Chemistry, Mathematics, English, Physical Education)', required: false },
       { name: 'level', description: 'Level (Core or Advanced)', required: false },
       { name: 'count', description: 'Number of questions (default 5)', required: false },
+    ],
+  },
+  {
+    name: 'propose_productive_registry_action',
+    description: 'Propose a Phase 1 action packet from a user-pasted scoped summary for manual approval.',
+    arguments: [
+      { name: 'summary', description: 'Scoped summary JSON the user copied from Linked AI (MCP)', required: false },
+      { name: 'goal', description: 'What the user wants help planning or logging', required: false },
     ],
   },
 ];
@@ -598,7 +679,7 @@ function executeTool(name, rawArgs = {}, publicBaseUrl = DEFAULT_PUBLIC_URL) {
         grillBankCount: GRILL_BANK.length,
         defaultTheme: 'Minimal Studio (calm)',
         storageModel:
-          'Local-first browser localStorage. Personal logs never leave the browser unless exported as JSON and passed to analyze_workspace_snapshot.',
+          'Local-first browser storage. Linked AI receives only scoped summaries the user explicitly copies; action packets require in-app approval. No live personal-data access or writes.',
         features: [
           'Today (Dynamic execution blocks, 24h budget bar, session timer, streak)',
           'Syllabus & Roadmap tracker',
@@ -606,6 +687,7 @@ function executeTool(name, rawArgs = {}, publicBaseUrl = DEFAULT_PUBLIC_URL) {
           'Grill Me active-recall flashcards',
           'AI hub (Local Coach, YouTube Focus, NotebookLM Studio, on-device WebGPU Gemma with OPFS caching, OpenJarvis/Ollama/LiteRT-LM bridge)',
           'Customize (6 themes, 10 starter profiles, modular toggles, JSON backup)',
+          'Linked AI (MCP) Phase 1: Private by default, scoped summary, manual packet approval',
         ],
       };
       return okTool(payload);
@@ -757,7 +839,36 @@ function executeTool(name, rawArgs = {}, publicBaseUrl = DEFAULT_PUBLIC_URL) {
       return okTool({ ...parsed, timestamps });
     }
 
+    case 'get_agent_access_info': {
+      return okTool(getAgentAccessInfo(publicBaseUrl));
+    }
+
+    case 'create_action_packet': {
+      const result = createAgentPacket(args);
+      if (!result.ok) return errTool(result.error);
+      return okTool({
+        ...result,
+        nextStep:
+          'Give this packet JSON to the user to paste into Privacy & Security → Linked AI (MCP). It will be previewed and requires approval; nothing has been applied.',
+      });
+    }
+
+    case 'validate_action_packet': {
+      const result = validateAgentPacket(args.packet, { proposalScopes: args.proposalScopes });
+      if (!result.ok) return errTool(result.error);
+      return okTool({
+        ...result,
+        nextStep:
+          'Validation only. The user must import and approve this packet in Productive Registry; nothing has been applied.',
+      });
+    }
+
     case 'analyze_workspace_snapshot': {
+      if (!SNAPSHOT_ANALYSIS_ENABLED) {
+        return errTool(
+          'Legacy snapshot analysis is disabled. Use Privacy & Security → Linked AI (MCP) scoped summaries and action packets instead.'
+        );
+      }
       const snap = args.snapshot;
       if (!snap || typeof snap !== 'object' || Array.isArray(snap)) {
         return errTool('Please provide a valid JSON backup object in `snapshot`.');
@@ -845,6 +956,20 @@ function readResource(uri, publicBaseUrl) {
           },
         ],
       };
+    case 'productive-registry://agent-access/schema':
+      return {
+        contents: [
+          {
+            uri,
+            mimeType: 'application/json',
+            text: JSON.stringify(
+              { ...AGENT_PACKET_SCHEMA, info: getAgentAccessInfo(publicBaseUrl) },
+              null,
+              2
+            ),
+          },
+        ],
+      };
     case 'productive-registry://grill-bank':
       return {
         contents: [
@@ -890,6 +1015,26 @@ function getPromptResult(name, args = {}) {
           content: {
             type: 'text',
             text: `Call \`query_grill_bank\` with subject="${subject}", level="${level}", limit=${count}, hideAnswers=true. Ask me ONE question at a time, wait for my answer, then reveal the exact rule and score me.`,
+          },
+        },
+      ],
+    };
+  }
+  if (name === 'propose_productive_registry_action') {
+    const summary = args.summary || 'the scoped summary I paste from Privacy & Security → Linked AI (MCP)';
+    const goal = args.goal || 'help me plan the next productive step';
+    return {
+      description: 'Manual-approval linked-AI proposal workflow.',
+      messages: [
+        {
+          role: 'user',
+          content: {
+            type: 'text',
+            text:
+              `Use only ${summary}. Goal: ${goal}. ` +
+              'First call get_agent_access_info and read productive-registry://agent-access/schema. ' +
+              'Preserve visible targets/accountability. If the summary mode is ask, call create_action_packet with at most 10 scoped actions using exact IDs, then give me the packet JSON to import for approval. ' +
+              'If read-only or Private, do not create a packet. Never ask for a full backup, API key, passcode, notes, or recall answers. Nothing auto-applies.',
           },
         },
       ],
@@ -942,7 +1087,7 @@ function handleSingleMessage(msg, reqHeaders, publicBaseUrl) {
             },
             serverInfo: MCP_SERVER_INFO,
             instructions:
-              'Productive Registry MCP exposes study-planning, 24-hour budgeting, Grill Me active-recall flashcards, YouTube focus link parsing, and workspace backup analysis tools. Personal browser logs live in localStorage unless passed via analyze_workspace_snapshot.',
+              'Productive Registry MCP exposes stateless planning tools plus Phase 1 linked-AI packet helpers. The built-in Personal Assistant remains the in-app manager. Linked AI is separate, Private by default, receives only scoped summaries the user copies, and cannot read/write personal data live. Action packets require in-app preview/approval and never auto-apply.',
           },
         },
       };
@@ -1023,7 +1168,7 @@ function setCorsHeaders(req, res) {
   res.setHeader('Access-Control-Allow-Methods', 'GET, POST, DELETE, OPTIONS');
   res.setHeader(
     'Access-Control-Allow-Headers',
-    'Content-Type, Accept, Mcp-Session-Id, MCP-Protocol-Version, Authorization'
+    'Content-Type, Accept, Mcp-Session-Id, MCP-Protocol-Version'
   );
   res.setHeader('Access-Control-Expose-Headers', 'Mcp-Session-Id, MCP-Protocol-Version');
 }
@@ -1051,7 +1196,7 @@ export function mountMcpRoutes(app) {
       title: MCP_SERVER_INFO.title,
       version: MCP_SERVER_INFO.version,
       description:
-        'Remote Streamable HTTP MCP server for Productive Registry — 3-block planning, 24h budgeting, Grill Me recall bank, flashcard extraction, YouTube focus parsing, and workspace backup analysis.',
+        'Remote Streamable HTTP MCP server for Productive Registry — stateless planning tools and Phase 1 linked-AI packet validation. No live personal-data access or writes.',
       endpoint: `${base}/mcp`,
       transport: 'streamable-http',
       authentication: 'none',
@@ -1092,7 +1237,7 @@ export function mountMcpRoutes(app) {
           },
         },
       },
-      note: 'Connect this URL in any Streamable HTTP MCP client (Google AI Edge Gallery, Claude, Cursor, Antigravity). Personal browser data remains local unless you pass a backup to analyze_workspace_snapshot — that backup is sent to this server, so only use a deployment you trust and never include API keys.',
+      note: 'Connect this URL in any Streamable HTTP MCP client. Phase 1 is manual: in Productive Registry, open Privacy & Security → Linked AI (MCP), copy a scoped summary to the client, then paste its action packet back for approval. This endpoint cannot read your browser or apply changes.',
     });
   });
 

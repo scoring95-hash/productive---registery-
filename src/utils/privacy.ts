@@ -92,6 +92,7 @@ export function pruneByRetention<T extends { updatedAt?: string; createdAt?: str
 const SECRET_KEY_PATTERN =
   /^(?:.*[_-])?(api[_-]?key|access[_-]?token|refresh[_-]?token|auth[_-]?token|bearer|password|passphrase|passcode|secret|credential|private[_-]?key|session[_-]?key|gemini.*key)$/i;
 const DANGEROUS_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+const AGENT_STORE_KEYS = new Set(['pr_agent_access_v1', 'agentAccess', 'agent_access']);
 
 export function isSecretLikeKey(key: string): boolean {
   return SECRET_KEY_PATTERN.test(key.trim());
@@ -149,7 +150,7 @@ export function sanitizeForAi<T>(value: T, options: SanitizeOptions = {}): T {
     if (current && typeof current === 'object') {
       const out: Record<string, unknown> = {};
       for (const [key, child] of Object.entries(current as Record<string, unknown>)) {
-        if (DANGEROUS_KEYS.has(key) || isSecretLikeKey(key)) continue;
+        if (DANGEROUS_KEYS.has(key) || AGENT_STORE_KEYS.has(key) || isSecretLikeKey(key)) continue;
         const clean = walk(child, depth + 1);
         if (clean !== undefined) out[key] = clean;
       }
@@ -200,7 +201,7 @@ export function stripSecretFields<T>(value: T, depth = 0): T {
   }
   const out: Record<string, unknown> = {};
   for (const [key, child] of Object.entries(value as Record<string, unknown>)) {
-    if (DANGEROUS_KEYS.has(key) || isSecretLikeKey(key)) continue;
+    if (DANGEROUS_KEYS.has(key) || AGENT_STORE_KEYS.has(key) || isSecretLikeKey(key)) continue;
     out[key] = stripSecretFields(child, depth + 1);
   }
   return out as T;
@@ -219,6 +220,7 @@ export function buildPrivacyChecklist(input: {
   keyMode: 'session' | 'persistent' | null;
   backupDue: boolean;
   lastBackupAt: string | null;
+  linkedAi?: { mode: string; paused: boolean; readScopes: number; proposalScopes: number; pending: number };
 }): PrivacyChecklistItem[] {
   return [
     {
@@ -262,9 +264,12 @@ export function buildPrivacyChecklist(input: {
     {
       id: 'linked-ai',
       label: 'Linked AI (MCP)',
-      status: 'good',
-      detail:
-        'Separate from the built-in Assistant. It receives no personal data by default; never paste a full backup into an untrusted MCP server.',
+      status: input.linkedAi && input.linkedAi.pending > 0 ? 'attention' : 'good',
+      detail: input.linkedAi
+        ? input.strictOffline || input.linkedAi.mode === 'private' || input.linkedAi.paused
+          ? 'Private — linked AI gets nothing. Separate from the built-in Assistant; pending proposals are cancelled in Private Mode.'
+          : `Separate from the built-in Assistant. Mode: ${input.linkedAi.mode}; ${input.linkedAi.readScopes} read scope(s), ${input.linkedAi.proposalScopes} proposal scope(s), ${input.linkedAi.pending} pending approval(s). It only sees summaries you copy; packets never auto-apply.`
+        : 'Separate from the built-in Assistant. Private by default; it only sees scoped summaries you explicitly copy, and packets require approval.',
     },
   ];
 }

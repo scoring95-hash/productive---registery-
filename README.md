@@ -73,13 +73,23 @@ For richer reasoning you can connect Gemini in either of two ways:
    in backups.
 
 Other built-in engines: on-device WebGPU models and a self-hosted local
-server (OpenJarvis/Ollama/LiteRT-LM) live under **Assistant → Advanced**,
-with reply style and context controls. Everyday screens stay simple: one
-contextual Assistant bar per page at most. Linked/external AI is separate
-and connects only through MCP in Agent Access, with scoped permission,
-approval, and Private Mode — it is not mixed into everyday Assistant
-surfaces. Every change the built-in assistant proposes needs your
-confirmation before it is applied.
+server (OpenJarvis/Ollama/LiteRT-LM) live under **Assistant → Setup /
+Advanced**, with reply style and context controls. Everyday screens stay
+simple: one contextual Assistant bar per page at most. Every change the
+built-in assistant proposes needs your confirmation before it is applied.
+
+### Linked AI (MCP) — Phase 1 manual approval
+
+Linked/external AI is separate from the built-in Personal Assistant and
+lives only in **Customize → Privacy → Linked AI (MCP)**. It is **Private by
+default**: linked AI gets nothing, and entering Private (or global Private /
+Strict Offline) cancels pending proposals. In Read-only or Ask Before
+Writing mode you explicitly copy/download a scoped summary (notes and recall
+answers are never included). In Ask mode, the linked AI can return a JSON
+action packet; you paste it back, preview/edit it in the approval queue, and
+approve or reject it. **Nothing auto-applies**, there is no live remote read
+or write, and the MCP endpoint's packet tools are stateless validators only.
+Disconnect-all and reset are available in the same panel.
 
 > **Public deployment warning:** do not expose an unrestricted owner-funded
 > Gemini key to the internet. AI endpoints are rate-limited and same-origin
@@ -97,6 +107,7 @@ confirmation before it is applied.
 | `PORT` | No | Server port (default `3000`) |
 | `NODE_ENV` | No | `production` serves the built `dist/` bundle |
 | `APP_URL` | No | Public URL of the deployment, if any |
+| `MCP_ENABLE_SNAPSHOT_ANALYSIS` | No | Legacy snapshot tool; leave unset (off) — Phase 1 uses scoped summaries |
 
 ## Architecture
 
@@ -119,7 +130,9 @@ src/
     geminiHelium.ts        Personal Assistant (Gemini) client — internal name
     heliumBrain.ts         Assistant command brain — internal name
     localCoach.ts          Offline assistant
+    agentAccess.ts         Linked AI scopes, summaries, packet queue/audit
 server.ts                  Express API (Gemini proxy, YouTube, MCP routes)
+server/agentPacket.mjs     Stateless MCP packet contract/validation
 tests/                     Unit tests for the pure utility modules
 ```
 
@@ -138,6 +151,9 @@ working.
 - Assistant chats have a retention choice (7/30/90 days or until deleted);
   the redacted AI-action audit is capped and kept up to 90 days. Both can be
   cleared in Privacy.
+- Linked-AI settings/proposals/audit are stored separately (vault-encrypted
+  with the workspace lock), shown in the local-data inventory, selectively
+  clearable, and never included in workspace backups.
 - Data is local-first; a password-protected backup from **Customize →
   Privacy** is recommended. Plain JSON export warns first because anyone
   with the file can read it.

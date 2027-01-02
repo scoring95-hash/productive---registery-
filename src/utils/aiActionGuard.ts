@@ -23,6 +23,7 @@ export const AI_ACTION_ALLOWLIST = new Set([
   'addGrillCard',
   'generateErrorFlashcards',
   'addScheduledTest',
+  'markHabitDone',
   'addRechargeDate',
   'removeRechargeDate',
   'setMvdMode',
@@ -98,6 +99,7 @@ export interface AiActionAuditEntry {
   summary: string;
   ok: boolean;
   auto: boolean;
+  source?: 'built-in-assistant' | 'linked-ai-mcp';
 }
 
 const AUDIT_KEY = 'pr_ai_action_audit_v1';

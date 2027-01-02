@@ -597,6 +597,6 @@ test('privacy retention and checklist are explicit and accurate', () => {
   assert.equal(checklist.find((item) => item.id === 'api-key')?.status, 'attention');
   assert.match(
     checklist.find((item) => item.id === 'linked-ai')?.detail ?? '',
-    /no personal data by default/
+    /Private by default/
   );
 });
