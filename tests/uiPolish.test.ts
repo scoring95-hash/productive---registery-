@@ -144,7 +144,7 @@ test('command palette shortcuts help lists only shortcuts with real handlers', (
   assert.match(app, /e\.key\.toLowerCase\(\) === 'f'/);
   assert.match(app, /e\.key\.toLowerCase\(\) === 'p'/);
   assert.match(app, /digit >= 1 && digit <= TAB_ORDER\.length/);
-  assert.match(studyContext, /e\.key\.toLowerCase\(\) === 'l'/);
+  assert.match(studyContext, /isPlainAltShortcut\(e, 'l'\)/);
   assert.match(palette, /e\.key === 'ArrowDown'/);
   assert.match(palette, /e\.key === 'ArrowUp'/);
   assert.match(palette, /e\.key === 'Enter'/);
@@ -195,4 +195,15 @@ test('command palette search matches synonyms and keeps instant scrolling', () =
   assert.match(palette, /aria-activedescendant=/);
   assert.match(palette, /role="listbox"/);
   assert.match(palette, /aria-selected=\{active\}/);
+});
+
+test('focus mode never substitutes a block for an orphaned timer or traps focus behind a disabled start', () => {
+  const focus = read('src/components/FocusModeOverlay.tsx');
+  assert.match(focus, /blocks\.find\(\(b\) => b\.id === timer\.slot && !b\.isRecovery\) \?\? null/);
+  assert.match(focus, /timerBlockMissing/);
+  assert.match(focus, /Saved focus timer/);
+  assert.match(focus, /still log the whole minutes/);
+  assert.match(focus, /primaryRef\.current && !primaryRef\.current\.disabled/);
+  assert.match(focus, /View Today to add a block/);
+  assert.match(focus, /No focus block yet/);
 });

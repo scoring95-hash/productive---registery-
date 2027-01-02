@@ -298,6 +298,11 @@ test('notebook segmented controls and Ask form expose accessible state and label
   assert.match(notebook, /aria-label="Send question"/);
   assert.match(notebook, /aria-label="Search notes and sources"/);
   assert.match(notebook, /setMobilePane\('sources'\)/);
+  assert.match(notebook, /aria-pressed=\{centerMode === 'ask'\}/);
+  assert.match(notebook, /aria-pressed=\{centerMode === 'editor'\}/);
+  assert.match(notebook, /aria-pressed=\{customObj\.pinned\}/);
+  assert.match(notebook, /Check all matching sources/);
+  assert.doesNotMatch(notebook, /aria-label="Create a new note"/);
 });
 
 test('wave4 youtube save flow copy, disabled reason, and notice status', () => {

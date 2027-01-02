@@ -73,7 +73,9 @@ export const PRIVACY_MODE_CONFIGS: Record<PrivacyMode, PrivacyModeConfig> = {
   },
 };
 
-/** Remove dated records older than the retention window. 0 = keep until deleted. */
+/** Remove records outside the retention window. 0 = keep until deleted.
+ * Undated/invalid stamps fail closed under a finite window: their age
+ * cannot be proven to be inside the user's chosen retention period. */
 export function pruneByRetention<T extends { updatedAt?: string; createdAt?: string; at?: string }>(
   items: T[],
   retentionDays: number,
@@ -83,9 +85,9 @@ export function pruneByRetention<T extends { updatedAt?: string; createdAt?: str
   const cutoff = now - retentionDays * 24 * 60 * 60 * 1000;
   return items.filter((item) => {
     const stamp = item.updatedAt || item.createdAt || item.at;
-    if (!stamp) return true;
+    if (!stamp) return false;
     const time = Date.parse(stamp);
-    return !Number.isFinite(time) || time >= cutoff;
+    return Number.isFinite(time) && time >= cutoff;
   });
 }
 

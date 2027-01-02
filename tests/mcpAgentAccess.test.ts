@@ -63,3 +63,22 @@ test('MCP packet validation rejects secrets, unknown actions, and invalid dates'
     }],
   })).ok, false);
 });
+
+test('MCP packet validation matches in-app strict types, enums, and secret fields', () => {
+  const base = { format: 'productive-registry-action-packet', version: 1, source: 'AI' };
+  const bad = [
+    { ...base, actions: [{ name: 'setMvdMode', args: { enabled: 'false' }, summary: 'MVD' }] },
+    { ...base, actions: [{ name: 'logStudySession', args: { subject: 'Physics', durationMin: '60' }, summary: 'Log' }] },
+    { ...base, actions: [{ name: 'updateChapterStatus', args: { chapterId: 'c1', status: 'Finished' }, summary: 'Done' }] },
+    { ...base, actions: [{ name: 'addScheduledTask', args: { title: 'X', date: '2027-01-03', apiKeyValue: 123 }, summary: 'Add' }] },
+    { ...base, source: 42, actions: [{ name: 'addGoalItem', args: { title: 'Goal' }, summary: 'Goal' }] },
+  ];
+  for (const packet of bad) assert.equal(validateAgentPacket(packet).ok, false);
+  const redacted = createAgentPacket({
+    source: 'AI',
+    proposalScopes: ['tasks'],
+    actions: [{ name: 'addScheduledTask', args: { title: 'Revise', date: '2027-01-03' }, summary: 'token eyJabcdefghij.abcdefghij.abcdefghij' }],
+  });
+  assert.equal(redacted.ok, true);
+  assert.doesNotMatch(JSON.stringify(redacted), /eyJabcdefghij/);
+});

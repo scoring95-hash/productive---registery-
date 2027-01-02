@@ -118,11 +118,29 @@ export function SyllabusRoadmapView() {
   const [statusFilter, setStatusFilter] = useState<'All' | ChapterStatus>('All');
   const [planGroupFilter, setPlanGroupFilter] = useState<'All' | ChapterPlanGroup>('All');
   const [searchQuery, setSearchQuery] = useState('');
+  const effectiveSubjectFilter: 'All' | Subject =
+    subjectFilter === 'All' || ws.subjects.includes(subjectFilter) ? subjectFilter : 'All';
+  const hasActiveLedgerFilters =
+    effectiveSubjectFilter !== 'All' ||
+    classFilter !== 'all' ||
+    statusFilter !== 'All' ||
+    planGroupFilter !== 'All' ||
+    searchQuery.trim() !== '';
+  const clearLedgerFilters = () => {
+    setSubjectFilter('All');
+    setClassFilter('all');
+    setStatusFilter('All');
+    setPlanGroupFilter('All');
+    setSearchQuery('');
+  };
 
   // Quick-add item inline
   const [showAdd, setShowAdd] = useState(false);
   const [newTitle, setNewTitle] = useState('');
   const [newSubject, setNewSubject] = useState<Subject>(ws.subjects[0] || 'General');
+  const effectiveNewSubject: Subject = ws.subjects.includes(newSubject)
+    ? newSubject
+    : ws.subjects[0] || 'General';
   const [newLevel, setNewLevel] = useState<ClassLevel>(12);
   const [newStatus, setNewStatus] = useState<ChapterStatus>('Priority Pending');
   const [newIsBridge, setNewIsBridge] = useState(false);
@@ -169,7 +187,7 @@ export function SyllabusRoadmapView() {
     const hrsNum = newPlannedHours.trim() ? Number(newPlannedHours) : undefined;
     addChapter({
       title: newTitle.trim(),
-      subject: ws.subjects.includes(newSubject) ? newSubject : ws.subjects[0] || 'General',
+      subject: effectiveNewSubject,
       classLevel: newLevel,
       status: newStatus,
       isBridge: newLevel === 11 ? newIsBridge : false,
@@ -361,7 +379,7 @@ export function SyllabusRoadmapView() {
   const filteredChapters = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return state.chapters.filter((ch) => {
-      if (subjectFilter !== 'All' && ch.subject !== subjectFilter) return false;
+      if (effectiveSubjectFilter !== 'All' && ch.subject !== effectiveSubjectFilter) return false;
       if (classFilter !== 'all' && String(ch.classLevel) !== classFilter) return false;
       if (statusFilter !== 'All' && ch.status !== statusFilter) return false;
       if (planGroupFilter !== 'All' && ch.planGroup !== planGroupFilter) return false;
@@ -375,7 +393,7 @@ export function SyllabusRoadmapView() {
       }
       return true;
     });
-  }, [state.chapters, subjectFilter, classFilter, statusFilter, planGroupFilter, searchQuery]);
+  }, [state.chapters, effectiveSubjectFilter, classFilter, statusFilter, planGroupFilter, searchQuery]);
 
   const targetMainPct = state.settings.main12SplitPct;
   const targetSecondaryPct = 100 - targetMainPct;
@@ -398,6 +416,7 @@ export function SyllabusRoadmapView() {
                 key={phase}
                 type="button"
                 onClick={() => updateSettings({ activePhase: phase })}
+                aria-pressed={state.settings.activePhase === phase}
                 className={`pr-pill min-h-[30px] px-3 py-1 text-xs whitespace-nowrap transition-all duration-150 cursor-pointer ${
                   state.settings.activePhase === phase
                     ? 'bg-surface font-semibold text-ink shadow-xs'
@@ -411,6 +430,7 @@ export function SyllabusRoadmapView() {
           <button
             type="button"
             onClick={() => setShowAddWeek((v) => !v)}
+            aria-expanded={showAddWeek}
             className="pr-pill inline-flex min-h-[36px] items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-ink-secondary hover:bg-surface-muted/80 hover:text-ink transition-colors whitespace-nowrap cursor-pointer"
           >
             <Plus className="h-3.5 w-3.5" aria-hidden="true" />
@@ -428,7 +448,7 @@ export function SyllabusRoadmapView() {
 
       <AssistantActionBar
         context={getAssistantPageContext('syllabus', {
-          subject: subjectFilter !== 'All' ? subjectFilter : undefined,
+          subject: effectiveSubjectFilter !== 'All' ? effectiveSubjectFilter : undefined,
           pendingRoadmap: state.chapters.filter((c) => c.status === 'Priority Pending').length,
           needsPractice: state.chapters.filter((c) => c.status === 'Needs Practice').length,
         })}
@@ -708,6 +728,7 @@ export function SyllabusRoadmapView() {
                       setDraftPhaseCard({ ...draftPhaseCard, eyebrow: e.target.value })
                     }
                     placeholder="Timeline label"
+                    aria-label={`Stage ${card.phase} timeline label`}
                     className="pr-control w-full px-2.5 py-1.5 text-xs"
                   />
 
@@ -717,6 +738,7 @@ export function SyllabusRoadmapView() {
                       setDraftPhaseCard({ ...draftPhaseCard, title: e.target.value })
                     }
                     placeholder="Card title"
+                    aria-label={`Stage ${card.phase} card title`}
                     className="pr-control w-full px-2.5 py-1.5 text-sm font-medium"
                   />
 
@@ -730,11 +752,12 @@ export function SyllabusRoadmapView() {
                       })
                     }
                     placeholder="Stage focus description..."
+                    aria-label={`Stage ${card.phase} focus description`}
                     className="pr-control w-full px-2.5 py-1.5 text-xs"
                   />
 
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <span className="text-[11px] text-ink-muted mr-1">Accent:</span>
+                  <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label={`Stage ${card.phase} accent`}>
+                    <span className="text-[11px] text-ink-muted mr-1" aria-hidden="true">Accent:</span>
                     {ACCENT_OPTIONS.map((opt) => (
                       <button
                         key={opt.id}
@@ -742,6 +765,8 @@ export function SyllabusRoadmapView() {
                         onClick={() =>
                           setDraftPhaseCard({ ...draftPhaseCard, accent: opt.id })
                         }
+                        aria-pressed={draftPhaseCard.accent === opt.id}
+                        aria-label={`${opt.label} accent`}
                         className={`pr-btn-radius border px-2 py-1 text-[11px] font-medium cursor-pointer ${
                           draftPhaseCard.accent === opt.id
                             ? `${opt.border} bg-surface-muted text-ink`
@@ -790,7 +815,7 @@ export function SyllabusRoadmapView() {
                         aria-label={`Customize ${card.title}`}
                         className="pr-btn-radius p-1 text-ink-muted hover:bg-surface-muted hover:text-ink cursor-pointer"
                       >
-                        <Pencil className="h-3 w-3" />
+                        <Pencil className="h-3 w-3" aria-hidden="true" />
                       </button>
                     </div>
                   </div>
@@ -800,7 +825,7 @@ export function SyllabusRoadmapView() {
                   <p className="text-xs leading-relaxed text-ink-secondary">
                     {card.description}
                   </p>
-                  <div className="pr-progress-track h-1.5">
+                  <div className="pr-progress-track h-1.5" role="progressbar" aria-label={`${card.title} completion`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct}>
                     <div
                       style={{ width: `${pct}%` }}
                       className={`h-full ${accent.bar} transition-[width] duration-200`}
@@ -964,6 +989,8 @@ export function SyllabusRoadmapView() {
                 key={g.id}
                 type="button"
                 onClick={() => setPlanGroupFilter(active ? 'All' : g.id)}
+                aria-pressed={active}
+                aria-label={`${g.label} plan group, ${g.done} of ${g.count} done${active ? ', filter active' : ''}`}
                 className={`pr-panel p-4 text-left transition-colors cursor-pointer ${
                   active ? 'border-primary ring-1 ring-primary/30' : 'hover:border-line-strong'
                 }`}
@@ -977,7 +1004,7 @@ export function SyllabusRoadmapView() {
                 <p className="mt-1.5 text-lg font-bold tracking-tight tabular-nums text-ink">
                   {g.done}/{g.count}
                 </p>
-                <div className="mt-2 pr-progress-track h-1 w-full">
+                <div className="mt-2 pr-progress-track h-1 w-full" role="progressbar" aria-label={`${g.label} completion`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={g.pct}>
                   <div
                     style={{ width: `${g.pct}%`, backgroundColor: 'var(--accent-primary)' }}
                     className="h-full rounded-full transition-[width] duration-200"
@@ -1004,6 +1031,7 @@ export function SyllabusRoadmapView() {
             <button
               type="button"
               onClick={() => setShowAddWeek((v) => !v)}
+            aria-expanded={showAddWeek}
               className="pr-pill inline-flex items-center gap-1 bg-surface-muted px-3 py-1.5 text-xs font-semibold text-ink hover:bg-primary hover:text-primary-ink transition-colors cursor-pointer whitespace-nowrap"
             >
               <Plus className="h-3.5 w-3.5" aria-hidden="true" />
@@ -1018,6 +1046,7 @@ export function SyllabusRoadmapView() {
                 value={newWeekLabel}
                 onChange={(e) => setNewWeekLabel(e.target.value)}
                 placeholder="Label (e.g., W1 · Week 1)"
+                aria-label="Week label"
                 className="pr-control px-3 py-1.5 text-xs lg:col-span-2"
               />
               <input
@@ -1028,6 +1057,7 @@ export function SyllabusRoadmapView() {
                 value={newWeekHours}
                 onChange={(e) => setNewWeekHours(e.target.value)}
                 placeholder="Target hrs"
+                aria-label="Week target hours"
                 className="pr-control px-3 py-1.5 text-xs tabular-nums"
               />
               <input
@@ -1037,12 +1067,14 @@ export function SyllabusRoadmapView() {
                 value={newWeekHabitTarget}
                 onChange={(e) => setNewWeekHabitTarget(e.target.value)}
                 placeholder="Habit target"
+                aria-label="Week habit target"
                 className="pr-control px-3 py-1.5 text-xs tabular-nums"
               />
               <input
                 value={newWeekSummary}
                 onChange={(e) => setNewWeekSummary(e.target.value)}
                 placeholder="Key milestones for this week…"
+                aria-label="Week key milestones"
                 className="pr-control px-3 py-1.5 text-xs sm:col-span-2 lg:col-span-5"
               />
               <button
@@ -1061,6 +1093,8 @@ export function SyllabusRoadmapView() {
                   <button
                     type="button"
                     onClick={() => toggleWeeklyPlan(wk.id)}
+                    aria-pressed={wk.done}
+                    aria-label={`${wk.done ? 'Reopen' : 'Mark complete'} ${wk.label}`}
                     className="flex min-w-0 flex-1 items-start gap-3 text-left cursor-pointer"
                   >
                     <span
@@ -1138,6 +1172,7 @@ export function SyllabusRoadmapView() {
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 placeholder={`Search ${ws.itemPlural}...`}
+                aria-label={`Search ${ws.itemPlural}`}
                 className="pr-control w-full pl-8 pr-3 py-1.5 text-xs placeholder:text-ink-muted"
               />
             </div>
@@ -1145,6 +1180,7 @@ export function SyllabusRoadmapView() {
             <button
               type="button"
               onClick={() => setShowAdd((v) => !v)}
+              aria-expanded={showAdd}
               className="pr-btn-radius inline-flex items-center gap-1.5 bg-primary px-3 py-1.5 text-xs font-semibold text-primary-ink hover:bg-primary-hover cursor-pointer"
             >
               <Plus className="h-3.5 w-3.5" />
@@ -1161,12 +1197,13 @@ export function SyllabusRoadmapView() {
             <input
               required
               placeholder={`Title of ${ws.itemPlural.replace(/s$/, '')}...`}
+              aria-label={`${ws.itemPlural.replace(/s$/, '')} title`}
               value={newTitle}
               onChange={(e) => setNewTitle(e.target.value)}
               className="pr-control px-3 py-1.5 text-xs lg:col-span-2"
             />
             <select
-              value={newSubject}
+              value={effectiveNewSubject}
               onChange={(e) => setNewSubject(e.target.value as Subject)}
               aria-label="Category"
               className="pr-control px-2.5 py-1.5 text-xs"
@@ -1221,6 +1258,7 @@ export function SyllabusRoadmapView() {
               inputMode="decimal"
               min="1"
               placeholder="Total units"
+              aria-label="Total units"
               value={newTotalUnits}
               onChange={(e) => setNewTotalUnits(e.target.value)}
               className="pr-control px-3 py-1.5 text-xs tabular-nums"
@@ -1231,18 +1269,21 @@ export function SyllabusRoadmapView() {
               step="0.5"
               min="0"
               placeholder="Planned hrs"
+              aria-label="Planned hours"
               value={newPlannedHours}
               onChange={(e) => setNewPlannedHours(e.target.value)}
               className="pr-control px-3 py-1.5 text-xs tabular-nums"
             />
             <input
               placeholder="Week tag (e.g., W1)"
+              aria-label="Week tag"
               value={newWeekTag}
               onChange={(e) => setNewWeekTag(e.target.value)}
               className="pr-control px-3 py-1.5 text-xs"
             />
             <input
               placeholder="Optional note..."
+              aria-label="Optional note"
               value={newNotes}
               onChange={(e) => setNewNotes(e.target.value)}
               className="pr-control px-3 py-1.5 text-xs sm:col-span-2 lg:col-span-2"
@@ -1280,8 +1321,9 @@ export function SyllabusRoadmapView() {
                 key={subj}
                 type="button"
                 onClick={() => setSubjectFilter(subj)}
+                aria-pressed={effectiveSubjectFilter === subj}
                 className={`pr-btn-radius px-2.5 py-1 text-xs font-medium whitespace-nowrap transition-colors cursor-pointer ${
-                  subjectFilter === subj
+                  effectiveSubjectFilter === subj
                     ? 'bg-primary font-semibold text-primary-ink'
                     : 'text-ink-secondary hover:text-ink'
                 }`}
@@ -1350,11 +1392,27 @@ export function SyllabusRoadmapView() {
           )}
         </div>
 
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <p className="text-xs text-ink-muted" role="status" aria-live="polite">
+            Showing {filteredChapters.length} of {state.chapters.length} {ws.itemPlural}
+          </p>
+          {hasActiveLedgerFilters && (
+            <button type="button" onClick={clearLedgerFilters} className="pr-pill px-3 py-1.5 text-xs font-medium text-ink-secondary hover:text-ink cursor-pointer">
+              Clear filters
+            </button>
+          )}
+        </div>
+
         {/* Rows */}
         {filteredChapters.length === 0 ? (
-          <p className="py-8 text-center text-xs text-ink-muted">
-            No {ws.itemPlural} match these filters yet.
-          </p>
+          <div className="py-8 text-center">
+            <p className="text-xs text-ink-muted">No {ws.itemPlural} match these filters yet.</p>
+            {hasActiveLedgerFilters && (
+              <button type="button" onClick={clearLedgerFilters} className="pr-pill mt-3 px-3 py-1.5 text-xs font-medium text-ink-secondary hover:text-ink cursor-pointer">
+                Clear filters
+              </button>
+            )}
+          </div>
         ) : (
           <>
             {/* Mobile card list (zero horizontal scrolling) */}
@@ -1406,6 +1464,7 @@ export function SyllabusRoadmapView() {
                             type="button"
                             onClick={() => stepChapterUnit(ch.id, -1)}
                             aria-label={`Decrease completed units for ${ch.title}`}
+                            disabled={doneUnits <= 0}
                             className="inline-flex h-9 w-9 items-center justify-center rounded-l-xl text-base text-ink-secondary active:bg-surface-muted cursor-pointer"
                           >
                             −
@@ -1417,12 +1476,13 @@ export function SyllabusRoadmapView() {
                             type="button"
                             onClick={() => stepChapterUnit(ch.id, 1)}
                             aria-label={`Increase completed units for ${ch.title}`}
+                            disabled={doneUnits >= (ch.totalUnits ?? 0)}
                             className="inline-flex h-9 w-9 items-center justify-center rounded-r-xl text-base text-ink-secondary active:bg-surface-muted cursor-pointer"
                           >
                             +
                           </button>
                         </div>
-                        <div className="pr-progress-track h-1.5 flex-1">
+                        <div className="pr-progress-track h-1.5 flex-1" role="progressbar" aria-label={`${ch.title} unit progress`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={unitPct}>
                           <div
                             style={{ width: `${unitPct}%`, backgroundColor: 'var(--accent-primary)' }}
                             className="h-full rounded-full transition-[width] duration-200"
@@ -1547,6 +1607,7 @@ export function SyllabusRoadmapView() {
                                     type="button"
                                     onClick={() => stepChapterUnit(ch.id, -1)}
                                     aria-label={`Decrease completed units for ${ch.title}`}
+                            disabled={doneUnits <= 0}
                                     className="px-1.5 py-0.5 text-ink-muted hover:text-ink hover:bg-surface-muted rounded-l-lg cursor-pointer"
                                   >
                                     −
@@ -1558,6 +1619,7 @@ export function SyllabusRoadmapView() {
                                     type="button"
                                     onClick={() => stepChapterUnit(ch.id, 1)}
                                     aria-label={`Increase completed units for ${ch.title}`}
+                            disabled={doneUnits >= (ch.totalUnits ?? 0)}
                                     className="px-1.5 py-0.5 text-ink-muted hover:text-ink hover:bg-surface-muted rounded-r-lg cursor-pointer"
                                   >
                                     +

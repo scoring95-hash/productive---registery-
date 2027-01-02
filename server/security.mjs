@@ -417,6 +417,84 @@ export function jsonContentTypeMiddleware({ onReject } = {}) {
 }
 
 /**
+ * Structural guard for parsed JSON bodies. The byte-size parser cap
+ * alone still allows pathological shapes (very deep nesting, huge
+ * node counts, giant arrays/keys) that make downstream validation,
+ * sanitization, and provider-context building do unbounded work.
+ * Limits are deliberately far above every legitimate route payload
+ * (largest route text cap is 80k chars; context/history are far
+ * smaller), so real clients never trip this. Iterative walk: no
+ * recursion depth risk from the guard itself.
+ * @param {unknown} value
+ * @param {{ maxDepth?: number, maxNodes?: number, maxArrayLength?: number, maxKeysPerObject?: number, maxKeyLength?: number, maxStringLength?: number }} [opts]
+ * @returns {{ ok: boolean, reason?: string }}
+ */
+export function validateJsonStructure(value, opts = {}) {
+  const maxDepth = opts.maxDepth ?? 12;
+  const maxNodes = opts.maxNodes ?? 50000;
+  const maxArrayLength = opts.maxArrayLength ?? 10000;
+  const maxKeysPerObject = opts.maxKeysPerObject ?? 500;
+  const maxKeyLength = opts.maxKeyLength ?? 256;
+  const maxStringLength = opts.maxStringLength ?? 250000;
+  let nodes = 0;
+  const stack = [{ value, depth: 0 }];
+  while (stack.length > 0) {
+    const { value: current, depth } = stack.pop();
+    nodes += 1;
+    if (nodes > maxNodes) return { ok: false, reason: 'too many values' };
+    if (depth > maxDepth) return { ok: false, reason: 'nested too deeply' };
+    if (typeof current === 'string') {
+      if (current.length > maxStringLength) {
+        return { ok: false, reason: 'string too long' };
+      }
+      continue;
+    }
+    if (!current || typeof current !== 'object') continue;
+    if (Array.isArray(current)) {
+      if (current.length > maxArrayLength) {
+        return { ok: false, reason: 'array too long' };
+      }
+      for (const item of current) stack.push({ value: item, depth: depth + 1 });
+      continue;
+    }
+    const keys = Object.keys(current);
+    if (keys.length > maxKeysPerObject) {
+      return { ok: false, reason: 'too many fields' };
+    }
+    for (const key of keys) {
+      if (key.length > maxKeyLength) return { ok: false, reason: 'field name too long' };
+      stack.push({ value: current[key], depth: depth + 1 });
+    }
+  }
+  return { ok: true };
+}
+
+/**
+ * Express middleware applying validateJsonStructure to parsed API
+ * bodies. Mount after the JSON parser; bodyless requests pass.
+ */
+export function jsonStructureMiddleware(opts = {}) {
+  return (req, res, next) => {
+    if (req.body === undefined || req.body === null) {
+      next();
+      return;
+    }
+    const result = validateJsonStructure(req.body, opts);
+    if (result.ok) {
+      next();
+      return;
+    }
+    sendError(
+      res,
+      400,
+      'Request body structure is too complex.',
+      'INVALID_JSON_STRUCTURE',
+      req
+    );
+  };
+}
+
+/**
  * Cost weights for AI routes, in budget units. Analyze can make two
  * provider calls (2); grounded YouTube search is the most expensive
  * single action (3); large-input parse/import charge 2; chat and

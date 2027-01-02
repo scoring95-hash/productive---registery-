@@ -314,14 +314,15 @@ export function TodayView() {
                 type="button"
                 onClick={() => setSelectedDate(shiftDateKey(selectedDate, -1))}
                 aria-label="Previous day"
-                className="inline-flex h-8 w-8 items-center justify-center rounded-full text-ink-secondary hover:bg-surface hover:text-ink active:scale-95 cursor-pointer sm:h-7 sm:w-7"
+                className="inline-flex h-11 w-11 items-center justify-center rounded-full text-ink-secondary hover:bg-surface hover:text-ink active:scale-95 cursor-pointer sm:h-9 sm:w-9"
               >
                 <ChevronLeft className="h-4 w-4 sm:h-3.5 sm:w-3.5" />
               </button>
               <button
                 type="button"
                 onClick={() => setSelectedDate(todayKey)}
-                className="px-2.5 py-1 text-xs font-medium tabular-nums text-ink hover:text-ink-secondary whitespace-nowrap cursor-pointer"
+                aria-label={selectedDate === todayKey ? `Selected date ${formatReadableDate(selectedDate)}` : 'Go to today'}
+                className="min-h-[44px] px-2.5 py-1 text-xs font-medium tabular-nums text-ink hover:text-ink-secondary whitespace-nowrap cursor-pointer sm:min-h-[36px]"
               >
                 {selectedDate === todayKey ? formatReadableDate(selectedDate) : 'Today'}
               </button>
@@ -329,7 +330,7 @@ export function TodayView() {
                 type="button"
                 onClick={() => setSelectedDate(shiftDateKey(selectedDate, 1))}
                 aria-label="Next day"
-                className="inline-flex h-8 w-8 items-center justify-center rounded-full text-ink-secondary hover:bg-surface hover:text-ink active:scale-95 cursor-pointer sm:h-7 sm:w-7"
+                className="inline-flex h-11 w-11 items-center justify-center rounded-full text-ink-secondary hover:bg-surface hover:text-ink active:scale-95 cursor-pointer sm:h-9 sm:w-9"
               >
                 <ChevronRight className="h-4 w-4 sm:h-3.5 sm:w-3.5" />
               </button>
@@ -337,6 +338,7 @@ export function TodayView() {
           </div>
           <p className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-ink-muted">
             <span
+              aria-label={`${streak}-day streak. Counts any day with ${streakRequiredBlocks === 1 ? '1 focus block' : `at least ${streakRequiredBlocks} focus blocks`} done, at least ${state.settings.streakMinStudyMin} minutes logged, or your Light Day checklist`}
               title={`Counts any day with ${streakRequiredBlocks === 1 ? '1 focus block' : `≥${streakRequiredBlocks} focus blocks`} done, ≥${state.settings.streakMinStudyMin}m logged, or your Light Day checklist`}
               className="tabular-nums font-medium text-ink-secondary"
             >
@@ -359,7 +361,8 @@ export function TodayView() {
             <button
               type="button"
               onClick={() => setSundayPreviewOverride(false)}
-              className="pr-pill inline-flex items-center gap-1 border border-boards/40 bg-boards-soft px-3 py-1.5 text-xs font-medium text-boards cursor-pointer"
+              aria-label="Turn off Weekly Reset Mode"
+              className="pr-pill inline-flex min-h-[44px] items-center gap-1 border border-boards/40 bg-boards-soft px-3 py-1.5 text-xs font-medium text-boards cursor-pointer"
             >
               <span>Reset Mode</span>
               <X className="h-3 w-3" aria-hidden="true" />
@@ -370,7 +373,8 @@ export function TodayView() {
             <button
               type="button"
               onClick={() => toggleMvdMode(selectedDate)}
-              className="pr-pill inline-flex items-center gap-1 bg-primary px-3 py-1.5 text-xs font-semibold text-primary-ink cursor-pointer"
+              aria-label={`Turn off Light Day Mode (${state.settings.mvdFloorHours} hour minimum)`}
+              className="pr-pill inline-flex min-h-[44px] items-center gap-1 bg-primary px-3 py-1.5 text-xs font-semibold text-primary-ink cursor-pointer"
             >
               <span>Light Day {state.settings.mvdFloorHours}h</span>
               <X className="h-3 w-3" aria-hidden="true" />
@@ -383,7 +387,8 @@ export function TodayView() {
               type="button"
               onClick={() => setOptionsOpen((v) => !v)}
               aria-expanded={optionsOpen}
-              className={`pr-pill inline-flex min-h-[36px] items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium transition-colors cursor-pointer ${
+              aria-haspopup="menu"
+              className={`pr-pill inline-flex min-h-[44px] items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium transition-colors cursor-pointer ${
                 optionsOpen
                   ? 'bg-surface-muted text-ink font-semibold'
                   : 'text-ink-secondary hover:bg-surface-muted/75 hover:text-ink'
@@ -456,7 +461,9 @@ export function TodayView() {
         <button
           type="button"
           onClick={() => setBudgetExpanded(true)}
-          className="flex w-full items-center justify-between rounded-2xl border border-line bg-surface/75 px-4 py-2.5 text-xs text-ink-secondary transition-colors hover:border-line-strong hover:bg-surface cursor-pointer"
+          aria-expanded={false}
+          aria-label="Expand 24-hour budget"
+          className="flex min-h-[44px] w-full items-center justify-between rounded-2xl border border-line bg-surface/75 px-4 py-2.5 text-xs text-ink-secondary transition-colors hover:border-line-strong hover:bg-surface cursor-pointer"
         >
           <span className="inline-flex flex-wrap items-center gap-x-2 gap-y-0.5 tabular-nums">
             <span className="font-semibold text-ink">24h Budget</span>

@@ -11,6 +11,7 @@ import {
   createDailyBudget,
   jsonContentTypeMiddleware,
   normalizeOrigin,
+  validateJsonStructure,
   parseAllowedOrigins,
   redactSensitiveText,
   requestIdMiddleware,
@@ -300,6 +301,28 @@ test('API POSTs with a non-JSON body are 415; request ids are validated', async 
   assert.equal(noKeyBody.code, 'MISSING_API_KEY');
   assert.ok(noKeyBody.requestId);
   assert.equal(noKeyBody.requestId, noKey.headers.get('x-request-id'));
+});
+
+test('JSON structure guard caps depth/nodes/arrays/keys/strings', async () => {
+  assert.equal(validateJsonStructure({ message: 'hi', history: [{ role: 'user' }] }).ok, true);
+  let deep: unknown = 'leaf';
+  for (let i = 0; i < 20; i += 1) deep = { child: deep };
+  assert.equal(validateJsonStructure(deep).ok, false);
+  assert.equal(validateJsonStructure({ items: Array.from({ length: 10001 }, () => 1) }).ok, false);
+  assert.equal(
+    validateJsonStructure(Object.fromEntries(Array.from({ length: 501 }, (_, i) => [`k${i}`, i]))).ok,
+    false
+  );
+  assert.equal(validateJsonStructure({ ['k'.repeat(257)]: 1 }).ok, false);
+  assert.equal(validateJsonStructure({ text: 'x'.repeat(250001) }).ok, false);
+  // Legitimate largest payloads (80k import text) stay well under caps.
+  assert.equal(validateJsonStructure({ text: 'x'.repeat(80000) }).ok, true);
+
+  const rejected = await postJson('/api/ai/chat', deep as Record<string, unknown>);
+  assert.equal(rejected.status, 400);
+  const body = (await rejected.json()) as { code?: string; requestId?: string };
+  assert.equal(body.code, 'INVALID_JSON_STRUCTURE');
+  assert.ok(body.requestId);
 });
 
 test('GEMINI_MODEL validation, AI cost weights, and daily budget', () => {

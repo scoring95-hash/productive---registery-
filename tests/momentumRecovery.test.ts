@@ -285,3 +285,9 @@ test('focus, comeback and habit recovery UI stay truthful and shame-free', () =>
     );
   }
 });
+
+test('habits cannot be pre-marked for future dates', () => {
+  const context = read('src/context/StudyContext.tsx');
+  assert.match(context, /cycleHabitMark[\s\S]*?dateKey > getTodayKey\(\)/);
+  assert.match(context, /setHabitMark[\s\S]*?dateKey > getTodayKey\(\)/);
+});

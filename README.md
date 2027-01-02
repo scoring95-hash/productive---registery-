@@ -21,6 +21,9 @@ choose a cloud AI engine or export a backup yourself.
   recurring mistake patterns, and one recommended adjustment.
 - **Templates** — JEE student, school student, professional, and more.
   Applying a template over existing data asks first.
+- **Exam countdown revision** — editable JEE Main / CBSE board countdowns
+  with daily revision targets and error-log review. Targets count only
+  real logged work; there is no one-click completion.
 - **Data safety** — JSON export/import with restore validation and
   confirmation, password-protected encrypted backups, monthly archive
   files, and a gentle reminder when your last backup gets old.
@@ -50,6 +53,7 @@ routes and the app share one port. Set `PORT` to use a different port.
 | `npm start` | Run the server (serves `dist/` when `NODE_ENV=production`) |
 | `npm run lint` | Type-check with `tsc --noEmit` |
 | `npm test` | Unit tests (Node test runner via `tsx`) |
+| `npm run budget` | Check production chunk-size budgets (after `npm run build`) |
 
 Production:
 
@@ -60,14 +64,17 @@ NODE_ENV=production npm start
 
 ## Personal Assistant & AI engines
 
-The assistant works with zero setup through the offline **Local Coach**.
-For richer reasoning you can connect Gemini in either of two ways:
+**Server AI is the default** when the deployment has a server key
+configured, so normal users need no setup. Optional on-device AI and the
+offline **Local Coach** remain available, and Private Mode / Strict
+Offline Shield still block cloud calls. Gemini can be connected in either
+of two ways:
 
 1. **Server key** — set `GEMINI_API_KEY` in the server environment
    (see `.env.example`). The key stays on the server; the browser only
    calls `/api/ai/*`.
 2. **Your own key (BYOK)** — paste your Google AI Studio key in
-   **Assistant → Engines**. Session-only is the default: the key stays in
+   **Assistant → Setup**. Session-only is the default: the key stays in
    current page memory only and is lost on reload. Persistent storage is
    available only inside the encrypted workspace passcode vault; without the
    lock, the key is never written to browser storage. The key is used to
@@ -118,6 +125,11 @@ Phase 2 design, not an enabled feature.
 | `PORT` | No | Server port (default `3000`) |
 | `NODE_ENV` | No | `production` serves the built `dist/` bundle |
 | `APP_URL` | No | Public URL of the deployment, if any |
+| `GEMINI_MODEL` | No | Strict `gemini-*` model override; invalid values fall back |
+| `PUBLIC_BASE_URL` | No | Canonical origin for MCP discovery URLs |
+| `HOST` / `TRUST_PROXY` | No | Bind host; set `TRUST_PROXY=1` only behind a trusted proxy (e.g. Cloud Run) |
+| `ALLOWED_ORIGINS` / `MCP_ALLOWED_ORIGINS` | No | Exact extra browser origins; no wildcard CORS |
+| `AI_*` budget variables | No | Per-IP/global/daily AI abuse budgets — see `.env.example` |
 | `MCP_ENABLE_SNAPSHOT_ANALYSIS` | No | Legacy snapshot tool; leave unset (off) — Phase 1 uses scoped summaries |
 
 ## Architecture
@@ -154,8 +166,11 @@ working.
 
 ## Privacy & backups
 
-- New installs start in **Private** mode (Local Coach + Strict Offline
-  Shield). **Balanced** allows minimized cloud context; **Connected** also
+- New installs start in **Balanced** mode (Server AI by default, Strict
+  Offline Shield off) so the assistant works with no setup; existing
+  installs keep their stored choice. **Private** is Local Coach +
+  Strict Offline Shield. **Balanced** allows minimized cloud context;
+  **Connected** also
   allows mistake summaries and saved-video titles. Raw notes remain off
   unless explicitly enabled, and Assistant → Advanced previews the exact
   context sent with the next message.

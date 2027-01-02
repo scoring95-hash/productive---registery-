@@ -18,6 +18,9 @@ export interface StorageEstimateInfo {
 
 const META_STORAGE_KEY = 'pr_web_edge_saved_models_v1';
 const OPFS_DIR_NAME = 'pr-litert-models';
+export const MAX_MODEL_BYTES = 4 * 1024 * 1024 * 1024;
+const MAX_SAVED_MODEL_RECORDS = 20;
+const MAX_META_TEXT_CHARS = 200;
 
 interface OpfsFileHandle {
   getFile(): Promise<File>;
@@ -87,21 +90,76 @@ export async function getStorageEstimate(): Promise<StorageEstimateInfo> {
   }
 }
 
+/**
+ * Source URLs are persisted in plaintext localStorage metadata, so never keep
+ * credentials, signed query strings, or fragments. The download itself may use
+ * the original signed URL once; only origin + path is remembered.
+ */
+export function sanitizeSavedModelSourceUrl(raw: unknown): string | undefined {
+  if (typeof raw !== 'string' || !raw.trim() || raw.length > 2048) return undefined;
+  try {
+    const url = new URL(raw.trim());
+    if (url.protocol !== 'https:' && url.protocol !== 'http:') return undefined;
+    url.username = '';
+    url.password = '';
+    url.search = '';
+    url.hash = '';
+    return url.toString();
+  } catch {
+    return undefined;
+  }
+}
+
+export function sanitizeSavedModelRecords(value: unknown): SavedModelRecord[] {
+  if (!Array.isArray(value)) return [];
+  const seenKeys = new Set<string>();
+  const seenFiles = new Set<string>();
+  const records: SavedModelRecord[] = [];
+  for (const item of value) {
+    if (records.length >= MAX_SAVED_MODEL_RECORDS) break;
+    if (!item || typeof item !== 'object') continue;
+    const raw = item as Partial<SavedModelRecord>;
+    const key = typeof raw.key === 'string' ? raw.key.trim().slice(0, MAX_META_TEXT_CHARS) : '';
+    const fileName = typeof raw.fileName === 'string' ? raw.fileName.trim().toLowerCase() : '';
+    if (
+      !key ||
+      seenKeys.has(key) ||
+      seenFiles.has(fileName) ||
+      !/^[a-z0-9][a-z0-9._-]*\.litertlm$/.test(fileName) ||
+      fileName.includes('..') ||
+      typeof raw.bytes !== 'number' ||
+      !Number.isFinite(raw.bytes) ||
+      raw.bytes < 0 ||
+      raw.bytes > MAX_MODEL_BYTES
+    ) {
+      continue;
+    }
+    seenKeys.add(key);
+    seenFiles.add(fileName);
+    records.push({
+      key,
+      label:
+        typeof raw.label === 'string' && raw.label.trim()
+          ? raw.label.trim().slice(0, MAX_META_TEXT_CHARS)
+          : key,
+      fileName,
+      sourceUrl: sanitizeSavedModelSourceUrl(raw.sourceUrl),
+      bytes: Math.floor(raw.bytes),
+      savedAt:
+        typeof raw.savedAt === 'string' && raw.savedAt.trim()
+          ? raw.savedAt.trim().slice(0, 40)
+          : new Date(0).toISOString(),
+    });
+  }
+  return records;
+}
+
 function readMetaMap(): SavedModelRecord[] {
   if (typeof window === 'undefined') return [];
   try {
     const raw = window.localStorage.getItem(META_STORAGE_KEY);
     if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return [];
-    return parsed.filter(
-      (item): item is SavedModelRecord =>
-        Boolean(item) &&
-        typeof item.key === 'string' &&
-        typeof item.fileName === 'string' &&
-        typeof item.label === 'string' &&
-        typeof item.bytes === 'number'
-    );
+    return sanitizeSavedModelRecords(JSON.parse(raw));
   } catch {
     return [];
   }
@@ -110,7 +168,10 @@ function readMetaMap(): SavedModelRecord[] {
 function writeMetaMap(list: SavedModelRecord[]): void {
   if (typeof window === 'undefined') return;
   try {
-    window.localStorage.setItem(META_STORAGE_KEY, JSON.stringify(list));
+    window.localStorage.setItem(
+      META_STORAGE_KEY,
+      JSON.stringify(sanitizeSavedModelRecords(list))
+    );
   } catch {
     // Ignore tiny metadata quota errors
   }
@@ -203,6 +264,9 @@ export async function downloadUrlToLocalCache(params: {
   } catch {
     throw new Error('Enter a valid HTTPS download URL.');
   }
+  if (parsedUrl.username || parsedUrl.password) {
+    throw new Error('Remove the username/password from the model URL before downloading.');
+  }
   const isLoopback =
     parsedUrl.hostname === 'localhost' ||
     parsedUrl.hostname === '127.0.0.1' ||
@@ -237,7 +301,6 @@ export async function downloadUrlToLocalCache(params: {
     throw new Error(`Download failed (HTTP ${resp.status}).`);
   }
 
-  const MAX_MODEL_BYTES = 4 * 1024 * 1024 * 1024;
   const contentLengthHeader = resp.headers.get('content-length');
   const parsedTotal = contentLengthHeader ? Number(contentLengthHeader) : NaN;
   const totalBytes = Number.isFinite(parsedTotal) && parsedTotal > 0 ? parsedTotal : null;
@@ -304,11 +367,19 @@ export async function downloadUrlToLocalCache(params: {
   }
 
   const file = await handle.getFile();
+  if (file.size <= 0 || loadedBytes <= 0) {
+    try {
+      await dir.removeEntry(fileName);
+    } catch {
+      // Ignore cleanup errors
+    }
+    throw new Error('Downloaded model file was empty, so it was not saved.');
+  }
   const record: SavedModelRecord = {
     key,
     label,
     fileName,
-    sourceUrl: url,
+    sourceUrl: sanitizeSavedModelSourceUrl(url),
     bytes: file.size || loadedBytes,
     savedAt: new Date().toISOString(),
   };
@@ -328,6 +399,12 @@ export async function saveFileToLocalCache(params: {
   onProgress?: (loadedBytes: number, totalBytes: number) => void;
 }): Promise<{ file: File; record: SavedModelRecord }> {
   const { key, label, file: inputFile, signal, onProgress } = params;
+  if (!Number.isFinite(inputFile.size) || inputFile.size <= 0) {
+    throw new Error('That model file is empty, so it was not saved.');
+  }
+  if (inputFile.size > MAX_MODEL_BYTES) {
+    throw new Error('Model file is larger than the 4 GB safety limit.');
+  }
   if (!isOpfsSupported()) {
     throw new Error('This browser does not support persistent local file storage (OPFS).');
   }
@@ -351,8 +428,11 @@ export async function saveFileToLocalCache(params: {
       const { done, value } = await reader.read();
       if (done) break;
       if (value && value.byteLength > 0) {
-        await writable.write(value);
         copied += value.byteLength;
+        if (copied > MAX_MODEL_BYTES) {
+          throw new Error('Model file exceeded the 4 GB safety limit.');
+        }
+        await writable.write(value);
         const now = Date.now();
         if (now - lastEmit > 120 || copied >= total) {
           lastEmit = now;

@@ -79,7 +79,9 @@ export interface PrivacyPrefs {
 }
 
 /**
- * New installs start Private. Existing installs without a stored mode are
+ * New installs start Balanced with Shield off so Server AI works by
+ * default; Private Mode remains one tap away and overrides sharing.
+ * Existing installs without a stored mode are
  * inferred in getPrivacyPrefs() so their current behavior is not silently
  * changed beyond safer AI-context defaults.
  */

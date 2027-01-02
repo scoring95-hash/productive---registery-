@@ -60,8 +60,12 @@ const ACTION_ARG_KEYS = {
   markHabitDone: ['habitId', 'titleMatch', 'date'],
 };
 
-const SECRET_KEY_PATTERN =
-  /^(?:.*[_-])?(api[_-]?key|access[_-]?token|refresh[_-]?token|auth[_-]?token|bearer|password|passphrase|passcode|secret|credential|private[_-]?key|session[_-]?key|gemini.*key)$/i;
+function isSecretLikeKey(key) {
+  const normalized = String(key).trim().toLowerCase().replace(/[^a-z0-9]/g, '');
+  if (!normalized) return false;
+  if (['token','secret','password','passphrase','passcode','credential','credentials','bearer','authorization'].includes(normalized)) return true;
+  return /(apikey|accesstoken|refreshtoken|authtoken|sessiontoken|sessionkey|privatekey|clientsecret|geminikey|password|passphrase|passcode|credential|token$|secret$)/.test(normalized);
+}
 const DANGEROUS_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 
 function isRecord(value) {
@@ -70,9 +74,15 @@ function isRecord(value) {
 
 export function redactAgentText(value, max = 240) {
   return String(value ?? '')
+    .replace(/-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----/g, '[redacted private key]')
     .replace(/AIza[0-9A-Za-z_-]{10,}/g, '[redacted API key]')
     .replace(/\b(?:sk|rk|pk)-[A-Za-z0-9_-]{12,}\b/g, '[redacted API key]')
+    .replace(/\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9_]{12,}\b/g, '[redacted token]')
+    .replace(/\bgithub_pat_[A-Za-z0-9_]{12,}\b/g, '[redacted token]')
+    .replace(/\bxox[baprs]-[A-Za-z0-9-]{10,}\b/g, '[redacted token]')
+    .replace(/\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b/g, '[redacted token]')
     .replace(/\bBearer\s+[A-Za-z0-9._~+/=-]{8,}/gi, 'Bearer [redacted]')
+    .replace(/\b(api[_-]?key|access[_-]?token|password|passphrase|secret)\s*[:=]\s*(?:\[[^\]]+\]|[^\s,;]+)/gi, '$1=[redacted]')
     .replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi, '[redacted email]')
     .trim()
     .slice(0, max);
@@ -87,7 +97,7 @@ function sanitizeValue(value, depth = 0) {
   if (isRecord(value)) {
     const out = {};
     for (const [key, child] of Object.entries(value)) {
-      if (DANGEROUS_KEYS.has(key) || SECRET_KEY_PATTERN.test(key)) continue;
+      if (DANGEROUS_KEYS.has(key) || isSecretLikeKey(key)) continue;
       out[key.slice(0, 100)] = sanitizeValue(child, depth + 1);
     }
     return out;
@@ -107,7 +117,7 @@ function containsUnsafeField(value, depth = 0) {
   if (!isRecord(value)) return null;
   for (const [key, child] of Object.entries(value)) {
     if (DANGEROUS_KEYS.has(key)) return `Packet contains a dangerous field: ${key}.`;
-    if (SECRET_KEY_PATTERN.test(key) && typeof child === 'string' && child.trim()) {
+    if (isSecretLikeKey(key) && child !== null && child !== undefined && child !== '') {
       return 'Packet contains a credential-like field. Remove secrets and try again.';
     }
     const hit = containsUnsafeField(child, depth + 1);
@@ -219,6 +229,29 @@ function validateAction(action, proposalScopes) {
     const missing = AGENT_ACTION_SCOPES[action.name].filter((s) => !proposalScopes.includes(s));
     if (missing.length) return { error: `${action.name} needs proposal scope: ${missing.join(', ')}.` };
   }
+  const rawArgs = action.args;
+  const isText = (v) => typeof v === 'string' && v.trim().length > 0;
+  const textFields = {
+    logStudySession: ['subject','chapter','topic'], addScheduledTask: ['title','slot'],
+    completeTask: ['taskId','titleMatch'], rescheduleTask: ['taskId','titleMatch','toSlot'],
+    addChapterItem: ['title','subject'], updateChapterStatus: ['chapterId','titleMatch'],
+    addGoalItem: ['title','subject','unit'], completeGoal: ['goalId','titleMatch'],
+    addErrorLogEntry: ['subject','chapter','summary','mistakeType','takeaway'],
+    addGrillCard: ['subject','chapter','level','question','answer','formulaCue'],
+    addScheduledTest: ['title','type','scope'], markHabitDone: ['habitId','titleMatch'],
+  }[action.name] ?? [];
+  for (const f of textFields) if (rawArgs[f] !== undefined && !isText(rawArgs[f])) return { error: `${action.name}.${f} must be a non-empty string.` };
+  const boolFields = {
+    logStudySession: ['notesRevised','dppSolved'], addScheduledTask: ['isRest'],
+    addChapterItem: ['isBridge','highRoi'], setMvdMode: ['enabled'],
+  }[action.name] ?? [];
+  for (const f of boolFields) if (rawArgs[f] !== undefined && typeof rawArgs[f] !== 'boolean') return { error: `${action.name}.${f} must be true or false.` };
+  const enumChecks = [];
+  if (action.name === 'logStudySession') enumChecks.push(['track', ['main12','bridgeOrBacklog','langPe']]);
+  if (['addChapterItem','updateChapterStatus'].includes(action.name)) enumChecks.push(['status', ['Done','Needs Practice','Priority Pending','Backlog']]);
+  if (action.name === 'addGoalItem') enumChecks.push(['horizon', ['daily','weekly','monthly']]);
+  for (const [f, vals] of enumChecks) if (rawArgs[f] !== undefined && !vals.includes(rawArgs[f])) return { error: `${action.name}.${f} must be one of: ${vals.join(', ')}.` };
+  if (action.summary !== undefined && !isText(action.summary)) return { error: `${action.name}.summary must be a non-empty string.` };
   const args = sanitizeValue(action.args);
   for (const field of ['date', 'toDate', 'dueDate', 'scheduledDate']) {
     if (args[field] !== undefined && !isValidAgentDateKey(args[field])) {
@@ -228,7 +261,9 @@ function validateAction(action, proposalScopes) {
   const required = {
     logStudySession: ['subject', 'durationMin'],
     addScheduledTask: ['title', 'date'],
+    rescheduleTask: ['toDate'],
     addChapterItem: ['title'],
+    updateChapterStatus: ['status'],
     addGoalItem: ['title'],
     addErrorLogEntry: ['summary'],
     addGrillCard: ['question', 'answer'],
@@ -241,12 +276,15 @@ function validateAction(action, proposalScopes) {
     if (args[field] === undefined || args[field] === '') return { error: `${action.name} requires ${field}.` };
   }
   if (action.name === 'logStudySession') {
-    const mins = Number(args.durationMin);
-    if (!Number.isFinite(mins) || mins < 5 || mins > 600) return { error: 'durationMin must be between 5 and 600.' };
+    const mins = args.durationMin;
+    if (typeof mins !== 'number' || !Number.isFinite(mins) || mins < 5 || mins > 600) return { error: 'durationMin must be a number between 5 and 600.' };
   }
   if (args.hours !== undefined && (typeof args.hours !== 'number' || args.hours <= 0 || args.hours > 12)) {
-    return { error: 'hours must be between 0 and 12.' };
+    return { error: 'hours must be a number between 0 and 12.' };
   }
+  if (action.name === 'addChapterItem' && args.classLevel !== undefined && args.classLevel !== 11 && args.classLevel !== 12) return { error: 'addChapterItem.classLevel must be 11 or 12.' };
+  if (action.name === 'addGoalItem' && args.targetValue !== undefined && (typeof args.targetValue !== 'number' || !Number.isFinite(args.targetValue) || args.targetValue <= 0 || args.targetValue > 1000000)) return { error: 'addGoalItem.targetValue must be a positive number.' };
+  if (action.name === 'generateErrorFlashcards' && args.limit !== undefined && (typeof args.limit !== 'number' || !Number.isInteger(args.limit) || args.limit < 1 || args.limit > 10)) return { error: 'limit must be a whole number between 1 and 10.' };
   if (['completeTask', 'rescheduleTask'].includes(action.name) && !args.taskId && !args.titleMatch) {
     return { error: `${action.name} requires taskId or titleMatch.` };
   }
@@ -267,8 +305,12 @@ function validateAction(action, proposalScopes) {
       if (!isRecord(move)) return { error: 'Each rebalance move must be an object.' };
       const unknownMove = Object.keys(move).filter((k) => !['taskId', 'title', 'toDate', 'toSlot', 'hours', 'isSplitPart'].includes(k));
       if (unknownMove.length) return { error: `Unknown rebalance field: ${unknownMove[0]}.` };
-      if (typeof move.taskId !== 'string' || !move.taskId) return { error: 'Each rebalance move needs taskId.' };
+      if (typeof move.taskId !== 'string' || !move.taskId.trim()) return { error: 'Each rebalance move needs taskId.' };
       if (!isValidAgentDateKey(move.toDate)) return { error: 'Each rebalance move needs a valid toDate.' };
+      if (move.title !== undefined && (typeof move.title !== 'string' || !move.title.trim())) return { error: 'Rebalance title must be a non-empty string.' };
+      if (move.toSlot !== undefined && (typeof move.toSlot !== 'string' || !move.toSlot.trim())) return { error: 'Rebalance toSlot must be a non-empty string.' };
+      if (move.isSplitPart !== undefined && typeof move.isSplitPart !== 'boolean') return { error: 'Rebalance isSplitPart must be true or false.' };
+      if (move.hours !== undefined && (typeof move.hours !== 'number' || !Number.isFinite(move.hours) || move.hours <= 0 || move.hours > 12)) return { error: 'Rebalance hours must be a number between 0 and 12.' };
     }
   }
   return {
@@ -326,6 +368,9 @@ export function validateAgentPacket(input, options = {}) {
   if (!Array.isArray(raw.actions) || raw.actions.length === 0 || raw.actions.length > MAX_PACKET_ACTIONS) {
     return { ok: false, error: `Packet must contain 1–${MAX_PACKET_ACTIONS} actions.` };
   }
+  if (raw.source !== undefined && (typeof raw.source !== 'string' || !raw.source.trim())) return { ok: false, error: 'Packet source must be a non-empty string.' };
+  if (raw.reason !== undefined && (typeof raw.reason !== 'string' || !raw.reason.trim())) return { ok: false, error: 'Packet reason must be a non-empty string.' };
+  if (raw.createdAt !== undefined && (typeof raw.createdAt !== 'string' || !Number.isFinite(Date.parse(raw.createdAt)))) return { ok: false, error: 'Packet createdAt must be a valid date-time string.' };
   const proposalScopes = Array.isArray(options.proposalScopes)
     ? options.proposalScopes.filter((s) => AGENT_PROPOSAL_SCOPES.includes(s))
     : undefined;

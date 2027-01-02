@@ -28,6 +28,7 @@ import {
   isSundayDate,
 } from '../utils/storage';
 import { getBackupStatus, validateBackupCandidate } from '../utils/backup';
+import { MAX_IMPORT_BYTES } from '../utils/privacyCrypto';
 import { STATE_VERSION } from '../data/defaults';
 import {
   DEPTH_MODES,
@@ -473,6 +474,11 @@ export function CustomizeView() {
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
+    if (file.size > MAX_IMPORT_BYTES) {
+      setImportError('Backup file is too large (maximum 10 MB).');
+      e.target.value = '';
+      return;
+    }
     const reader = new FileReader();
     reader.onload = () => {
       const text = typeof reader.result === 'string' ? reader.result : '';

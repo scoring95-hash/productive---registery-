@@ -25,10 +25,12 @@ keys are handled, and how to deploy the optional server safely.
   **AES-256-GCM**; the key is derived with **PBKDF2-HMAC-SHA256 (600,000
   iterations for new vaults)** plus HKDF domain separation. Existing vaults
   keep their stored iteration count and still unlock.
-- Local Coach answers entirely on-device. New installs start in **Private**
-  mode with Strict Offline Shield blocking cloud AI, external embeds/model
-  downloads, and LAN AI. **Balanced** and **Connected** are explicit
-  opt-ins with progressively broader, still category-scoped context.
+- Local Coach answers entirely on-device. New installs start in
+  **Balanced** mode (Server AI by default, Strict Offline Shield off) so
+  no setup is needed; existing installs keep their stored choice.
+  **Private** mode enables Strict Offline Shield, blocking cloud AI,
+  external embeds/model downloads, and LAN AI. **Connected** allows
+  progressively broader, still category-scoped context.
 - Assistant context is summary-first and previewable in Assistant →
   Advanced. Notes, mistake summaries, and saved-video titles are off by
   default in Balanced mode; raw notes remain off in Connected mode unless

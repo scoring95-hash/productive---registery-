@@ -43,7 +43,13 @@ For GitHub Actions, add these repository secrets in
 
 When those secrets exist, the **Mobile Apps** workflow also builds a signed
 release APK + AAB artifact (`productive-registry-signed-release`). When they
-are absent, that job is skipped and only the debug APK is built.
+are absent, the signed job finishes green with a notice and its build steps
+skipped — a green job alone does not prove a signed artifact exists; check
+for the `productive-registry-signed-release` artifact. Only the debug APK
+is built without secrets.
+
+The workflow uses Node 24, Java 21, and Gradle 9.8.2 (matching the wrapper
+and Android Gradle Plugin 9.4.1).
 
 For a local signed build, either set `ANDROID_KEYSTORE_PATH`,
 `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, and `ANDROID_KEY_PASSWORD`,
@@ -54,6 +60,10 @@ or create an ignored `android/keystore.properties` file with `storeFile`,
 npm run android:release
 # android/app/build/outputs/bundle/release/app-release.aab
 ```
+
+Without all four signing values, a local release build is **unsigned** and
+cannot be installed as an update or uploaded to Play — verify signing
+before distributing it.
 
 Important: the first signed release APK will not install over a debug-signed
 APK because the signature changes. Export an encrypted backup first, uninstall

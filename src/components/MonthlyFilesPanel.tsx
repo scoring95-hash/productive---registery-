@@ -23,11 +23,11 @@ import {
   formatBytes,
   formatMonthLabel,
   getVaultStorageInfo,
-  isValidMonthlyArchive,
   listAvailableMonths,
   listVaultMonths,
   MonthlyArchiveFile,
   openMonthFileFromDevice,
+  parseMonthlyArchiveText,
   readVaultMonth,
   saveMonthFileToDevice,
   saveMonthToVault,
@@ -36,7 +36,7 @@ import {
   VaultEntryMeta,
   VaultStorageInfo,
 } from '../utils/monthlyArchive';
-import { MAX_IMPORT_BYTES, stripDangerousKeys } from '../utils/privacyCrypto';
+import { MAX_IMPORT_BYTES } from '../utils/privacyCrypto';
 import { ConfirmDialog } from './ConfirmDialog';
 
 export function MonthlyFilesPanel() {
@@ -180,8 +180,8 @@ export function MonthlyFilesPanel() {
     const reader = new FileReader();
     reader.onload = () => {
       try {
-        const parsed = stripDangerousKeys(JSON.parse(String(reader.result || '')));
-        if (!isValidMonthlyArchive(parsed)) {
+        const parsed = parseMonthlyArchiveText(String(reader.result || ''));
+        if (!parsed) {
           setFileError('This file is not a valid monthly storage file.');
           return;
         }
@@ -241,6 +241,13 @@ export function MonthlyFilesPanel() {
   };
 
   const s = liveArchive.summary;
+  const isEmptyMonth =
+    s.activeDays === 0 &&
+    s.totalHours === 0 &&
+    s.sessionsCount === 0 &&
+    s.tasksTotal === 0 &&
+    s.testsCount === 0 &&
+    s.errorsLogged === 0;
 
   return (
     <section className="pr-panel p-4 sm:p-6 space-y-6">
@@ -361,11 +368,19 @@ export function MonthlyFilesPanel() {
         </div>
       </div>
 
+      {isEmptyMonth && (
+        <p id="monthly-empty-hint" role="status" className="rounded-2xl bg-surface-muted/35 px-4 py-3 text-xs leading-relaxed text-ink-muted">
+          No work is recorded for {formatMonthLabel(selectedMonth)} yet. Log a session, task, test, or review first — saving and exports unlock when this month has real entries. You can still open an existing monthly file below.
+        </p>
+      )}
+
       {/* Actions */}
       <div className="flex flex-wrap items-center gap-2.5">
         <button
           type="button"
-          disabled={savingVault}
+          disabled={savingVault || isEmptyMonth}
+          aria-describedby={isEmptyMonth ? 'monthly-empty-hint' : undefined}
+          title={isEmptyMonth ? 'Log work in this month before saving it' : undefined}
           onClick={() => void handleSaveToVault()}
           className="pr-pill inline-flex min-h-[38px] items-center gap-2 bg-primary px-4.5 py-2 text-xs font-semibold text-primary-ink shadow-xs transition-all hover:bg-primary-hover active:scale-[0.985] disabled:opacity-60 cursor-pointer"
         >
@@ -381,8 +396,10 @@ export function MonthlyFilesPanel() {
 
         <button
           type="button"
+          disabled={isEmptyMonth}
+          aria-describedby={isEmptyMonth ? 'monthly-empty-hint' : undefined}
           onClick={() => void handleSaveToDevice(liveArchive)}
-          className="pr-pill inline-flex min-h-[38px] items-center gap-1.5 border border-line bg-surface px-3.5 py-2 text-xs font-medium text-ink hover:border-line-strong hover:bg-surface-muted cursor-pointer"
+          className="pr-pill inline-flex min-h-[38px] items-center gap-1.5 border border-line bg-surface px-3.5 py-2 text-xs font-medium text-ink hover:border-line-strong hover:bg-surface-muted disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer"
         >
           <Download className="h-3.5 w-3.5 text-ink-secondary" aria-hidden="true" />
           <span>Save File to Device</span>
@@ -390,8 +407,10 @@ export function MonthlyFilesPanel() {
 
         <button
           type="button"
+          disabled={isEmptyMonth}
+          aria-describedby={isEmptyMonth ? 'monthly-empty-hint' : undefined}
           onClick={() => handleExportMarkdown(liveArchive)}
-          className="pr-pill inline-flex min-h-[38px] items-center gap-1.5 border border-line bg-surface px-3.5 py-2 text-xs font-medium text-ink hover:border-line-strong hover:bg-surface-muted cursor-pointer"
+          className="pr-pill inline-flex min-h-[38px] items-center gap-1.5 border border-line bg-surface px-3.5 py-2 text-xs font-medium text-ink hover:border-line-strong hover:bg-surface-muted disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer"
         >
           <FileText className="h-3.5 w-3.5 text-ink-secondary" aria-hidden="true" />
           <span>Export Report (.md)</span>
@@ -399,8 +418,10 @@ export function MonthlyFilesPanel() {
 
         <button
           type="button"
+          disabled={isEmptyMonth}
+          aria-describedby={isEmptyMonth ? 'monthly-empty-hint' : undefined}
           onClick={() => handleExportCsv(liveArchive)}
-          className="pr-pill inline-flex min-h-[38px] items-center gap-1.5 border border-line bg-surface px-3.5 py-2 text-xs font-medium text-ink hover:border-line-strong hover:bg-surface-muted cursor-pointer"
+          className="pr-pill inline-flex min-h-[38px] items-center gap-1.5 border border-line bg-surface px-3.5 py-2 text-xs font-medium text-ink hover:border-line-strong hover:bg-surface-muted disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer"
         >
           <FileSpreadsheet className="h-3.5 w-3.5 text-ink-secondary" aria-hidden="true" />
           <span>Export CSV</span>
@@ -434,7 +455,7 @@ export function MonthlyFilesPanel() {
       )}
 
       {fileError && (
-        <p className="rounded-xl bg-alert-soft px-3.5 py-2.5 text-xs font-medium text-alert">
+        <p role="alert" className="rounded-xl bg-alert-soft px-3.5 py-2.5 text-xs font-medium text-alert">
           {fileError}
         </p>
       )}
@@ -451,11 +472,23 @@ export function MonthlyFilesPanel() {
         </div>
 
         {loadingVault ? (
-          <p className="text-xs text-ink-muted py-2">Loading saved months…</p>
+          <p role="status" aria-busy="true" className="text-xs text-ink-muted py-2">Loading saved months…</p>
         ) : vaultEntries.length === 0 ? (
-          <p className="rounded-2xl bg-surface-muted/35 px-4 py-4 text-xs text-ink-muted">
-            No monthly files saved yet. Click Save above to store an entire month in this browser.
-          </p>
+          <div className="rounded-2xl bg-surface-muted/35 px-4 py-4">
+            <p className="text-xs leading-relaxed text-ink-muted">
+              No monthly files saved yet. Save a month with real work, or open a monthly file from your device.
+            </p>
+            <div className="mt-3 flex flex-wrap gap-2">
+              <button type="button" disabled={savingVault || isEmptyMonth} aria-describedby={isEmptyMonth ? 'monthly-empty-hint' : undefined} onClick={() => void handleSaveToVault()} className="pr-pill inline-flex min-h-[44px] items-center gap-1.5 bg-primary px-3.5 py-2 text-xs font-semibold text-primary-ink disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer">
+                <FileArchive className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Save {formatMonthLabel(selectedMonth)}</span>
+              </button>
+              <button type="button" onClick={() => void handleOpenDeviceFile()} className="pr-pill inline-flex min-h-[44px] items-center gap-1.5 border border-line bg-surface px-3.5 py-2 text-xs font-medium text-ink hover:bg-surface-muted cursor-pointer">
+                <FolderOpen className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Open monthly file</span>
+              </button>
+            </div>
+          </div>
         ) : (
           <ul className="divide-y divide-line/60">
             {vaultEntries.map((entry) => {
@@ -637,7 +670,7 @@ export function MonthlyFilesPanel() {
 
           {previewDigest.length === 0 ? (
             <p className="text-xs text-ink-muted">
-              No daily entries were recorded inside this monthly file.
+              No daily entries were recorded inside this monthly file. Restoring it will not add daily logs; check the month note and summary above before restoring.
             </p>
           ) : (
             <div className="max-h-72 overflow-y-auto pr-1 divide-y divide-line/60">

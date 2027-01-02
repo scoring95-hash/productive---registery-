@@ -303,3 +303,32 @@ test('panels wire export helpers and honest empty guidance', () => {
   assert.match(syllabus, /No upcoming exam or test date is recorded yet/);
   assert.doesNotMatch(syllabus, /\bXP\b/);
 });
+
+test('weekly review canonicalizes labels and ignores non-finite minutes', () => {
+  const state = baseState();
+  state.settings.workspace.subjects = ['Physics', 'Chemistry'];
+  state.dailyLogs = {
+    '2026-01-05': {
+      date: '2026-01-05',
+      blocks: {
+        block1: { completed: true, minutesLogged: 60, subject: ' physics ', note: '' },
+        block2: { completed: false, minutesLogged: Number.NaN, subject: 'Chemistry', note: '' },
+      },
+      mvdActive: false,
+      mvdChecks: {},
+      sundayChecks: { milestoneTest: false, errorLogReview: false, englishPe: false, weeklyBuffer: false },
+      techMinutesUsed: 0,
+      pwLectures: [{ id: 'l1', subject: 'PHYSICS', title: 'Optics', durationMin: 30 } as never],
+      extraStudyMinutes: { main12: Number.POSITIVE_INFINITY, bridgeOrBacklog: -20, langPe: 15 },
+    },
+  };
+  state.errorLog = ['Careless', ' careless '].map((mistakeType, i) => ({
+    id: `e${i}`, date: '2026-01-05', subject: 'Physics', chapter: 'Optics',
+    summary: 'x', mistakeType, takeaway: 'y', status: 'Revisit' as const,
+  }));
+  const review = buildWeeklyReview(state, '2026-01-07');
+  assert.equal(review.completedMinutes, 105);
+  assert.deepEqual(review.subjectStats, [{ subject: 'Physics', minutes: 90, sessions: 2 }]);
+  assert.equal(review.weakestSubject?.subject, 'Chemistry');
+  assert.deepEqual(review.recurringMistakes, [{ type: 'Careless', count: 2 }]);
+});

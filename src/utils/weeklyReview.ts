@@ -43,6 +43,14 @@ export function weekStartKey(dateKey: string): string {
   return shiftDateKeyPure(base, diffToMonday);
 }
 
+function safeMinutes(value: unknown): number {
+  return typeof value === 'number' && Number.isFinite(value) ? Math.max(0, value) : 0;
+}
+
+function labelKey(value: string): string {
+  return value.trim().replace(/\s+/g, ' ').toLowerCase();
+}
+
 function plannedMinutesForWeek(state: StudyOSState, weekKeys: string[]): number {
   // Prefer an explicit weekly plan target when one overlaps this week.
   const overlap = (state.weeklyPlans ?? []).find(
@@ -52,13 +60,13 @@ function plannedMinutesForWeek(state: StudyOSState, weekKeys: string[]): number 
       (!w.startDate || w.startDate <= weekKeys[6]) &&
       (!w.endDate || w.endDate >= weekKeys[0])
   );
-  if (overlap?.targetHours) return Math.round(overlap.targetHours * 60);
+  if (overlap?.targetHours) return Math.round(safeMinutes(overlap.targetHours) * 60);
 
   const blocks = state.settings.customBlocks?.filter((b) => !b.isRecovery);
   const dailyHours =
     blocks && blocks.length > 0
-      ? blocks.reduce((sum, b) => sum + (b.targetHours || 0), 0)
-      : state.settings.block1Hours + state.settings.block2Hours + state.settings.block3Hours;
+      ? blocks.reduce((sum, b) => sum + safeMinutes(b.targetHours), 0)
+      : safeMinutes(state.settings.block1Hours) + safeMinutes(state.settings.block2Hours) + safeMinutes(state.settings.block3Hours);
   // Six planned days keeps one buffer/rest day, matching the app's weekly target.
   return Math.round(dailyHours * 60 * 6);
 }
@@ -73,35 +81,50 @@ export function buildWeeklyReview(state: StudyOSState, anchorDateKey: string): W
   let completedMinutes = 0;
   let activeDays = 0;
   const subjectMap = new Map<string, SubjectWeekStat>();
+  const configuredSubjectByKey = new Map(
+    (state.settings.workspace.subjects ?? [])
+      .filter(Boolean)
+      .map((subject) => [labelKey(subject), subject.trim().replace(/\s+/g, ' ')])
+  );
+  const subjectStatFor = (rawSubject: string): SubjectWeekStat => {
+    const key = labelKey(rawSubject) || 'general';
+    const existing = subjectMap.get(key);
+    if (existing) return existing;
+    const created = {
+      subject: configuredSubjectByKey.get(key) ?? (rawSubject.trim().replace(/\s+/g, ' ') || 'General'),
+      minutes: 0,
+      sessions: 0,
+    };
+    subjectMap.set(key, created);
+    return created;
+  };
 
   for (const key of weekKeys) {
     const log = state.dailyLogs[key];
     if (!log) continue;
     let dayMinutes = 0;
     for (const block of Object.values(log.blocks ?? {})) {
-      dayMinutes += Math.max(0, block?.minutesLogged || 0);
+      dayMinutes += safeMinutes(block?.minutesLogged);
     }
     dayMinutes +=
-      Math.max(0, log.extraStudyMinutes?.main12 || 0) +
-      Math.max(0, log.extraStudyMinutes?.bridgeOrBacklog || 0) +
-      Math.max(0, log.extraStudyMinutes?.langPe || 0);
+      safeMinutes(log.extraStudyMinutes?.main12) +
+      safeMinutes(log.extraStudyMinutes?.bridgeOrBacklog) +
+      safeMinutes(log.extraStudyMinutes?.langPe);
     for (const lecture of log.pwLectures ?? []) {
-      dayMinutes += Math.max(0, lecture.durationMin || 0);
-      const subject = lecture.subject?.trim() || 'General';
-      const stat = subjectMap.get(subject) ?? { subject, minutes: 0, sessions: 0 };
-      stat.minutes += Math.max(0, lecture.durationMin || 0);
+      const lectureMinutes = safeMinutes(lecture.durationMin);
+      dayMinutes += lectureMinutes;
+      const stat = subjectStatFor(lecture.subject || 'General');
+      stat.minutes += lectureMinutes;
       stat.sessions += 1;
-      subjectMap.set(subject, stat);
     }
     // Block subjects count toward subject balance too.
     for (const block of Object.values(log.blocks ?? {})) {
       const subject = block?.subject?.trim();
-      const minutes = Math.max(0, block?.minutesLogged || 0);
+      const minutes = safeMinutes(block?.minutesLogged);
       if (!subject || minutes === 0) continue;
-      const stat = subjectMap.get(subject) ?? { subject, minutes: 0, sessions: 0 };
+      const stat = subjectStatFor(subject);
       stat.minutes += minutes;
       stat.sessions += 1;
-      subjectMap.set(subject, stat);
     }
     completedMinutes += dayMinutes;
     if (dayMinutes > 0) activeDays += 1;
@@ -117,22 +140,24 @@ export function buildWeeklyReview(state: StudyOSState, anchorDateKey: string): W
   );
 
   const subjectStats = [...subjectMap.values()].sort((a, b) => b.minutes - a.minutes);
-  const configuredSubjects = state.settings.workspace.subjects.filter(Boolean);
-  const untouched = configuredSubjects.find((s) => !subjectMap.has(s));
+  const configuredSubjects = [...configuredSubjectByKey.values()];
+  const untouched = configuredSubjects.find((s) => !subjectMap.has(labelKey(s)));
   const weakestSubject: SubjectWeekStat | null = untouched
     ? { subject: untouched, minutes: 0, sessions: 0 }
     : subjectStats.length > 1
       ? subjectStats[subjectStats.length - 1]
       : null;
 
-  const mistakeCounts = new Map<string, number>();
+  const mistakeCounts = new Map<string, { type: string; count: number }>();
   for (const entry of state.errorLog) {
     if (entry.status !== 'Revisit') continue;
-    const type = entry.mistakeType?.trim() || 'Other';
-    mistakeCounts.set(type, (mistakeCounts.get(type) ?? 0) + 1);
+    const type = entry.mistakeType?.trim().replace(/\s+/g, ' ') || 'Other';
+    const key = labelKey(type);
+    const existing = mistakeCounts.get(key);
+    if (existing) existing.count += 1;
+    else mistakeCounts.set(key, { type, count: 1 });
   }
-  const recurringMistakes = [...mistakeCounts.entries()]
-    .map(([type, count]) => ({ type, count }))
+  const recurringMistakes = [...mistakeCounts.values()]
     .sort((a, b) => b.count - a.count)
     .slice(0, 3);
 

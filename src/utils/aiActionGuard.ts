@@ -6,7 +6,7 @@
  * existing work always waits for explicit user confirmation.
  */
 
-import { pruneByRetention, redactSensitiveText } from './privacy';
+import { isSecretLikeKey, pruneByRetention, redactSensitiveText } from './privacy';
 import { vaultGetItem, vaultRemoveItem, vaultSetItem } from './privacyCrypto';
 
 export const AI_ACTION_ALLOWLIST = new Set([
@@ -58,6 +58,7 @@ export function isAutoApplySafe(actionName: string): boolean {
 const DANGEROUS_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 const MAX_STRING = 2000;
 const MAX_ARRAY = 50;
+const MAX_KEYS = 64;
 const MAX_DEPTH = 6;
 
 function sanitizeValue(value: unknown, depth: number): unknown {
@@ -70,9 +71,14 @@ function sanitizeValue(value: unknown, depth: number): unknown {
   }
   if (value && typeof value === 'object') {
     const out: Record<string, unknown> = {};
+    let kept = 0;
     for (const [key, val] of Object.entries(value as Record<string, unknown>)) {
-      if (DANGEROUS_KEYS.has(key)) continue;
+      if (kept >= MAX_KEYS) break;
+      // Model output must never smuggle credentials into an action, its
+      // confirmation detail, or the audit trail via an extra arg field.
+      if (DANGEROUS_KEYS.has(key) || isSecretLikeKey(key)) continue;
       out[key.slice(0, 100)] = sanitizeValue(val, depth + 1);
+      kept += 1;
     }
     return out;
   }

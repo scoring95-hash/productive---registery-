@@ -587,7 +587,7 @@ test('privacy retention and checklist are explicit and accurate', () => {
   ];
   assert.deepEqual(
     pruneByRetention(items, 7, now).map((item) => item.id),
-    ['new', 'undated']
+    ['new']
   );
   assert.equal(pruneByRetention(items, 0, now).length, 3);
 

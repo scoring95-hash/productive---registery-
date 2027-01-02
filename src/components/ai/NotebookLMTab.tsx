@@ -1349,15 +1349,6 @@ export function NotebookLMTab({
                 >
                   <Upload className="h-3.5 w-3.5" />
                 </button>
-                <button
-                  type="button"
-                  onClick={handleCreateNewNote}
-                  title="Create a new note"
-                  aria-label="Create a new note"
-                  className="pr-btn-radius inline-flex h-11 w-11 items-center justify-center border border-primary bg-primary-soft text-primary hover:bg-primary hover:text-primary-ink cursor-pointer lg:h-8 lg:w-8"
-                >
-                  <Plus className="h-3.5 w-3.5" />
-                </button>
               </div>
             </div>
 
@@ -1401,7 +1392,8 @@ export function NotebookLMTab({
                       const allChecked = filteredSources.every((s) => isSourceChecked(s.id));
                       setAllFilteredChecked(!allChecked);
                     }}
-                    className="px-1.5 py-1 text-[11px] font-medium text-primary hover:underline cursor-pointer whitespace-nowrap"
+                    aria-label={filteredSources.every((s) => isSourceChecked(s.id)) ? 'Uncheck all matching sources' : 'Check all matching sources'}
+                    className="min-h-[44px] px-1.5 py-1 text-[11px] font-medium text-primary hover:underline cursor-pointer whitespace-nowrap"
                   >
                     {filteredSources.every((s) => isSourceChecked(s.id)) ? 'None' : 'All'}
                   </button>
@@ -1483,9 +1475,10 @@ export function NotebookLMTab({
                             type="button"
                             onClick={() => updateNoteField(customObj.id, { pinned: !customObj.pinned })}
                             aria-label={customObj.pinned ? 'Unpin note' : 'Pin note'}
+                            aria-pressed={customObj.pinned}
                             data-compact-target
                             title={customObj.pinned ? 'Unpin note' : 'Pin to top'}
-                            className={`p-0.5 cursor-pointer ${
+                            className={`inline-flex min-h-[44px] min-w-[44px] items-center justify-center p-0.5 cursor-pointer lg:min-h-0 lg:min-w-0 ${
                               customObj.pinned ? 'text-primary' : 'text-ink-muted hover:text-ink'
                             }`}
                           >
@@ -1519,7 +1512,8 @@ export function NotebookLMTab({
                 <button
                   type="button"
                   onClick={() => setCenterMode('ask')}
-                  className={`pr-pill px-3 py-1 text-xs font-medium cursor-pointer transition-colors ${
+                  aria-pressed={centerMode === 'ask'}
+                  className={`pr-pill min-h-[44px] px-3 py-1 text-xs font-medium cursor-pointer transition-colors ${
                     centerMode === 'ask' ? 'bg-surface font-semibold text-ink shadow-xs' : 'text-ink-muted hover:text-ink'
                   }`}
                 >
@@ -1534,7 +1528,8 @@ export function NotebookLMTab({
                       setCenterMode('editor');
                     }
                   }}
-                  className={`pr-pill px-3 py-1 text-xs font-medium cursor-pointer transition-colors ${
+                  aria-pressed={centerMode === 'editor'}
+                  className={`pr-pill min-h-[44px] px-3 py-1 text-xs font-medium cursor-pointer transition-colors ${
                     centerMode === 'editor' ? 'bg-surface font-semibold text-ink shadow-xs' : 'text-ink-muted hover:text-ink'
                   }`}
                 >

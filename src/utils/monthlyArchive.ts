@@ -25,6 +25,7 @@ import {
   sanitizeCsvCell,
   stripDangerousKeys,
 } from './privacyCrypto';
+import { stripSecretFields } from './privacy';
 
 export const MONTHLY_ARCHIVE_FORMAT = 'productive-registry-month-v1' as const;
 const OPFS_DIR_NAME = 'monthly-archives';
@@ -434,19 +435,114 @@ export function buildMonthlyMarkdownReport(
   return lines.join('\n');
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+}
+
+function isRecordArray(value: unknown): boolean {
+  return Array.isArray(value) && value.every(isRecord);
+}
+
+function isFiniteNumber(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value);
+}
+
+/**
+ * Monthly files are user-supplied restore input, so validate every field
+ * the preview/restore paths dereference. A shallow check previously let a
+ * missing summary crash the preview (`summary.totalHours.toFixed`) and let
+ * malformed collections reach the merge.
+ */
 export function isValidMonthlyArchive(candidate: unknown): candidate is MonthlyArchiveFile {
-  if (!candidate || typeof candidate !== 'object') return false;
+  if (!isRecord(candidate)) return false;
   const c = candidate as Partial<MonthlyArchiveFile>;
-  return (
-    c.format === MONTHLY_ARCHIVE_FORMAT &&
-    typeof c.monthKey === 'string' &&
-    isValidMonthKey(c.monthKey) &&
-    typeof c.dailyLogs === 'object' &&
-    c.dailyLogs !== null &&
-    Array.isArray(c.scheduledTasks) &&
-    Array.isArray(c.tests) &&
-    Array.isArray(c.errorLog)
-  );
+  if (
+    c.format !== MONTHLY_ARCHIVE_FORMAT ||
+    typeof c.monthKey !== 'string' ||
+    !isValidMonthKey(c.monthKey) ||
+    typeof c.label !== 'string' ||
+    !c.label.trim() ||
+    typeof c.savedAt !== 'string' ||
+    Number.isNaN(Date.parse(c.savedAt)) ||
+    typeof c.appName !== 'string' ||
+    !isRecord(c.summary) ||
+    !isRecord(c.dailyLogs) ||
+    !isRecordArray(c.scheduledTasks) ||
+    !isRecordArray(c.tests) ||
+    !isRecordArray(c.errorLog)
+  ) {
+    return false;
+  }
+  const summary = c.summary as unknown as Record<string, unknown>;
+  for (const key of [
+    'activeDays',
+    'totalMinutes',
+    'totalHours',
+    'sessionsCount',
+    'completedBlocks',
+    'tasksDone',
+    'tasksTotal',
+    'testsCount',
+    'errorsLogged',
+    'errorsResolved',
+    'habitsLogged',
+    'goalsDue',
+  ]) {
+    if (!isFiniteNumber(summary[key]) || (summary[key] as number) < 0) return false;
+  }
+  if (
+    summary.habitScorePct !== undefined &&
+    (!isFiniteNumber(summary.habitScorePct) ||
+      summary.habitScorePct < 0 ||
+      summary.habitScorePct > 100)
+  ) {
+    return false;
+  }
+  for (const [dateKey, log] of Object.entries(c.dailyLogs)) {
+    if (!dateKey.startsWith(`${c.monthKey}-`) || !isValidDateKey(dateKey) || !isRecord(log)) {
+      return false;
+    }
+  }
+  // Optional collections: when present they must have the right shape,
+  // because restore merges them into the workspace.
+  if (c.rechargeDates !== undefined) {
+    if (
+      !Array.isArray(c.rechargeDates) ||
+      !c.rechargeDates.every(
+        (d) => typeof d === 'string' && d.startsWith(`${c.monthKey}-`) && isValidDateKey(d)
+      )
+    ) {
+      return false;
+    }
+  }
+  for (const key of ['habits', 'weeklyPlans', 'goals'] as const) {
+    if (c[key] !== undefined && !isRecordArray(c[key])) return false;
+  }
+  if (c.habitLogs !== undefined) {
+    if (!isRecord(c.habitLogs)) return false;
+    for (const [dateKey, row] of Object.entries(c.habitLogs)) {
+      if (!dateKey.startsWith(`${c.monthKey}-`) || !isValidDateKey(dateKey) || !isRecord(row)) {
+        return false;
+      }
+      if (!Object.values(row).every((m) => m === 'done' || m === 'miss' || m === 'rest' || !m)) {
+        return false;
+      }
+    }
+  }
+  for (const key of ['planMeta', 'budgetPlan', 'monthNote'] as const) {
+    if (c[key] !== undefined && !isRecord(c[key])) return false;
+  }
+  return true;
+}
+
+/** Parse monthly restore input with dangerous keys and secrets removed. */
+export function parseMonthlyArchiveText(text: string): MonthlyArchiveFile | null {
+  try {
+    const parsed = stripSecretFields(stripDangerousKeys(JSON.parse(text)));
+    return isValidMonthlyArchive(parsed) ? parsed : null;
+  } catch {
+    return null;
+  }
 }
 
 // ---------- Private Vault Storage (OPFS primary, IndexedDB fallback) ----------
@@ -575,8 +671,8 @@ export async function listVaultMonths(): Promise<VaultEntryMeta[]> {
           const rawText = await file.text();
           const dec = await decryptMonthTextIfNeeded(rawText);
           if (!dec.ok) continue;
-          const parsed = stripDangerousKeys(JSON.parse(dec.text));
-          if (!isValidMonthlyArchive(parsed)) continue;
+          const parsed = parseMonthlyArchiveText(dec.text);
+          if (!parsed) continue;
           entries.push({
             fileName: handle.name,
             monthKey: parsed.monthKey,
@@ -610,8 +706,8 @@ export async function listVaultMonths(): Promise<VaultEntryMeta[]> {
       try {
         const dec = await decryptMonthTextIfNeeded(row.content);
         if (!dec.ok) continue;
-        const parsed = stripDangerousKeys(JSON.parse(dec.text));
-        if (!isValidMonthlyArchive(parsed)) continue;
+        const parsed = parseMonthlyArchiveText(dec.text);
+        if (!parsed) continue;
         entries.push({
           fileName: row.fileName,
           monthKey: parsed.monthKey,
@@ -641,8 +737,7 @@ export async function readVaultMonth(fileName: string): Promise<MonthlyArchiveFi
       const rawText = await file.text();
       const dec = await decryptMonthTextIfNeeded(rawText);
       if (!dec.ok) return null;
-      const parsed = stripDangerousKeys(JSON.parse(dec.text));
-      return isValidMonthlyArchive(parsed) ? parsed : null;
+      return parseMonthlyArchiveText(dec.text);
     } catch {
       // Try IndexedDB fallback
     }
@@ -660,8 +755,7 @@ export async function readVaultMonth(fileName: string): Promise<MonthlyArchiveFi
     if (!row) return null;
     const dec = await decryptMonthTextIfNeeded(row.content);
     if (!dec.ok) return null;
-    const parsed = stripDangerousKeys(JSON.parse(dec.text));
-    return isValidMonthlyArchive(parsed) ? parsed : null;
+    return parseMonthlyArchiveText(dec.text);
   } catch {
     return null;
   }
@@ -914,8 +1008,8 @@ export async function openMonthFileFromDevice(): Promise<
     if (file.size > MAX_IMPORT_BYTES) {
       return { status: 'invalid', error: 'File is too large (maximum 10 MB).' };
     }
-    const raw = stripDangerousKeys(JSON.parse(await file.text()));
-    if (!isValidMonthlyArchive(raw)) {
+    const raw = parseMonthlyArchiveText(await file.text());
+    if (!raw) {
       return {
         status: 'invalid',
         error: 'This file is not a valid monthly storage file.',

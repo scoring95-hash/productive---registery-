@@ -1,5 +1,7 @@
 import { useMemo } from 'react';
 import { useStudy } from '../../context/StudyContext';
+import { redactCredentialText } from '../../utils/privacy';
+import { getPrivacyPrefs } from '../../utils/privacyCrypto';
 
 export interface SpeechRecognitionInstance {
   lang: string;
@@ -17,6 +19,11 @@ export function getSpeechRecognitionCtor(): (new () => SpeechRecognitionInstance
   // Android/iOS WebViews expose unreliable or permission-blocked speech APIs;
   // hide voice entry points there instead of showing a broken control.
   if (document.documentElement.dataset.nativePlatform) return null;
+  // Some browsers process Web Speech recognition on vendor servers rather
+  // than on-device. Private Mode / Strict Offline Shield promise that
+  // network AI is blocked, so voice capture must not bypass that boundary.
+  const privacy = getPrivacyPrefs();
+  if (privacy.mode === 'private' || privacy.strictOffline) return null;
   const w = window as unknown as {
     SpeechRecognition?: new () => SpeechRecognitionInstance;
     webkitSpeechRecognition?: new () => SpeechRecognitionInstance;
@@ -43,12 +50,20 @@ export async function copyTextWithFallback(text: string): Promise<boolean> {
 }
 
 export function downloadTextFile(filename: string, content: string, mime = 'text/markdown') {
-  const file = new File([content], filename, { type: `${mime};charset=utf-8` });
+  // Subject-derived names can contain path separators or characters that
+  // are illegal in filenames on some platforms; keep the download a plain
+  // file in the chosen folder, never a nested path.
+  const safeFilename =
+    filename.replace(/[\\/:*?"<>|\u0000-\u001f]/g, '-').replace(/^\.+/, '').trim() || 'export.md';
+  const file = new File([content], safeFilename, { type: `${mime};charset=utf-8` });
   const native = Boolean(document.documentElement.dataset.nativePlatform);
   // Native WebViews often ignore blob downloads. Prefer the system share
   // sheet there (Save to Files / Drive / WhatsApp), with clipboard fallback.
   if (native && navigator.canShare?.({ files: [file] })) {
-    void navigator.share({ files: [file], title: filename }).catch(() => {
+    void navigator.share({ files: [file], title: safeFilename }).catch((err: unknown) => {
+      // A user cancelling the share sheet must not silently copy the
+      // (potentially private) pack to the clipboard instead.
+      if (err instanceof Error && err.name === 'AbortError') return;
       void copyTextWithFallback(content);
     });
     return;
@@ -56,7 +71,7 @@ export function downloadTextFile(filename: string, content: string, mime = 'text
   const url = URL.createObjectURL(file);
   const a = document.createElement('a');
   a.href = url;
-  a.download = filename;
+  a.download = safeFilename;
   document.body.appendChild(a);
   a.click();
   a.remove();
@@ -186,7 +201,9 @@ export function buildUnifiedContextMarkdown(params: {
   } = params;
 
   const sections: string[] = [
-    `# ${appName} — ${heading}`,
+    // Callers may already prefix the heading with the app name; don't
+    // emit "# App — App — Pack".
+    heading.startsWith(appName) ? `# ${heading}` : `# ${appName} — ${heading}`,
     `Scope: ${scopeLabel}`,
     `Generated on: ${selectedDate}`,
     `Profile: ${profileTag || 'Independent Learner'}`,
@@ -199,18 +216,29 @@ export function buildUnifiedContextMarkdown(params: {
       sections.push('_No roadmap items in this filter yet._');
     } else {
       const groups = ['Priority Pending', 'Needs Practice', 'Backlog', 'Done'] as const;
+      const grouped = new Set<string>(groups);
+      const renderItems = (items: typeof chapters) => {
+        for (const item of items) {
+          sections.push(
+            `- **${item.subject}**: ${item.title}${item.highRoi ? ' (High Priority)' : ''}${
+              item.notes ? ` — ${item.notes}` : ''
+            }`
+          );
+        }
+      };
       for (const st of groups) {
         const items = chapters.filter((c) => c.status === st);
         if (items.length > 0) {
           sections.push(`\n### ${statusLabels[st] || st}`);
-          for (const item of items) {
-            sections.push(
-              `- **${item.subject}**: ${item.title}${item.highRoi ? ' (High Priority)' : ''}${
-                item.notes ? ` — ${item.notes}` : ''
-              }`
-            );
-          }
+          renderItems(items);
         }
+      }
+      // Unknown/future statuses must not silently vanish from the pack
+      // while the export readiness count still includes them.
+      const other = chapters.filter((c) => !grouped.has(c.status));
+      if (other.length > 0) {
+        sections.push('\n### Other');
+        renderItems(other);
       }
     }
     sections.push('');
@@ -224,6 +252,11 @@ export function buildUnifiedContextMarkdown(params: {
       for (const err of errorLog.slice(0, 40)) {
         sections.push(
           `- [${err.status}] **${err.subject} · ${err.chapter}** (${err.mistakeType}): ${err.summary} → *Takeaway:* ${err.takeaway}`
+        );
+      }
+      if (errorLog.length > 40) {
+        sections.push(
+          `_Showing the first 40 of ${errorLog.length} entries in this scope; ${errorLog.length - 40} more were not included in this pack._`
         );
       }
     }
@@ -250,6 +283,9 @@ export function buildUnifiedContextMarkdown(params: {
           sections.push(`\n**Detailed Notes:**\n${vid.notebookNotes}`);
         } else if (vid.userNotes) {
           sections.push(`\n**My Notes:**\n${vid.userNotes.slice(0, 1500)}`);
+          if (vid.userNotes.length > 1500) {
+            sections.push('_My Notes truncated at 1,500 characters in this pack._');
+          }
         }
       }
     }
@@ -272,15 +308,25 @@ export function buildUnifiedContextMarkdown(params: {
     sections.push('');
   }
 
-  if (includeLocalNotes && localNotes.length > 0) {
+  if (includeLocalNotes) {
     sections.push('## 5. Custom Notebook Notes');
-    for (const note of localNotes) {
-      sections.push(`\n### ${note.title} (${note.subject})`);
-      sections.push(note.content.slice(0, 3000));
+    if (localNotes.length === 0) {
+      sections.push('_No custom notes in this filter yet._');
+    } else {
+      for (const note of localNotes) {
+        sections.push(`\n### ${note.title} (${note.subject})`);
+        sections.push(note.content.slice(0, 3000));
+        if (note.content.length > 3000) {
+          sections.push('_Note truncated at 3,000 characters in this pack._');
+        }
+      }
     }
     sections.push('');
   }
 
-  return sections.join('\n').trim();
+  // The pack is built to be pasted/uploaded into an external tool
+  // (NotebookLM), so credential-shaped text pasted into notes, errors or
+  // chapter notes must not ride along. Ordinary contact details stay.
+  return redactCredentialText(sections.join('\n').trim());
 }
 

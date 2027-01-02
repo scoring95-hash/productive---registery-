@@ -563,7 +563,8 @@ export function getGeminiStatusMeta(status = getGeminiHeliumStatus()): {
         label: 'Personal Assistant · Local fallback',
         shortLabel: 'Local fallback',
         tone: 'warning',
-        detail: 'Server AI is the default when configured.',
+        detail:
+          'Server AI is the default when configured; a personal key is optional in Assistant → Setup, and the Assistant answers locally meanwhile.',
       };
   }
 }
@@ -775,6 +776,60 @@ export function sanitizeAiCitations(value: unknown): AiCitation[] {
     });
   }
   return out;
+}
+
+/**
+ * Normalize YouTube analysis from either route before it can enter the
+ * memory-only draft, saved library, Notebook, or Recall. The server caps
+ * its response, but BYOK calls bypass the server, so mirror those bounds
+ * here and drop non-string/malformed provider fields instead of trusting
+ * the declared TypeScript shape at runtime.
+ */
+export function sanitizeYouTubeAnalysis(
+  value: unknown,
+  citations: unknown = [],
+  usedTranscript = false
+): GeminiYouTubeAnalysis {
+  const raw =
+    value && typeof value === 'object' ? (value as Record<string, unknown>) : {};
+  const text = (input: unknown, max: number) =>
+    typeof input === 'string' && input.trim()
+      ? redactSensitiveText(input.trim()).slice(0, max)
+      : '';
+  const strings = (input: unknown, maxItems: number, maxLength: number) =>
+    Array.isArray(input)
+      ? input
+          .map((item) => text(item, maxLength))
+          .filter(Boolean)
+          .slice(0, maxItems)
+      : [];
+  const flashcards = Array.isArray(raw.flashcards)
+    ? raw.flashcards
+        .map((card) => {
+          if (!card || typeof card !== 'object') return null;
+          const item = card as Record<string, unknown>;
+          const question = text(item.question, 600);
+          const answer = text(item.answer, 1200);
+          if (!question || !answer) return null;
+          return {
+            question,
+            answer,
+            formulaCue: text(item.formulaCue, 300) || undefined,
+            level: text(item.level, 40) || undefined,
+          };
+        })
+        .filter((card): card is NonNullable<typeof card> => card !== null)
+        .slice(0, 6)
+    : [];
+  return {
+    summary: text(raw.summary, 2000),
+    keyConcepts: strings(raw.keyConcepts, 8, 300),
+    actionPlan: strings(raw.actionPlan, 5, 300),
+    notebookNotes: text(raw.notebookNotes, 24000),
+    flashcards,
+    citations: sanitizeAiCitations(citations),
+    usedTranscript: Boolean(usedTranscript),
+  };
 }
 
 function extractCitations(steps: RawStep[] | undefined): AiCitation[] {
@@ -1294,15 +1349,7 @@ export async function analyzeYouTubeWithGeminiHelium(params: {
       params.signal
     );
     const parsed = safeJsonParse<Partial<GeminiYouTubeAnalysis>>(extractOutputText(interaction), {});
-    return {
-      summary: typeof parsed.summary === 'string' ? parsed.summary : '',
-      keyConcepts: Array.isArray(parsed.keyConcepts) ? parsed.keyConcepts : [],
-      actionPlan: Array.isArray(parsed.actionPlan) ? parsed.actionPlan : [],
-      notebookNotes: typeof parsed.notebookNotes === 'string' ? parsed.notebookNotes : '',
-      flashcards: Array.isArray(parsed.flashcards) ? parsed.flashcards : [],
-      citations: extractCitations(interaction.steps),
-      usedTranscript: hasNotes,
-    };
+    return sanitizeYouTubeAnalysis(parsed, extractCitations(interaction.steps), hasNotes);
   }
 
   const data = await postBackendJson<Partial<GeminiYouTubeAnalysis>>(
@@ -1318,15 +1365,7 @@ export async function analyzeYouTubeWithGeminiHelium(params: {
     params.signal
   );
 
-  return {
-    summary: typeof data.summary === 'string' ? data.summary : '',
-    keyConcepts: Array.isArray(data.keyConcepts) ? data.keyConcepts : [],
-    actionPlan: Array.isArray(data.actionPlan) ? data.actionPlan : [],
-    notebookNotes: typeof data.notebookNotes === 'string' ? data.notebookNotes : '',
-    flashcards: Array.isArray(data.flashcards) ? data.flashcards : [],
-    citations: sanitizeAiCitations(data.citations),
-    usedTranscript: Boolean(data.usedTranscript),
-  };
+  return sanitizeYouTubeAnalysis(data, data.citations, Boolean(data.usedTranscript));
 }
 
 export async function parseNotebookWithGeminiHelium(params: {
