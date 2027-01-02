@@ -243,9 +243,10 @@ export function QuickLogModal() {
       <div className="pr-ios-sheet pr-panel pr-modal-panel animate-soft-in shadow-xl overflow-hidden">
         <div className="mx-auto mt-2.5 h-1.5 w-10 shrink-0 rounded-full bg-line-strong sm:hidden" aria-hidden="true" />
         <div className="pr-modal-header flex items-center justify-between gap-2 border-b border-line px-4 py-3 sm:px-5 sm:py-3.5">
-          <div className="pr-ios-sheet-segmented pr-segmented flex items-center gap-1 bg-surface-muted p-1">
+          <div role="group" aria-label="Quick log type" className="pr-ios-sheet-segmented pr-segmented flex items-center gap-1 bg-surface-muted p-1">
             <button
               type="button"
+              aria-pressed={mode === 'lecture'}
               onClick={() => {
                 setMode('lecture');
                 setOverrideGate(false);
@@ -260,6 +261,7 @@ export function QuickLogModal() {
             </button>
             <button
               type="button"
+              aria-pressed={mode === 'error'}
               onClick={() => setMode('error')}
               className={`pr-btn-radius min-h-[44px] px-3.5 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
                 mode === 'error'
@@ -424,9 +426,10 @@ export function QuickLogModal() {
 
             <div className="space-y-1 text-xs font-medium text-ink-secondary">
               <span>Track Bucket</span>
-              <div className="grid grid-cols-3 gap-1.5">
+              <div role="group" aria-label="Track bucket" className="grid grid-cols-3 gap-1.5">
                 <button
                   type="button"
+                  aria-pressed={lecTrack === 'main12'}
                   onClick={() => setLecTrack('main12')}
                   className={`pr-btn-radius border px-2 py-2 text-[11px] font-medium leading-tight transition-colors cursor-pointer ${
                     lecTrack === 'main12'
@@ -438,6 +441,7 @@ export function QuickLogModal() {
                 </button>
                 <button
                   type="button"
+                  aria-pressed={lecTrack === 'bridgeOrBacklog'}
                   onClick={() => setLecTrack('bridgeOrBacklog')}
                   className={`pr-btn-radius border px-2 py-2 text-[11px] font-medium leading-tight transition-colors cursor-pointer ${
                     lecTrack === 'bridgeOrBacklog'
@@ -449,6 +453,7 @@ export function QuickLogModal() {
                 </button>
                 <button
                   type="button"
+                  aria-pressed={lecTrack === 'langPe'}
                   onClick={() => setLecTrack('langPe')}
                   className={`pr-btn-radius border px-2 py-2 text-[11px] font-medium leading-tight transition-colors cursor-pointer ${
                     lecTrack === 'langPe'
@@ -461,6 +466,11 @@ export function QuickLogModal() {
               </div>
             </div>
 
+            {showGateWarning && overrideGate && (
+              <p role="alert" className="text-xs font-medium text-boards">
+                Session cap reached for today. Press Confirm Log Anyway only if this session really happened.
+              </p>
+            )}
             <div className="pr-modal-actions flex items-center justify-end gap-2 pt-2">
               <button
                 type="button"

@@ -28,7 +28,8 @@ import {
   flashcardFingerprint,
   NotebookSourceItem,
 } from '../../utils/notebookEngine';
-import { getExecutionBlocks } from '../../utils/storage';
+import { getExecutionBlocks, getTodayKey } from '../../utils/storage';
+import { isReviewDue } from '../../utils/reviewSchedule';
 import {
   buildYouTubeEmbedUrl,
   clampYouTubePositionSec,
@@ -42,10 +43,11 @@ import {
   youtubeLogDurationMin,
 } from '../../utils/youtube';
 import { SimpleMarkdown } from '../SimpleMarkdown';
-import { isStrictOfflineEnabled, safeExternalUrl } from '../../utils/privacyCrypto';
+import { getPrivacyPrefs, isStrictOfflineEnabled, safeExternalUrl } from '../../utils/privacyCrypto';
 import {
   analyzeYouTubeWithGeminiHelium,
   GEMINI_HELIUM_LABEL,
+  getGeminiHeliumStatus,
 } from '../../utils/geminiHelium';
 import { loadOpenJarvisConfig } from '../../utils/openJarvis';
 import { copyTextWithFallback, downloadTextFile } from './shared';
@@ -118,13 +120,31 @@ export function YouTubeStudioTab({
   } = useStudy();
 
   const [offlineShield, setOfflineShield] = useState(() => isStrictOfflineEnabled());
+  const [summarizeRoute, setSummarizeRoute] = useState(() => ({
+    provider: loadOpenJarvisConfig().provider,
+    privacy: getPrivacyPrefs(),
+    heliumStatus: getGeminiHeliumStatus(),
+  }));
 
   useEffect(() => {
-    const sync = () => setOfflineShield(isStrictOfflineEnabled());
+    const sync = () => {
+      setOfflineShield(isStrictOfflineEnabled());
+      setSummarizeRoute({
+        provider: loadOpenJarvisConfig().provider,
+        privacy: getPrivacyPrefs(),
+        heliumStatus: getGeminiHeliumStatus(),
+      });
+    };
     window.addEventListener('pr-privacy-prefs-updated', sync);
+    window.addEventListener('pr-openjarvis-config-updated', sync);
+    window.addEventListener('pr-gemini-status-updated', sync);
+    window.addEventListener('pr-gemini-config-updated', sync);
     window.addEventListener('storage', sync);
     return () => {
       window.removeEventListener('pr-privacy-prefs-updated', sync);
+      window.removeEventListener('pr-openjarvis-config-updated', sync);
+      window.removeEventListener('pr-gemini-status-updated', sync);
+      window.removeEventListener('pr-gemini-config-updated', sync);
       window.removeEventListener('storage', sync);
     };
   }, []);
@@ -390,7 +410,9 @@ export function YouTubeStudioTab({
     resetStopwatch(parsed.startSeconds);
     setActiveLibraryId(null);
     setYtNotice(
-      'Ready! Rename the title below if you like, press Sync as you watch, and stamp clickable notes.'
+      parsed.videoId
+        ? 'Ready! Rename the title below if you like, press Sync as you watch, and stamp clickable notes.'
+        : 'Playlist loaded. Open a specific video from the playlist to use cloud analyze — a playlist-only draft can only be summarized locally from your notes.'
     );
     if (parsed.videoId && !inlineTitle) {
       void fetchRealTitle(canonical, parsed.videoId);
@@ -520,11 +542,25 @@ export function YouTubeStudioTab({
     if (!ytDraft || ytAnalyzing) return;
     const text = ytTranscript.trim();
     const cfg = loadOpenJarvisConfig();
-    const useGemini = cfg.provider === 'gemini' && !isStrictOfflineEnabled();
+    const privacy = getPrivacyPrefs();
+    const playlistOnly = ytDraft.videoId.startsWith('pl-');
+    const networkBlocked = privacy.strictOffline || privacy.mode === 'private';
+    const heliumStatus = getGeminiHeliumStatus();
+    const cloudReady = heliumStatus === 'server-ready' || heliumStatus === 'byok-ready';
+    // Cloud analyze needs a single video, a ready cloud route, and privacy
+    // flags that allow network AI. Otherwise extraction stays on-device.
+    const useGemini =
+      cfg.provider === 'gemini' && !networkBlocked && cloudReady && !playlistOnly;
 
     if (!useGemini && text.length < 30) {
       setYtAnalyzeError(
-        'Add at least a short transcript or a few timestamped notes (30+ chars) so I can extract key points & flashcards.'
+        playlistOnly
+          ? 'Playlist-only draft: cloud analyze is disabled. Open a specific video from the playlist to analyze it in the cloud, or add 30+ chars of notes below to summarize locally on this device.'
+          : networkBlocked
+            ? 'Private Mode / Strict Offline Shield keeps Summarize on this device. Add 30+ chars of transcript or timestamped notes to extract key points & flashcards locally — nothing is sent.'
+            : cfg.provider === 'gemini' && !cloudReady
+              ? 'Cloud Personal Assistant is not ready yet (still checking, or no server/key configured), so nothing was sent. Add 30+ chars of notes to summarize locally, or configure cloud AI and try again.'
+              : 'Summarize runs locally on this device for the selected engine. Add at least a short transcript or a few timestamped notes (30+ chars) so I can extract key points & flashcards.'
       );
       notesRef.current?.focus();
       return;
@@ -836,6 +872,77 @@ export function YouTubeStudioTab({
       return true;
     });
   }, [ytDraft, state.customGrillCards]);
+  const isPlaylistOnlyDraft = Boolean(ytDraft?.videoId.startsWith('pl-'));
+  // Generated cards already saved to Recall, matched by content, so the
+  // due-review count below reflects real scheduled cards — never invented.
+  const generatedCardsInRecall = useMemo(() => {
+    if (!ytDraft || ytDraft.flashcards.length === 0) return [];
+    const generated = new Set(
+      ytDraft.flashcards.map((fc) => flashcardFingerprint(fc.question, fc.answer))
+    );
+    return (state.customGrillCards ?? []).filter((c) =>
+      generated.has(flashcardFingerprint(c.question, c.answer))
+    );
+  }, [ytDraft, state.customGrillCards]);
+  const generatedDueCount = useMemo(
+    () => generatedCardsInRecall.filter((c) => isReviewDue(c, getTodayKey())).length,
+    [generatedCardsInRecall]
+  );
+
+  const handleSendFlashcardsToRecall = () => {
+    if (!ytDraft || unsentFlashcards.length === 0) return;
+    const level = ws.grillLevels[0] || 'Core';
+    unsentFlashcards.forEach((fc) =>
+      addGrillCard({
+        subject: ytSubject || subjects[0],
+        chapter: ytChapter.trim() || ytTitleEdit.trim() || ytDraft.title,
+        level: fc.level || level,
+        question: fc.question,
+        answer: fc.answer,
+        formulaCue: fc.formulaCue || undefined,
+      })
+    );
+    const skipped = ytDraft.flashcards.length - unsentFlashcards.length;
+    showToast(
+      `Added ${unsentFlashcards.length} cards to ${ws.navLabels.grill}${
+        skipped > 0 ? ` (${skipped} already there)` : ''
+      }. First scheduled review is tomorrow.`,
+      'success'
+    );
+  };
+
+  const handleReviewInRecall = () => {
+    // Send first so the cards are actually in Recall when it opens.
+    // (No storage handoff: the YouTube draft/session stays memory-only.)
+    handleSendFlashcardsToRecall();
+    setActiveTab('grill');
+  };
+
+  const summarizeDestination = (() => {
+    if (isPlaylistOnlyDraft) {
+      return 'Destination: this device only — playlist-only drafts cannot use cloud analyze. Open a specific video from the playlist for cloud analyze, or add notes and summarize locally here.';
+    }
+    const networkBlocked =
+      summarizeRoute.privacy.strictOffline || summarizeRoute.privacy.mode === 'private';
+    if (networkBlocked) {
+      return 'Destination: this device only (local extraction) — Private Mode / Strict Offline Shield blocks cloud analyze, so your notes stay here.';
+    }
+    if (summarizeRoute.provider !== 'gemini') {
+      return 'Destination: this device only (local extraction from your notes) — YouTube Summarize does not use the selected on-device/local-server engine, and nothing is sent.';
+    }
+    const cloudReady =
+      summarizeRoute.heliumStatus === 'server-ready' ||
+      summarizeRoute.heliumStatus === 'byok-ready';
+    if (!cloudReady) {
+      return summarizeRoute.heliumStatus === 'checking'
+        ? 'Destination: this device only for now — cloud Personal Assistant is still checking, so Summarize will extract locally from your notes and send nothing.'
+        : 'Destination: this device only (local extraction) — cloud Personal Assistant needs a configured server or your key, so nothing is sent.';
+    }
+    return ytTranscript.trim().length >= 20
+      ? `Destination: cloud ${GEMINI_HELIUM_LABEL} — the video link, title/subject/tag, and your notes will be sent to generate the summary and cards.`
+      : `Destination: cloud ${GEMINI_HELIUM_LABEL} — the video link and title/subject/tag will be sent (notes under 20 chars are not included) to generate the summary and cards.`;
+  })();
+
   const watchedCount = youtubeSources.filter((v) => v.watched).length;
   const watchPct =
     youtubeSources.length > 0 ? Math.round((watchedCount / youtubeSources.length) * 100) : 0;
@@ -1084,6 +1191,7 @@ export function YouTubeStudioTab({
           </a>
         )}
       </div>
+      <p className="text-[11px] leading-relaxed text-ink-muted">{summarizeDestination}</p>
       {ytAnalyzeError && (
         <p role="alert" className="pr-card border-alert/40 bg-alert-soft px-3 py-2 text-xs text-alert">
           {ytAnalyzeError}
@@ -1382,6 +1490,13 @@ export function YouTubeStudioTab({
                       </div>
                     </div>
                   )}
+                  {ytDraft.flashcards.length === 0 && ytDraft.summary && (
+                    <p className="border-t border-line pt-3 text-[11px] leading-relaxed text-ink-secondary">
+                      Next step: no recall cards were generated from this summary yet. Add
+                      timestamped notes above and run Summarize &amp; Cards again, or open
+                      Notebook to ask questions across this video once it is saved.
+                    </p>
+                  )}
                   {ytDraft.flashcards.length > 0 && (
                     <div className="space-y-2 border-t border-line pt-3">
                       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1391,27 +1506,7 @@ export function YouTubeStudioTab({
                         <button
                           type="button"
                           disabled={unsentFlashcards.length === 0}
-                          onClick={() => {
-                            if (unsentFlashcards.length === 0) return;
-                            const level = ws.grillLevels[0] || 'Core';
-                            unsentFlashcards.forEach((fc) =>
-                              addGrillCard({
-                                subject: ytSubject || subjects[0],
-                                chapter: ytChapter.trim() || ytTitleEdit.trim() || ytDraft.title,
-                                level: fc.level || level,
-                                question: fc.question,
-                                answer: fc.answer,
-                                formulaCue: fc.formulaCue || undefined,
-                              })
-                            );
-                            const skipped = ytDraft.flashcards.length - unsentFlashcards.length;
-                            showToast(
-                              `Added ${unsentFlashcards.length} cards to ${ws.navLabels.grill}${
-                                skipped > 0 ? ` (${skipped} already there)` : ''
-                              }.`,
-                              'success'
-                            );
-                          }}
+                          onClick={handleSendFlashcardsToRecall}
                           className="pr-pill inline-flex items-center gap-1 border border-primary bg-primary-soft px-3 py-1 text-[11px] font-medium text-primary hover:bg-primary hover:text-primary-ink disabled:opacity-60 cursor-pointer"
                         >
                           {unsentFlashcards.length === 0 ? (
@@ -1423,6 +1518,29 @@ export function YouTubeStudioTab({
                               <Plus className="h-3 w-3" /> Send all to {ws.navLabels.grill}
                             </>
                           )}
+                        </button>
+                      </div>
+                      <div className="pr-card border-primary/35 bg-primary-soft/25 px-3 py-2.5 space-y-1.5">
+                        <p className="text-xs font-semibold text-ink">
+                          Next step: review these cards in {ws.navLabels.grill}
+                        </p>
+                        <p className="text-[11px] leading-relaxed text-ink-secondary">
+                          {unsentFlashcards.length > 0
+                            ? `${unsentFlashcards.length} of ${ytDraft.flashcards.length} generated card${ytDraft.flashcards.length === 1 ? '' : 's'} still need${unsentFlashcards.length === 1 ? 's' : ''} sending. Sending schedules the first review for tomorrow; open ${ws.navLabels.grill} to practise, where due cards come first in a round.`
+                            : generatedCardsInRecall.length > 0
+                              ? generatedDueCount > 0
+                                ? `${generatedDueCount} of your ${generatedCardsInRecall.length} generated card${generatedCardsInRecall.length === 1 ? '' : 's'} in ${ws.navLabels.grill} ${generatedDueCount === 1 ? 'is' : 'are'} due for review now. Due cards come first in a round.`
+                                : `All ${generatedCardsInRecall.length} generated card${generatedCardsInRecall.length === 1 ? '' : 's'} ${generatedCardsInRecall.length === 1 ? 'is' : 'are'} in ${ws.navLabels.grill}; none are due yet. You can still practise now — the scheduled review stays as set.`
+                              : `These cards are already in ${ws.navLabels.grill}. Open it to practise them.`}
+                        </p>
+                        <button
+                          type="button"
+                          onClick={handleReviewInRecall}
+                          className="pr-pill inline-flex items-center gap-1.5 bg-primary px-3.5 py-1.5 text-[11px] font-semibold text-primary-ink hover:bg-primary-hover cursor-pointer"
+                        >
+                          {unsentFlashcards.length > 0
+                            ? `Send & review in ${ws.navLabels.grill}`
+                            : `Review cards in ${ws.navLabels.grill}`}
                         </button>
                       </div>
                       <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">

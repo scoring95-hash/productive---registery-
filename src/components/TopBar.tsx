@@ -24,7 +24,7 @@ import {
   X,
 } from 'lucide-react';
 import { NavTab } from '../types/study';
-import { useStudy } from '../context/StudyContext';
+import { useStudy, useTimerElapsedSec } from '../context/StudyContext';
 import { THEMES, isDarkTheme, normalizeThemeId } from '../data/themes';
 import {
   formatSecondsTimer,
@@ -53,6 +53,41 @@ const TAB_ICONS: Record<NavTab, React.ComponentType<{ className?: string }>> = {
   customize: SlidersHorizontal,
 };
 
+/**
+ * Leaf clock displays: useTimerElapsedSec ticks locally, so only these
+ * small components re-render each second — not SidebarNav/TopBar or any
+ * other context consumer.
+ */
+function TimerElapsedText() {
+  const timerElapsedSec = useTimerElapsedSec();
+  return <>{formatSecondsTimer(timerElapsedSec)}</>;
+}
+
+function MobileTimerButton({
+  running,
+  onOpen,
+}: {
+  running: boolean;
+  onOpen: () => void;
+}) {
+  const timerElapsedSec = useTimerElapsedSec();
+  return (
+    <button
+      type="button"
+      onClick={onOpen}
+      aria-label={`Open Focus Mode. Active timer: ${formatSecondsTimer(timerElapsedSec)}`}
+      className="pr-pill inline-flex h-9 items-center gap-1 border border-line bg-surface-muted px-2.5 font-mono text-[11px] font-semibold tabular-nums text-ink cursor-pointer"
+    >
+      {running ? (
+        <Pause className="h-3 w-3 text-ink-secondary" aria-hidden="true" />
+      ) : (
+        <Play className="h-3 w-3 text-ink-secondary" aria-hidden="true" />
+      )}
+      <span>{formatSecondsTimer(timerElapsedSec)}</span>
+    </button>
+  );
+}
+
 export function SidebarNav() {
   const {
     state,
@@ -62,7 +97,6 @@ export function SidebarNav() {
     setTheme,
     toggleTheme,
     timer,
-    timerElapsedSec,
     startTimer,
     pauseTimer,
     openFocusMode,
@@ -203,7 +237,7 @@ export function SidebarNav() {
               {timerSlotTitle || 'Active Timer'}
             </p>
             <p className="font-mono text-2xl font-bold tabular-nums tracking-tight">
-              {formatSecondsTimer(timerElapsedSec)}
+              <TimerElapsedText />
             </p>
             <div className="flex items-center justify-center gap-1.5 pt-0.5">
               <button
@@ -360,7 +394,6 @@ export function TopBar(_props: { onOpenQuickAi?: () => void }) {
     openQuickLog,
     toggleTheme,
     timer,
-    timerElapsedSec,
     startTimer,
     pauseTimer,
     openFocusMode,
@@ -520,7 +553,7 @@ export function TopBar(_props: { onOpenQuickAi?: () => void }) {
                   className="inline-flex min-w-0 items-center gap-1.5 tabular-nums font-semibold cursor-pointer hover:underline"
                 >
                   <span className="min-w-0 truncate font-sans font-medium text-ink-muted" title={timerSlotTitle}>{timerSlotTitle}</span>
-                  <span className="shrink-0">{formatSecondsTimer(timerElapsedSec)}</span>
+                  <span className="shrink-0"><TimerElapsedText /></span>
                 </button>
                 <button
                   type="button"
@@ -633,19 +666,10 @@ export function TopBar(_props: { onOpenQuickAi?: () => void }) {
 
           <div className="flex items-center gap-1.5 shrink-0">
             {timer && (
-              <button
-                type="button"
-                onClick={() => openFocusMode()}
-                aria-label={`Open Focus Mode. Active timer: ${formatSecondsTimer(timerElapsedSec)}`}
-                className="pr-pill inline-flex h-9 items-center gap-1 border border-line bg-surface-muted px-2.5 font-mono text-[11px] font-semibold tabular-nums text-ink cursor-pointer"
-              >
-                {timer.running ? (
-                  <Pause className="h-3 w-3 text-ink-secondary" aria-hidden="true" />
-                ) : (
-                  <Play className="h-3 w-3 text-ink-secondary" aria-hidden="true" />
-                )}
-                <span>{formatSecondsTimer(timerElapsedSec)}</span>
-              </button>
+              <MobileTimerButton
+                running={timer.running}
+                onOpen={() => openFocusMode()}
+              />
             )}
 
             <button
@@ -751,7 +775,7 @@ export function TopBar(_props: { onOpenQuickAi?: () => void }) {
                       {timerSlotTitle || 'Active Timer'}
                     </p>
                     <p className="font-mono text-lg font-bold tabular-nums leading-tight">
-                      {formatSecondsTimer(timerElapsedSec)}
+                      <TimerElapsedText />
                     </p>
                   </div>
                   <div className="flex shrink-0 items-center gap-1.5">

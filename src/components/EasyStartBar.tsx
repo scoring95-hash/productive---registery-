@@ -1,7 +1,16 @@
 import React, { useMemo } from 'react';
-import { CheckCircle2, Feather, NotebookPen, Play, Timer } from 'lucide-react';
+import {
+  CheckCircle2,
+  Feather,
+  ListChecks,
+  NotebookPen,
+  Play,
+  Sparkles,
+  Timer,
+} from 'lucide-react';
 import { useStudy } from '../context/StudyContext';
 import { getDailyPlanCounts } from '../utils/planCounts';
+import { openPersonalAssistant } from './PersonalAssistantButton';
 
 /**
  * One-tap entry for low-energy moments. The targets stay fully visible —
@@ -41,6 +50,7 @@ export function EasyStartBar() {
       };
     }, [state, selectedDate, activeLog]);
   const allBlocksDone = blocksTotal > 0 && blocksDone === blocksTotal;
+  const openMistakes = state.errorLog.filter((e) => e.status === 'Revisit').length;
   const timerRunning = Boolean(timer?.running);
   const blockShort = nextBlock
     ? nextBlock.title.split('·')[0]?.trim() || 'your next block'
@@ -152,13 +162,54 @@ export function EasyStartBar() {
             <Play className="h-5 w-5" aria-hidden="true" />
           )}
           <span>{timer ? 'Open Focus Mode' : allBlocksDone ? 'Open Today' : 'Start next block'}</span>{' '}
-          <small>{timerRunning ? 'Timer is running' : timer ? 'Session paused' : blockShort}</small>
+          <small>
+            {timerRunning
+              ? 'Timer is running'
+              : timer
+                ? 'Session paused'
+                : allBlocksDone
+                  ? 'All blocks complete'
+                  : blockShort}
+          </small>
         </button>
-        <button type="button" onClick={() => startBlock(true)} className="pr-start-tile">
-          <Timer className="h-5 w-5" aria-hidden="true" />
-          <span>Just 2 minutes</span>{' '}
-          <small>Low-energy start</small>
-        </button>
+        {allBlocksDone && !timer ? (
+          // Nothing left to start: the low-energy tile becomes the next
+          // productive step instead of a meaningless 2-minute start.
+          openMistakes > 0 ? (
+            <button
+              type="button"
+              onClick={() => setActiveTab('tests')}
+              className="pr-start-tile"
+            >
+              <ListChecks className="h-5 w-5" aria-hidden="true" />
+              <span>Review mistakes</span>{' '}
+              <small>
+                {openMistakes} open {openMistakes === 1 ? 'mistake' : 'mistakes'} to revisit
+              </small>
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() =>
+                openPersonalAssistant(
+                  'All my focus blocks are done today. Help me plan tomorrow: keep the full target visible, check what is still open, and propose tomorrow’s blocks and tasks for my confirmation before applying any changes.',
+                  'Plan tomorrow'
+                )
+              }
+              className="pr-start-tile"
+            >
+              <Sparkles className="h-5 w-5" aria-hidden="true" />
+              <span>Plan tomorrow</span>{' '}
+              <small>With the Assistant</small>
+            </button>
+          )
+        ) : (
+          <button type="button" onClick={() => startBlock(true)} className="pr-start-tile">
+            <Timer className="h-5 w-5" aria-hidden="true" />
+            <span>Just 2 minutes</span>{' '}
+            <small>Low-energy start</small>
+          </button>
+        )}
         <button type="button" onClick={() => openQuickLog()} className="pr-start-tile">
           <NotebookPen className="h-5 w-5" aria-hidden="true" />
           <span>Log in seconds</span>{' '}

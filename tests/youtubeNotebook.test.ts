@@ -145,3 +145,51 @@ test('notebook tab warns on save/truncation and guards stale ask/parse/audio wor
   assert.match(notebook, /newNbTasks/);
   assert.match(notebook, /notesDirtyRef/);
 });
+
+test('youtube summarize destination is truthful and playlist-only disables cloud analyze', () => {
+  const youtube = read('src/components/ai/YouTubeStudioTab.tsx');
+  // Playlist-only drafts never reach the cloud route.
+  assert.match(youtube, /const playlistOnly = ytDraft\.videoId\.startsWith\('pl-'\)/);
+  assert.match(youtube, /!networkBlocked && cloudReady && !playlistOnly/);
+  assert.match(youtube, /Playlist-only draft: cloud analyze is disabled\. Open a specific video/);
+  assert.match(youtube, /playlist-only drafts cannot use cloud analyze/);
+  // Private Mode / Shield and unready cloud stay on-device; copy says so.
+  assert.match(youtube, /privacy\.strictOffline \|\| privacy\.mode === 'private'/);
+  assert.match(youtube, /summarizeDestination/);
+  assert.match(youtube, /Destination: this device only/);
+  assert.match(youtube, /Destination: cloud \$\{GEMINI_HELIUM_LABEL\}/);
+  // Draft stays memory-only and the embed keeps its referrer policy.
+  assert.match(youtube, /ytSessionMemoryCache/);
+  assert.doesNotMatch(youtube, /sessionStorage\.setItem\(YT|localStorage\.setItem/);
+  assert.match(youtube, /referrerPolicy="strict-origin-when-cross-origin"/);
+});
+
+test('youtube generated cards lead to Recall with a real due-review count', () => {
+  const youtube = read('src/components/ai/YouTubeStudioTab.tsx');
+  assert.match(youtube, /Next step: review these cards in/);
+  assert.match(youtube, /generatedCardsInRecall/);
+  assert.match(youtube, /isReviewDue\(c, getTodayKey\(\)\)/);
+  assert.match(youtube, /due for review now/);
+  assert.match(youtube, /none are due yet/);
+  assert.match(youtube, /First scheduled review is tomorrow/);
+  assert.doesNotMatch(youtube, /sessionStorage\.setItem|localStorage\.setItem/);
+  assert.match(youtube, /setActiveTab\('grill'\)/);
+  // No invented rewards for generating/sending cards.
+  assert.doesNotMatch(youtube, /\bXP\b|experience points/i);
+});
+
+test('notebook empty states, checked clarity, and export readiness', () => {
+  const notebook = read('src/components/ai/NotebookLMTab.tsx');
+  assert.match(notebook, /No sources yet — start with one/);
+  assert.match(notebook, /Clear search &amp; filter/);
+  assert.match(notebook, /No sources are checked, so Ask, Guide, Cards &amp; Audio have/);
+  assert.match(notebook, /sources checked/);
+  assert.match(notebook, /words in checked sources/);
+  assert.match(notebook, /Unchecked sources are left out of those tools/);
+  assert.match(notebook, /exportReadiness/);
+  assert.match(notebook, /Ready to export:/);
+  assert.match(notebook, /Not ready to export:/);
+  assert.match(notebook, /not the checked sources in the Notebook studio/);
+  assert.match(notebook, /disabled=\{!exportReady\}/);
+  assert.match(notebook, /Last exported/);
+});

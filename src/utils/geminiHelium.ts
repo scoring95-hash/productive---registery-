@@ -120,6 +120,7 @@ const VALID_ACTIONS = new Set<AiActionName>([
   'addGrillCard',
   'generateErrorFlashcards',
   'addScheduledTest',
+  'markHabitDone',
   'addRechargeDate',
   'removeRechargeDate',
   'setMvdMode',
@@ -149,6 +150,23 @@ const WORKSPACE_TOOLS = [
         dppSolved: { type: 'boolean' },
       },
       required: ['subject', 'chapter', 'topic', 'durationMin'],
+    },
+  },
+  {
+    type: 'function',
+    name: 'addScheduledTask',
+    description:
+      'Propose adding a scheduled task to a specific date. Shown for confirmation before applying (auto-apply only if the user opted in).',
+    parameters: {
+      type: 'object',
+      properties: {
+        title: { type: 'string', description: 'Task title.' },
+        date: { type: 'string', description: 'Date in YYYY-MM-DD format.' },
+        slot: { type: 'string', description: 'Time slot label such as Anytime, Morning, or a block name. Defaults to Anytime.' },
+        hours: { type: 'number', description: 'Planned hours, greater than 0 and at most 12.' },
+        isRest: { type: 'boolean', description: 'True if this is a rest/recovery task.' },
+      },
+      required: ['title', 'date'],
     },
   },
   {
@@ -273,6 +291,34 @@ const WORKSPACE_TOOLS = [
   },
   {
     type: 'function',
+    name: 'rebalanceMissedTasks',
+    description:
+      'Propose moving 1-10 incomplete scheduled tasks to other dates/slots, optionally splitting a task into a recovered part. Always shown for confirmation; never auto-applies. Use exact taskId values from the workspace context.',
+    parameters: {
+      type: 'object',
+      properties: {
+        moves: {
+          type: 'array',
+          description: '1-10 moves, one per task (or split part).',
+          items: {
+            type: 'object',
+            properties: {
+              taskId: { type: 'string', description: 'Exact ID of an incomplete scheduled task.' },
+              title: { type: 'string', description: 'Title for a split part; ignored unless isSplitPart is true.' },
+              toDate: { type: 'string', description: 'Target date in YYYY-MM-DD format.' },
+              toSlot: { type: 'string', description: 'Target slot label. Defaults to Off-Day.' },
+              hours: { type: 'number', description: 'Hours for a split part, greater than 0 and at most 12; ignored unless isSplitPart is true.' },
+              isSplitPart: { type: 'boolean', description: 'True to replace the original task with this recovered part instead of moving it whole.' },
+            },
+            required: ['taskId', 'toDate'],
+          },
+        },
+      },
+      required: ['moves'],
+    },
+  },
+  {
+    type: 'function',
     name: 'completeTask',
     description: 'Mark a scheduled task as done.',
     parameters: {
@@ -305,11 +351,38 @@ const WORKSPACE_TOOLS = [
   },
   {
     type: 'function',
+    name: 'markHabitDone',
+    description:
+      'Propose marking an existing habit done. Always shown for confirmation; never auto-applies. Provide habitId (preferred, exact ID from the workspace context) or titleMatch (exact habit label).',
+    parameters: {
+      type: 'object',
+      properties: {
+        habitId: { type: 'string', description: 'Exact habit ID from the workspace context.' },
+        titleMatch: { type: 'string', description: 'Exact habit label, used only when habitId is absent.' },
+        date: { type: 'string', description: 'Date in YYYY-MM-DD format. Defaults to the selected date.' },
+      },
+    },
+  },
+  {
+    type: 'function',
     name: 'addRechargeDate',
     description: 'Mark a date as a protected off/recharge day.',
     parameters: {
       type: 'object',
       properties: { date: { type: 'string', description: 'YYYY-MM-DD' } },
+      required: ['date'],
+    },
+  },
+  {
+    type: 'function',
+    name: 'removeRechargeDate',
+    description:
+      'Propose removing a protected off/recharge date. Always shown for confirmation; never auto-applies.',
+    parameters: {
+      type: 'object',
+      properties: {
+        date: { type: 'string', description: 'Off/recharge date to remove, in YYYY-MM-DD format.' },
+      },
       required: ['date'],
     },
   },
@@ -608,6 +681,16 @@ function summarizeAction(name: string, args: Record<string, unknown>): string {
       return `Switch theme to ${args.theme ?? 'calm'}`;
     case 'setDepthMode':
       return `Set 3D depth to ${args.depth ?? 'sculpted'}`;
+    case 'addScheduledTask':
+      return `Add task "${args.title ?? 'New Task'}" on ${args.date ?? 'selected date'}${args.slot ? ` (${args.slot})` : ''}`;
+    case 'rebalanceMissedTasks': {
+      const moves = Array.isArray(args.moves) ? args.moves : [];
+      return `Rebalance ${moves.length} missed task${moves.length === 1 ? '' : 's'} to new dates`;
+    }
+    case 'markHabitDone':
+      return `Mark habit "${args.titleMatch ?? args.habitId ?? 'habit'}" done`;
+    case 'removeRechargeDate':
+      return `Remove ${args.date ?? 'date'} from off days`;
     default:
       return `Run action: ${name}`;
   }
@@ -650,24 +733,61 @@ function extractOutputText(data: RawInteractionResponse): string {
   return chunks.join('\n').trim();
 }
 
-function extractCitations(steps: RawStep[] | undefined): AiCitation[] {
+/**
+ * Citations render as links, so only https URLs without embedded
+ * credentials survive — never http/javascript/data. Returns the
+ * normalized href, or null when the value is not a safe citation URL.
+ * Mirrors the server-side extractCitations in server.ts; applied again
+ * client-side because BYOK annotations and stored threads bypass it.
+ */
+export function safeHttpsCitationUrl(value: unknown): string | null {
+  if (typeof value !== 'string' || !value.trim()) return null;
+  let parsed: URL;
+  try {
+    parsed = new URL(value.trim());
+  } catch {
+    return null;
+  }
+  if (parsed.protocol !== 'https:' || parsed.username || parsed.password) return null;
+  return parsed.href;
+}
+
+/** Drop unsafe/duplicate citations from any untrusted source list. */
+export function sanitizeAiCitations(value: unknown): AiCitation[] {
+  if (!Array.isArray(value)) return [];
   const seen = new Set<string>();
   const out: AiCitation[] = [];
+  for (const item of value) {
+    if (!item || typeof item !== 'object') continue;
+    const url = safeHttpsCitationUrl((item as { url?: unknown }).url);
+    if (!url || seen.has(url)) continue;
+    seen.add(url);
+    const title = (item as { title?: unknown }).title;
+    out.push({
+      url,
+      title:
+        typeof title === 'string' && title.trim()
+          ? redactSensitiveText(title).slice(0, 200)
+          : undefined,
+    });
+  }
+  return out;
+}
+
+function extractCitations(steps: RawStep[] | undefined): AiCitation[] {
+  const raw: Array<{ url?: string; title?: string }> = [];
   for (const step of steps ?? []) {
     if (step?.type === 'model_output') {
       for (const block of step.content ?? []) {
         if (block?.type === 'text') {
           for (const ann of block.annotations ?? []) {
-            if (ann?.type === 'url_citation' && ann.url && !seen.has(ann.url)) {
-              seen.add(ann.url);
-              out.push({ url: ann.url, title: ann.title });
-            }
+            if (ann?.type === 'url_citation') raw.push({ url: ann.url, title: ann.title });
           }
         }
       }
     }
   }
-  return out;
+  return sanitizeAiCitations(raw);
 }
 
 function safeJsonParse<T>(text: string | undefined, fallback: T): T {
@@ -830,7 +950,7 @@ export async function sendGeminiHeliumChat(params: {
       'You are Personal Assistant, the built-in AI assistant inside Productive Registry.',
       modeGuidance[params.assistantMode] || modeGuidance.general,
       'Format responses cleanly with short paragraphs, bold labels, or bullet points so they are effortless to scan.',
-      'When the user asks to log a session, add a roadmap chapter/task, add a daily/weekly/monthly goal, record an error/mistake, create a Grill Me flashcard, schedule a test, toggle MVD mode, or update Tech/AI minutes, call the matching tool function.',
+      'When the user asks to log a session, add a scheduled task, rebalance missed tasks, mark a habit done, add or remove an off/recharge day, add a roadmap chapter/task, add a daily/weekly/monthly goal, record an error/mistake, create a Grill Me flashcard, schedule a test, toggle MVD mode, or update Tech/AI minutes, call the matching tool function.',
       params.dryRun
         ? 'Dry-Run Mode is ON: clearly mention that proposed actions are previews.'
         : 'Confirm proposed actions clearly in plain English after calling tools.',
@@ -922,7 +1042,7 @@ export async function sendGeminiHeliumChat(params: {
     reply: (data.reply || '').trim() || 'Done.',
     model: data.model || GEMINI_HELIUM_MODEL,
     proposedActions,
-    sources: Array.isArray(data.sources) ? data.sources : [],
+    sources: sanitizeAiCitations(data.sources),
   };
 }
 
@@ -1201,7 +1321,7 @@ export async function analyzeYouTubeWithGeminiHelium(params: {
     actionPlan: Array.isArray(data.actionPlan) ? data.actionPlan : [],
     notebookNotes: typeof data.notebookNotes === 'string' ? data.notebookNotes : '',
     flashcards: Array.isArray(data.flashcards) ? data.flashcards : [],
-    citations: Array.isArray(data.citations) ? data.citations : [],
+    citations: sanitizeAiCitations(data.citations),
     usedTranscript: Boolean(data.usedTranscript),
   };
 }

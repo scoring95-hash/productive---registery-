@@ -7,3 +7,6 @@ coverage/
 .env*
 !.env.example
 .preview/
+*.jks
+*.keystore
+keystore.properties

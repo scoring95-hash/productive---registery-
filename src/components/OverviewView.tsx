@@ -751,12 +751,19 @@ export function OverviewView() {
           status: remMin > 0 ? `${formatMinutesAsClock(remMin)} left` : 'Ready',
           statusTone: 'neutral' as const,
           actionLabel: 'Start',
-          secondaryAction: () =>
-            updateBlock(selectedDate, b.id, {
-              completed: true,
-              minutesLogged:
-                log.minutesLogged === 0 ? Math.round(b.targetHours * 60) : log.minutesLogged,
-            }),
+          // Honest completion: marking done never invents minutes.
+          // minutesLogged is left untouched; with 0 logged we prompt
+          // for the actual minutes instead of crediting the target.
+          secondaryAction: () => {
+            updateBlock(selectedDate, b.id, { completed: true });
+            if (log.minutesLogged === 0) {
+              showToast(
+                `Marked “${b.title}” complete with 0 minutes logged — add your actual minutes so progress stays honest.`,
+                'info',
+                { label: 'Add minutes', onClick: () => setActiveTab('today') }
+              );
+            }
+          },
           onAction: () => {
             startTimer(b.id);
             setActiveTab('today');
@@ -774,6 +781,7 @@ export function OverviewView() {
     startTimer,
     setActiveTab,
     updateBlock,
+    showToast,
   ]);
 
   // True open count for the Up Next header; remainingRows is capped at 6
@@ -1066,10 +1074,8 @@ export function OverviewView() {
           reading anything else. Targets remain visible inside the bar. */}
       <EasyStartBar />
 
-      {/* Comeback, time-aware assistant brief, rewards, and trust status. */}
-      <MomentumHub />
-
-      {/* Personal Assistant command head */}
+      {/* Personal Assistant command head: central, right after the
+          one-tap start and before progress/metrics. */}
       <HeliumCommandHead
         onOpenAiEngines={() => {
           try {
@@ -1445,6 +1451,10 @@ export function OverviewView() {
           </button>
         </div>
       </section>
+
+      {/* Momentum after Progress/metrics: comeback, time-aware assistant
+          brief, rewards, and trust status. */}
+      <MomentumHub />
 
       {/* One-Click AI Catch-Up Error Alert */}
       {catchUpError && (

@@ -8,7 +8,7 @@ import {
   Play,
   Timer,
 } from 'lucide-react';
-import { useStudy } from '../context/StudyContext';
+import { useStudy, useTimerElapsedSec } from '../context/StudyContext';
 import {
   formatMinutesAsClock,
   formatSecondsTimer,
@@ -18,7 +18,8 @@ import {
 
 /**
  * Full-screen, one-task focus surface. It deliberately owns no timer state:
- * every second shown here comes from StudyContext's persisted timer, and
+ * every second shown here derives from StudyContext's persisted timer
+ * (via the locally-ticking useTimerElapsedSec hook), and
  * finishing uses the existing save-to-block handler.
  */
 export function FocusModeOverlay() {
@@ -28,7 +29,6 @@ export function FocusModeOverlay() {
     setSelectedDate,
     setActiveTab,
     timer,
-    timerElapsedSec,
     startTimer,
     pauseTimer,
     saveTimerToBlock,
@@ -38,8 +38,11 @@ export function FocusModeOverlay() {
     closeFocusMode,
     showToast,
   } = useStudy();
+  // Ticks locally in this overlay only (progress/remaining need it).
+  const timerElapsedSec = useTimerElapsedSec();
   const dialogRef = useRef<HTMLDivElement>(null);
   const minimizeRef = useRef<HTMLButtonElement>(null);
+  const primaryRef = useRef<HTMLButtonElement>(null);
 
   const focus = useMemo(() => {
     const blocks = getExecutionBlocks(state.settings);
@@ -65,7 +68,7 @@ export function FocusModeOverlay() {
     const previousRootOverflow = document.documentElement.style.overflow;
     document.body.style.overflow = 'hidden';
     document.documentElement.style.overflow = 'hidden';
-    minimizeRef.current?.focus({ preventScroll: true });
+    (primaryRef.current ?? minimizeRef.current)?.focus({ preventScroll: true });
 
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
@@ -206,7 +209,6 @@ export function FocusModeOverlay() {
           {focusModeKind === 'two-minute' && (
             <p
               className="mt-3 inline-flex flex-wrap items-center justify-center gap-x-2 gap-y-1 rounded-full border border-[color-mix(in_oklab,var(--hero-card-accent)_45%,transparent)] bg-[color-mix(in_oklab,var(--hero-card-ink)_10%,transparent)] px-4 py-2 text-sm font-semibold tabular-nums"
-              aria-live="polite"
             >
               <Timer className="h-4 w-4 shrink-0" aria-hidden="true" />
               <span>Target 02:00</span>
@@ -219,6 +221,9 @@ export function FocusModeOverlay() {
             </p>
           )}
 
+          {focusModeKind === 'two-minute' && twoMinuteDone && (
+            <span className="sr-only" role="status">Two-minute target reached</span>
+          )}
           {focusModeKind === 'two-minute' && (
             <section
               className="pr-focus-milestone"
@@ -297,6 +302,7 @@ export function FocusModeOverlay() {
           <div className="pr-focus-actions [margin-top:0_!important]">
             {running ? (
               <button
+                ref={primaryRef}
                 type="button"
                 onClick={pauseTimer}
                 className="pr-focus-button pr-focus-button-primary"
@@ -306,6 +312,7 @@ export function FocusModeOverlay() {
               </button>
             ) : (
               <button
+                ref={primaryRef}
                 type="button"
                 onClick={startOrResume}
                 disabled={!block}

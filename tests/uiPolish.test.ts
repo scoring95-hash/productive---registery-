@@ -54,3 +54,62 @@ test('toast auto-dismisses and sits below the top bar', () => {
   assert.match(toast, /bottom: 'auto'/);
   assert.match(toast, /aria-label="Dismiss notification"/);
 });
+
+test('overview order is Easy Start, Assistant head, Progress/metrics, then Momentum', () => {
+  const overview = read('src/components/OverviewView.tsx');
+  const easy = overview.indexOf('<EasyStartBar />');
+  const helium = overview.indexOf('<HeliumCommandHead');
+  const metrics = overview.indexOf('aria-label="Key metrics"');
+  const momentum = overview.indexOf('<MomentumHub />');
+  assert.ok(easy > -1 && helium > easy, 'Assistant head follows Easy Start');
+  assert.ok(metrics > helium, 'Progress/metrics follow the Assistant head');
+  assert.ok(momentum > metrics, 'Momentum follows Progress/metrics');
+  assert.equal(overview.split('<MomentumHub />').length - 1, 1, 'Momentum rendered once');
+});
+
+test('momentum has no duplicate log button and backup card only when due', () => {
+  const momentum = read('src/components/MomentumHub.tsx');
+  assert.doesNotMatch(momentum, /Log in seconds/);
+  assert.doesNotMatch(momentum, /openQuickLog/);
+  assert.match(momentum, /\{backup\.due && \(/);
+  assert.match(momentum, /Protected backup/);
+});
+
+test('easy start replaces the 2-minute tile once all blocks are done', () => {
+  const easy = read('src/components/EasyStartBar.tsx');
+  assert.match(easy, /allBlocksDone && !timer \? \(/);
+  assert.match(easy, /Review mistakes/);
+  assert.match(easy, /setActiveTab\('tests'\)/);
+  assert.match(easy, /Plan tomorrow/);
+  assert.match(easy, /openPersonalAssistant\(/);
+  // The low-energy tile still exists while blocks remain.
+  assert.match(easy, /Just 2 minutes/);
+});
+
+test('completing a block with 0 minutes never auto-credits the target', () => {
+  const today = read('src/components/TodayView.tsx');
+  const overview = read('src/components/OverviewView.tsx');
+  assert.doesNotMatch(today, /Math\.round\(targetMin\)/);
+  assert.doesNotMatch(overview, /log\.minutesLogged === 0 \? Math\.round/);
+  assert.match(today, /completed: !block\.completed,/);
+  assert.match(overview, /updateBlock\(selectedDate, b\.id, \{ completed: true \}\)/);
+  assert.match(today, /0 minutes logged — add your actual minutes/);
+  assert.match(overview, /0 minutes logged — add your actual minutes/);
+});
+
+test('app error boundary handles chunk loads with one guarded auto-reload', () => {
+  const app = read('src/App.tsx');
+  assert.match(app, /class AppErrorBoundary extends React\.Component/);
+  assert.match(app, /ChunkLoadError\|Loading chunk\|dynamically imported module/);
+  assert.match(app, /pr-chunk-reload-attempted/);
+  assert.match(app, /sessionStorage\.getItem\(CHUNK_RELOAD_GUARD_KEY\)/);
+  assert.match(app, /Update available/);
+  assert.match(app, /Something went wrong/);
+  assert.match(app, /window\.location\.reload\(\)/);
+  // Around the views (keyed by tab) and around the root.
+  assert.match(app, /<AppErrorBoundary key=\{activeTab\}>/);
+  assert.ok(
+    app.split('<AppErrorBoundary').length - 1 >= 2,
+    'boundary wraps both views and root'
+  );
+});

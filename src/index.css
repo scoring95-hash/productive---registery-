@@ -1152,9 +1152,6 @@ dialog.pr-dialog::backdrop {
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  .overflow-y-auto,
-  .overflow-x-auto,
-  .overflow-auto,
   .pr-scroll-subtle {
     scroll-behavior: smooth;
   }
@@ -3195,13 +3192,14 @@ body{
    to avoid heavy blur stacks and preserve readability/performance. */
 .pr-panel,.pr-card,.pr-assistant-bar,.pr-empty-state,.pr-theme-widget,.hud-peos-card{
   border:1px solid var(--pr-glass-border);
-  background:linear-gradient(155deg,color-mix(in oklab,var(--bg-surface) 84%,transparent),var(--pr-glass-bg));
-  box-shadow:var(--pr-glass-shadow-soft);
-  backdrop-filter:blur(16px) saturate(1.5);
-  -webkit-backdrop-filter:blur(16px) saturate(1.5);
+  background:linear-gradient(155deg,color-mix(in oklab,var(--bg-surface) 93%,transparent),color-mix(in oklab,var(--bg-surface) 88%,transparent));
+  box-shadow:var(--pr-glass-shadow-soft),inset 0 1px 0 rgba(255,255,255,.35);
+  /* No backdrop-filter on content panels: dozens of blurred panels repaint
+     expensively while scrolling on Android WebView. Real glass blur stays
+     on chrome only (top bar, drawer, dock, sheets, segmented, toast). */
 }
 .pr-panel{border-radius:var(--pr-ios-radius-lg)}
-.pr-card{border-radius:var(--pr-ios-radius-md);background:linear-gradient(155deg,color-mix(in oklab,var(--bg-surface) 72%,transparent),var(--pr-glass-bg-soft));backdrop-filter:blur(10px) saturate(1.35);-webkit-backdrop-filter:blur(10px) saturate(1.35)}
+.pr-card{border-radius:var(--pr-ios-radius-md);background:linear-gradient(155deg,color-mix(in oklab,var(--bg-surface) 90%,transparent),color-mix(in oklab,var(--bg-surface-muted) 86%,transparent))}
 .pr-panel .pr-card,.pr-card .pr-card{backdrop-filter:none;-webkit-backdrop-filter:none}
 .pr-control{
   border:1px solid color-mix(in oklab,var(--border-subtle) 62%,transparent);
@@ -3540,4 +3538,23 @@ dialog.pr-dialog::backdrop,.pr-mobile-drawer-backdrop{background:rgba(8,12,20,.3
 @media (max-width:1023px){
   dialog.pr-dialog>.pr-panel:not(.pr-ios-sheet){padding:1.25rem}
   .pr-command-palette-panel{padding:0!important}
+}
+
+
+/* Windows High Contrast / forced-colors: glass tints disappear, so give
+   surfaces, controls, progress, and selected states system colours. */
+@media (forced-colors: active) {
+  .pr-panel,.pr-card,.pr-assistant-bar,.pr-empty-state,.pr-theme-widget,.hud-peos-card,
+  dialog.pr-dialog > .pr-panel,.pr-ios-sheet{
+    background:Canvas!important;color:CanvasText!important;
+    border:1px solid CanvasText!important;backdrop-filter:none!important;
+    -webkit-backdrop-filter:none!important;box-shadow:none!important;
+  }
+  button,[role="button"]{border:1px solid ButtonText}
+  [aria-pressed="true"],[aria-selected="true"],[aria-current="page"]{
+    background:Highlight!important;color:HighlightText!important;forced-color-adjust:none;
+  }
+  [role="progressbar"]{border:1px solid CanvasText}
+  [role="progressbar"] > span{background:Highlight!important;forced-color-adjust:none}
+  :focus-visible{outline:2px solid Highlight!important;outline-offset:2px}
 }

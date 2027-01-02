@@ -61,8 +61,10 @@ import {
   GEMINI_HELIUM_LABEL,
   getGeminiHeliumStatus,
   getGeminiStatusMeta,
+  sanitizeAiCitations,
   sendGeminiHeliumChat,
 } from '../../utils/geminiHelium';
+import { describeAiActionDetail } from '../../utils/aiActionGuard';
 import { scopeAiContext } from '../../utils/privacy';
 import { getPrivacyPrefs, updatePrivacyPrefs } from '../../utils/privacyCrypto';
 import { SimpleMarkdown } from '../SimpleMarkdown';
@@ -1190,6 +1192,7 @@ export function AiAssistantTab({
               ? PROVIDER_META[message.provider].label
               : 'Personal Assistant';
             const isSpeaking = speakingMsgId === message.id;
+            const safeSources = sanitizeAiCitations(message.sources);
 
             return (
               <article
@@ -1308,14 +1311,14 @@ export function AiAssistantTab({
                   </div>
                 )}
 
-                {message.sources && message.sources.length > 0 && (
+                {safeSources.length > 0 && (
                   <div className="mt-3 border-t border-line/70 pt-3">
                     <p className="flex items-center gap-1.5 text-xs font-semibold text-ink">
                       <Layers className="h-3.5 w-3.5" aria-hidden="true" />
                       Sources
                     </p>
                     <ul className="mt-1.5 space-y-1">
-                      {message.sources.map((source) => (
+                      {safeSources.map((source) => (
                         <li key={source.url}>
                           <a
                             href={source.url}
@@ -1375,13 +1378,23 @@ export function AiAssistantTab({
 
                     {message.actions.map((action) => {
                       const destination = getActionDestination(action.name);
+                      const detail = describeAiActionDetail(
+                        action.name,
+                        action.args,
+                        selectedDate
+                      );
                       return (
                         <div
                           key={action.id}
                           className="pr-control flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 text-sm"
                         >
-                          <span className="min-w-0 flex-1 font-medium text-ink">
-                            {action.summary}
+                          <span className="min-w-0 flex-1">
+                            <span className="block font-medium text-ink">{action.summary}</span>
+                            {detail && (
+                              <span className="mt-0.5 block break-words text-xs text-ink-muted">
+                                Exact change: {detail}
+                              </span>
+                            )}
                           </span>
                           {action.status === 'applied' ? (
                             <button

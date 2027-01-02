@@ -20,6 +20,15 @@ import {
   sendGeminiHeliumChat,
 } from './geminiHelium';
 import { loadLocalCustomNotes } from './notebookEngine';
+import { AiContextFlags, scopeAiContext } from './privacy';
+import { getPrivacyPrefs, PrivacyPrefs } from './privacyCrypto';
+import {
+  AiProviderId,
+  loadOpenJarvisConfig,
+  sendOpenJarvisChat,
+} from './openJarvis';
+import { getWebEdgeSnapshot, streamWebEdgeChat } from './webEdgeAI';
+import { runLocalCoach } from './localCoach';
 
 export interface OffDaySlot {
   date: string;
@@ -509,45 +518,107 @@ function makeRebalanceAction(plan: OffDayRebalancePlan): AiProposedAction {
   };
 }
 
-function buildCompactContext(state: StudyOSState, selectedDate: string, brief: HeliumSituationBrief) {
-  return {
-    today: selectedDate,
-    appName: state.settings.workspace.appName,
-    whereYouAre: brief.whereYouAre,
-    paceStatus: brief.paceStatus,
-    paceScore: brief.paceScore,
-    missedTasks: brief.rebalancePlan.missedTasks.slice(0, 10).map((t) => ({
-      id: t.id,
-      date: t.date,
-      title: t.title,
-      hours: t.hours || 1,
-    })),
-    nextOffDays: brief.rebalancePlan.offDays.map((d) => ({
-      date: d.date,
-      kind: d.kind,
-      freeHrs: d.freeHrs,
-      capacityHrs: d.capacityHrs,
-    })),
-    pendingChapters: state.chapters
-      .filter((c) => c.status !== 'Done')
-      .slice(0, 12)
-      .map((c) => ({ id: c.id, title: c.title, subject: c.subject, status: c.status })),
-    openGoals: (state.goals ?? []).filter((g) => !g.done).slice(0, 10).map((g) => ({ id: g.id, horizon: g.horizon, title: g.title })),
-    upcomingTests: state.tests
-      .filter((t) => t.status === 'Upcoming')
-      .slice(0, 5)
-      .map((t) => ({ title: t.title, scheduledDate: t.scheduledDate })),
-    openErrorCount: brief.openErrors,
-    notesCount: loadLocalCustomNotes().length,
-  };
+export type HeliumEngineRoute =
+  | 'cloud-gemini'
+  | 'browser-edge'
+  | 'openjarvis'
+  | 'local-coach';
+
+/**
+ * Which engine may answer a freeform command. Cloud Gemini is used only
+ * when it is the selected provider and neither Private mode nor Strict
+ * Offline Shield is on. On-device AI may still run under Private/Shield
+ * (nothing leaves the device); a LAN server may not. Everything else
+ * falls back to the deterministic Local Coach — never to cloud.
+ */
+export function resolveHeliumEngineRoute(params: {
+  provider: AiProviderId;
+  privacy: Pick<PrivacyPrefs, 'mode' | 'strictOffline'>;
+  cloudReady: boolean;
+  edgeReady: boolean;
+}): HeliumEngineRoute {
+  const networkBlocked = params.privacy.strictOffline || params.privacy.mode === 'private';
+  if (params.provider === 'browser-edge') {
+    return params.edgeReady ? 'browser-edge' : 'local-coach';
+  }
+  if (networkBlocked) return 'local-coach';
+  if (params.provider === 'gemini') {
+    return params.cloudReady ? 'cloud-gemini' : 'local-coach';
+  }
+  if (params.provider === 'openjarvis') return 'openjarvis';
+  return 'local-coach';
+}
+
+/**
+ * Compact context for an AI engine, scoped by the user's aiContextFlags:
+ * roadmap titles, mistake summaries, saved-video titles, and notes are
+ * present only when their category is enabled (see scopeAiContext).
+ * Core today/goal/test/task summaries always remain for planning.
+ */
+export function buildHeliumAiContext(
+  state: StudyOSState,
+  selectedDate: string,
+  brief: HeliumSituationBrief,
+  flags: AiContextFlags
+): Record<string, unknown> {
+  const localNotes = flags.notes ? loadLocalCustomNotes() : [];
+  return scopeAiContext(
+    {
+      today: selectedDate,
+      appName: state.settings.workspace.appName,
+      // brief.whereYouAre embeds roadmap counts; keep it out when the
+      // roadmap category is off.
+      whereYouAre: flags.roadmap
+        ? brief.whereYouAre
+        : `${brief.todayHoursDone}h/${brief.todayHoursTarget}h today · ${brief.weekHoursDone}h/${brief.weekHoursTarget}h this week · ${brief.goalsDone}/${brief.goalsTotal} goals · ${brief.streak}-day streak.`,
+      paceStatus: brief.paceStatus,
+      paceScore: brief.paceScore,
+      missedTasks: brief.rebalancePlan.missedTasks.slice(0, 10).map((t) => ({
+        id: t.id,
+        date: t.date,
+        title: t.title,
+        hours: t.hours || 1,
+      })),
+      nextOffDays: brief.rebalancePlan.offDays.map((d) => ({
+        date: d.date,
+        kind: d.kind,
+        freeHrs: d.freeHrs,
+        capacityHrs: d.capacityHrs,
+      })),
+      pendingChapters: state.chapters
+        .filter((c) => c.status !== 'Done')
+        .slice(0, 12)
+        .map((c) => ({ id: c.id, title: c.title, subject: c.subject, status: c.status })),
+      openGoals: (state.goals ?? [])
+        .filter((g) => !g.done)
+        .slice(0, 10)
+        .map((g) => ({ id: g.id, horizon: g.horizon, title: g.title })),
+      upcomingTests: state.tests
+        .filter((t) => t.status === 'Upcoming')
+        .slice(0, 5)
+        .map((t) => ({ title: t.title, scheduledDate: t.scheduledDate })),
+      openErrors: state.errorLog
+        .filter((e) => e.status === 'Revisit')
+        .slice(0, 6)
+        .map((e) => ({ subject: e.subject, chapter: e.chapter, summary: e.summary })),
+      videos: (state.youtubeSources ?? [])
+        .slice(0, 6)
+        .map((v) => ({ title: v.title, subject: v.subject, watched: v.watched })),
+    },
+    flags,
+    localNotes.map((n) => ({ t: n.title, s: n.subject, c: n.content }))
+  );
 }
 
 /**
  * Unified Helium Executive Brain:
  * - Always executes real app math, situation checks, and off-day rebalancing instantly
  *   with zero setup required.
- * - Automatically escalates open-ended reasoning & natural commands to Personal Assistant
- *   (`gemini-helium`) whenever server or personal BYOK key is ready.
+ * - Escalates open-ended reasoning only to the engine the user selected:
+ *   cloud Personal Assistant (`gemini-helium`, server or personal BYOK)
+ *   solely when provider=gemini and Private/Shield is off; on-device or
+ *   local-server engines through their existing routes; otherwise the
+ *   deterministic Local Coach. Context is scoped by aiContextFlags.
  */
 export async function runHeliumCommand(params: {
   prompt: string;
@@ -562,6 +633,9 @@ export async function runHeliumCommand(params: {
   const brief = buildHeliumSituationBrief(state, selectedDate);
   const geminiStatus = getGeminiHeliumStatus();
   const cloudReady = geminiStatus === 'server-ready' || geminiStatus === 'byok-ready';
+  const privacy = getPrivacyPrefs();
+  const providerConfig = loadOpenJarvisConfig();
+  const networkBlocked = privacy.strictOffline || privacy.mode === 'private';
 
   const actions: AiProposedAction[] = [];
 
@@ -897,14 +971,26 @@ export async function runHeliumCommand(params: {
     };
   }
 
-  // 5. CLOUD GEMINI HELIUM (`gemini-helium`) for rich freeform commands & multi-step planning
-  if (cloudReady) {
+  // 5. FREEFORM COMMANDS go only to the selected engine (see
+  // resolveHeliumEngineRoute). Non-Gemini providers and Private/Shield
+  // never trigger a cloud fetch.
+  const route = resolveHeliumEngineRoute({
+    provider: providerConfig.provider,
+    privacy,
+    cloudReady,
+    edgeReady: getWebEdgeSnapshot().status === 'ready',
+  });
+  const scopedContext = () =>
+    buildHeliumAiContext(state, selectedDate, brief, privacy.aiContextFlags);
+  const rebalancePlan =
+    brief.rebalancePlan.missedTasks.length > 0 ? brief.rebalancePlan : undefined;
+
+  if (route === 'cloud-gemini') {
     try {
-      const ctx = buildCompactContext(state, selectedDate, brief);
       const gemRes = await sendGeminiHeliumChat({
         message: trimmed,
         history: [],
-        workspaceContext: ctx as unknown as Record<string, unknown>,
+        workspaceContext: scopedContext(),
         assistantMode: 'coach',
         dryRun: false,
         signal,
@@ -913,14 +999,82 @@ export async function runHeliumCommand(params: {
         mode: 'chat',
         reply: gemRes.reply,
         brief,
-        rebalancePlan: brief.rebalancePlan.missedTasks.length > 0 ? brief.rebalancePlan : undefined,
+        rebalancePlan,
         actions: gemRes.proposedActions,
         engineLabel: `${GEMINI_HELIUM_LABEL} · Live`,
         usedCloud: true,
       };
     } catch {
-      // Graceful fallback to built-in Helium brain
+      // Graceful fallback to built-in Helium brain below
     }
+  } else if (route === 'browser-edge') {
+    try {
+      const edgeRes = await streamWebEdgeChat({
+        systemPrompt: [
+          `You are the Personal Assistant running privately on-device inside ${state.settings.workspace.appName}.`,
+          'Be calm, concise, and practical. You cannot change the workspace; suggest next steps in plain language.',
+          `Context JSON: ${JSON.stringify(scopedContext()).slice(0, 2200)}`,
+        ].join('\n\n'),
+        history: [],
+        prompt: trimmed,
+        signal,
+      });
+      return {
+        mode: 'chat',
+        reply: edgeRes.reply,
+        brief,
+        rebalancePlan,
+        actions: [],
+        engineLabel: `${edgeRes.modelUsed} · On-device`,
+        usedCloud: false,
+      };
+    } catch {
+      // Graceful fallback to built-in Helium brain below
+    }
+  } else if (route === 'openjarvis') {
+    try {
+      const ojRes = await sendOpenJarvisChat({
+        baseUrl: providerConfig.baseUrl,
+        model: providerConfig.model,
+        systemPrompt: [
+          `You are the Personal Assistant connected to a local server inside ${state.settings.workspace.appName}.`,
+          'Be calm, structured, and practical. You cannot change the workspace; suggest next steps in plain language.',
+          `Attached context JSON: ${JSON.stringify(scopedContext()).slice(0, 8000)}`,
+        ].join('\n\n'),
+        messages: [{ role: 'user', content: trimmed }],
+        signal,
+      });
+      return {
+        mode: 'chat',
+        reply: ojRes.reply,
+        brief,
+        rebalancePlan,
+        actions: [],
+        engineLabel: `${ojRes.modelUsed} · Local Server`,
+        usedCloud: false,
+      };
+    } catch {
+      // Graceful fallback to built-in Helium brain below
+    }
+  } else if (providerConfig.provider === 'local-coach' || networkBlocked) {
+    // Explicit Local Coach, or Private/Shield with a network engine
+    // selected: answer deterministically on this device.
+    const localRes = runLocalCoach({
+      prompt: trimmed,
+      mode: 'general',
+      state,
+      selectedDate,
+      localNotes: privacy.aiContextFlags.notes ? loadLocalCustomNotes() : [],
+    });
+    return {
+      mode: 'chat',
+      reply: localRes.reply,
+      brief,
+      rebalancePlan,
+      actions: localRes.actions,
+      engineLabel: 'Local Coach · On-device',
+      usedCloud: false,
+    };
   }
 
   // 6. Smart deterministic fallback (always useful — never a dead end!)
@@ -933,11 +1087,11 @@ export async function runHeliumCommand(params: {
   return {
     mode: 'autopilot',
     reply: [
-      `I read your full workspace to help with **"${trimmed}"**:`,
+      `I checked your workspace summary to help with **"${trimmed}"**:`,
       `- **Where you are:** ${brief.whereYouAre}`,
       `- **Pace:** **${brief.paceLabel}** (${brief.paceScore}/100) — ${brief.paceReason}`,
       `- **Next move:** ${brief.nextMoves[0]?.label || 'Pick your top priority'} (${brief.nextMoves[0]?.detail || 'ready'}).`,
-      !cloudReady
+      providerConfig.provider === 'gemini' && !networkBlocked && geminiStatus === 'needs-key'
         ? `_Tip: Add a free Gemini API key in **Assistant → Engines** to unlock open-ended Personal Assistant conversations on top of the built-in brain._`
         : '',
     ]

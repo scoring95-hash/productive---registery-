@@ -1,8 +1,10 @@
 import crypto from 'node:crypto';
 import express from 'express';
 import {
+  normalizeOrigin,
   parseAllowedOrigins,
   rateLimitMiddleware,
+  redactSensitiveText,
   resolvePublicBaseUrl,
 } from './security.mjs';
 import {
@@ -15,7 +17,9 @@ import {
 const TRUST_PROXY = process.env.TRUST_PROXY === '1' || process.env.TRUST_PROXY === 'true';
 const MCP_ALLOWED_ORIGINS = parseAllowedOrigins(process.env.MCP_ALLOWED_ORIGINS);
 const MAX_BATCH = 10;
-const MAX_TOOL_ARGS_BYTES = 1500000;
+// Per-tool-call argument cap (256 KiB of JSON), independent of the
+// 1mb HTTP body parser below.
+const MAX_TOOL_ARGS_BYTES = 256 * 1024;
 const SNAPSHOT_ANALYSIS_ENABLED = process.env.MCP_ENABLE_SNAPSHOT_ANALYSIS === '1';
 
 export const MCP_SERVER_INFO = {
@@ -161,12 +165,7 @@ function containsSecretField(value, depth = 0, seen = { nodes: 0 }) {
 }
 
 function redactText(value) {
-  return String(value ?? '')
-    .replace(/AIza[0-9A-Za-z_-]{10,}/g, '[redacted API key]')
-    .replace(/\b(?:sk|rk|pk)-[A-Za-z0-9_-]{12,}\b/g, '[redacted API key]')
-    .replace(/\bBearer\s+[A-Za-z0-9._~+/=-]{8,}/gi, 'Bearer [redacted]')
-    .replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi, '[redacted email]')
-    .slice(0, 500);
+  return redactSensitiveText(value).slice(0, 500);
 }
 
 function clampNum(val, fallback, min, max) {
@@ -657,13 +656,17 @@ function errTool(message) {
   };
 }
 
-function executeTool(name, rawArgs = {}, publicBaseUrl = DEFAULT_PUBLIC_URL) {
+function toolArgsTooLarge(rawArgs) {
   try {
-    if (JSON.stringify(rawArgs).length > MAX_TOOL_ARGS_BYTES) {
-      return errTool('Tool arguments are too large.');
-    }
+    return Buffer.byteLength(JSON.stringify(rawArgs ?? {}), 'utf8') > MAX_TOOL_ARGS_BYTES;
   } catch {
-    return errTool('Tool arguments must be JSON-serializable.');
+    return true;
+  }
+}
+
+function executeTool(name, rawArgs = {}, publicBaseUrl = DEFAULT_PUBLIC_URL) {
+  if (toolArgsTooLarge(rawArgs)) {
+    return errTool('Tool arguments are too large (256 KiB limit).');
   }
   const args = rawArgs && typeof rawArgs === 'object' ? rawArgs : {};
 
@@ -1130,6 +1133,9 @@ function handleSingleMessage(msg, reqHeaders, publicBaseUrl) {
       return { isNotification: false, body: { jsonrpc: '2.0', id, result: { prompts: PROMPTS } } };
 
     case 'prompts/get': {
+      if (toolArgsTooLarge(params?.arguments)) {
+        return { isNotification: false, body: jsonRpcError(id, -32602, 'Prompt arguments are too large (256 KiB limit).') };
+      }
       const promptName = params?.name;
       if (typeof promptName !== 'string' || !promptName) {
         return { isNotification: false, body: jsonRpcError(id, -32602, 'Missing required parameter: name') };
@@ -1154,16 +1160,20 @@ function getPublicBaseUrl(req) {
   });
 }
 
+/**
+ * MCP CORS: exact-origin echo only for MCP_ALLOWED_ORIGINS, never `*`.
+ * Non-browser MCP clients send no Origin and are unaffected; browser
+ * clients must be allowlisted explicitly. Returns whether the Origin
+ * (if any) is allowed, so preflights can reject the rest.
+ */
 function setCorsHeaders(req, res) {
+  if (typeof res.vary === 'function') res.vary('Origin');
+  else res.setHeader('Vary', 'Origin');
   const origin = req?.get?.('origin');
-  if (MCP_ALLOWED_ORIGINS.length > 0) {
-    res.setHeader('Vary', 'Origin');
-    if (origin && MCP_ALLOWED_ORIGINS.includes(origin)) {
-      res.setHeader('Access-Control-Allow-Origin', origin);
-    }
-  } else {
-    // Read-only, credential-free tools; set MCP_ALLOWED_ORIGINS to restrict.
-    res.setHeader('Access-Control-Allow-Origin', '*');
+  const normalized = origin ? normalizeOrigin(origin) : null;
+  const allowed = !origin || (normalized !== null && MCP_ALLOWED_ORIGINS.includes(normalized));
+  if (origin && allowed && normalized) {
+    res.setHeader('Access-Control-Allow-Origin', normalized);
   }
   res.setHeader('Access-Control-Allow-Methods', 'GET, POST, DELETE, OPTIONS');
   res.setHeader(
@@ -1171,22 +1181,32 @@ function setCorsHeaders(req, res) {
     'Content-Type, Accept, Mcp-Session-Id, MCP-Protocol-Version'
   );
   res.setHeader('Access-Control-Expose-Headers', 'Mcp-Session-Id, MCP-Protocol-Version');
+  return allowed;
 }
 
 export function mountMcpRoutes(app) {
+  // MCP mounts its own stricter parser; server.ts exempts /mcp from the
+  // global 2mb parser so this 1mb cap is the one that applies.
   const jsonParser = express.json({ limit: '1mb' });
-
-  app.options('/mcp', (req, res) => {
-    setCorsHeaders(req, res);
-    res.status(204).end();
+  // Light shared limit for discovery/info GETs; POST has its own
+  // batch-aware limiter below.
+  const discoveryLimit = rateLimitMiddleware({
+    windowMs: 60000,
+    max: 120,
+    trustProxy: TRUST_PROXY,
   });
-
-  app.options('/.well-known/mcp.json', (req, res) => {
-    setCorsHeaders(req, res);
+  const preflight = (req, res) => {
+    if (!setCorsHeaders(req, res)) {
+      res.status(403).json({ error: 'Cross-origin requests are not allowed.' });
+      return;
+    }
     res.status(204).end();
-  });
+  };
 
-  app.get('/.well-known/mcp.json', (req, res) => {
+  app.options('/mcp', preflight);
+  app.options('/.well-known/mcp.json', preflight);
+
+  app.get('/.well-known/mcp.json', discoveryLimit, (req, res) => {
     setCorsHeaders(req, res);
     const base = getPublicBaseUrl(req);
     res.setHeader('Cache-Control', 'public, max-age=300');
@@ -1209,7 +1229,7 @@ export function mountMcpRoutes(app) {
     });
   });
 
-  app.get('/mcp', (req, res) => {
+  app.get('/mcp', discoveryLimit, (req, res) => {
     setCorsHeaders(req, res);
     const accept = String(req.get('accept') || '').toLowerCase();
     // MCP Streamable HTTP spec: return 405 when a client asks for standalone SSE streams not offered
@@ -1241,14 +1261,25 @@ export function mountMcpRoutes(app) {
     });
   });
 
-  app.delete('/mcp', (req, res) => {
+  app.delete('/mcp', discoveryLimit, (req, res) => {
     setCorsHeaders(req, res);
     res.status(204).end();
   });
 
+  // A JSON-RPC batch charges the rate limiter per message, so one
+  // request cannot smuggle MAX_BATCH calls past the per-minute cap.
+  // Parsing (size-capped above) runs first so the batch length is known.
+  const mcpRateLimit = rateLimitMiddleware({
+    windowMs: 60000,
+    max: 60,
+    trustProxy: TRUST_PROXY,
+    cost: (req) =>
+      Array.isArray(req.body) ? Math.min(Math.max(req.body.length, 1), MAX_BATCH) : 1,
+    message: 'Too many MCP requests. Please wait a moment and try again.',
+  });
+
   app.post(
     '/mcp',
-    rateLimitMiddleware({ windowMs: 60000, max: 60, trustProxy: TRUST_PROXY }),
     (req, res, next) => {
       setCorsHeaders(req, res);
       if (req.body && typeof req.body === 'object') {
@@ -1257,12 +1288,17 @@ export function mountMcpRoutes(app) {
       }
       jsonParser(req, res, (err) => {
         if (err) {
+          if (err.type === 'entity.too.large' || err.status === 413) {
+            res.status(413).json(jsonRpcError(null, -32600, 'Request body is too large.'));
+            return;
+          }
           res.status(400).json(jsonRpcError(null, -32700, 'Parse error: invalid JSON body.'));
           return;
         }
         next();
       });
     },
+    mcpRateLimit,
     (req, res) => {
       const base = getPublicBaseUrl(req);
       const body = req.body;
@@ -1303,4 +1339,10 @@ export function mountMcpRoutes(app) {
       res.status(200).json(out.body);
     }
   );
+
+  app.all('/mcp', (req, res) => {
+    setCorsHeaders(req, res);
+    res.setHeader('Allow', 'GET, POST, DELETE, OPTIONS');
+    res.status(405).json({ error: 'Method not allowed.' });
+  });
 }
