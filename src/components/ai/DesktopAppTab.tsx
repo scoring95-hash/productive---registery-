@@ -209,8 +209,8 @@ export function DesktopAppTab({
       actualStorageMode === 'persistent'
         ? 'Gemini API key saved encrypted in your workspace vault.'
         : keyStorageMode === 'persistent'
-          ? 'Gemini API key kept for this browser session only. Enable the workspace lock to save it encrypted on this device.'
-          : 'Gemini API key kept for this browser session only.',
+          ? 'Gemini API key kept in page memory only (lost on reload). Enable the workspace lock to save it encrypted on this device.'
+          : 'Gemini API key kept in page memory only (lost on reload).',
       actualStorageMode === 'session' && keyStorageMode === 'persistent'
         ? 'warning'
         : 'success'
@@ -223,7 +223,7 @@ export function DesktopAppTab({
     setSavedKeyExists(false);
     setHeliumTestResult(null);
     void checkGeminiHeliumHealth(true);
-    showToast('Removed your saved Gemini API key from this browser.', 'info');
+    showToast('Removed your Gemini API key from memory and this browser.', 'info');
   };
 
   const handleTestGeminiHelium = async () => {
@@ -505,7 +505,7 @@ export function DesktopAppTab({
             <label className="block space-y-1 text-xs text-ink-secondary">
               <span className="inline-flex items-center gap-1.5 font-medium text-ink">
                 <KeyRound className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
-                <span>Personal Gemini API Key (optional · stored locally only)</span>
+                <span>Personal Gemini API Key (optional · memory or encrypted vault only)</span>
               </span>
               <div className="flex flex-col gap-2 sm:flex-row">
                 <div className="relative flex-1">
@@ -519,7 +519,7 @@ export function DesktopAppTab({
                     onChange={(e) => setKeyInput(e.target.value)}
                     placeholder={
                       savedKeyExists
-                        ? 'Saved key hidden — paste a new key to replace it'
+                        ? 'Current key hidden — paste a new key to replace it'
                         : 'Paste your AIza… key from Google AI Studio'
                     }
                     aria-label="Personal Gemini API key"
@@ -582,8 +582,9 @@ export function DesktopAppTab({
                   className="mt-0.5 accent-primary"
                 />
                 <span>
-                  <strong className="text-ink">This session only</strong> — removed when
-                  the tab closes. Recommended when workspace lock is off.
+                  <strong className="text-ink">This page session only</strong> — kept in
+                  memory only and lost on reload or when the tab closes. Recommended
+                  when workspace lock is off.
                 </span>
               </label>
               <label
@@ -603,7 +604,7 @@ export function DesktopAppTab({
                   <strong className="text-ink">Save encrypted on this device</strong> —{' '}
                   {keyStorageEncrypted
                     ? 'AES-256-GCM encrypted in your workspace vault.'
-                    : 'requires the workspace lock. Without it, your key stays session-only and is never saved as plaintext. Enable the lock in Customize → Privacy first.'}
+                    : 'requires the workspace lock. Without it, your key stays in page memory only and is never written to browser storage. Enable the lock in Customize → Privacy first.'}
                 </span>
               </label>
             </fieldset>

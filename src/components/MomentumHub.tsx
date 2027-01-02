@@ -235,7 +235,7 @@ export function MomentumHub() {
                 <p className={`mt-1 text-xs leading-relaxed ${backup.due ? 'font-medium text-alert' : 'text-ink-muted'}`}>
                   {backup.message}
                   {keyMode
-                    ? ` API key is kept ${keyMode === 'persistent' ? 'in the encrypted browser vault' : 'for this browser session only'}.`
+                    ? ` API key is kept ${keyMode === 'persistent' ? 'in the encrypted browser vault' : 'in current page memory only (lost on reload)'}.`
                     : ' No browser API key is saved.'}
                 </p>
               </div>

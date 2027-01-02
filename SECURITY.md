@@ -70,11 +70,13 @@ audit trails with their source.
 
 ## API-key handling
 
-- **Your browser key (BYOK):** **session-only by default** (removed when
-  the tab closes). Persistent storage is available only as AES-256-GCM
-  ciphertext inside the workspace passcode vault; without the lock, saving
-  falls back to session-only and the key is **never written as plaintext
-  localStorage**. Removing the passcode moves the key to session storage.
+- **Your browser key (BYOK):** **session-only by default** — kept in
+  current page memory only and lost on reload or when the tab closes.
+  Persistent storage is available only as AES-256-GCM ciphertext inside the
+  workspace passcode vault; without the lock, saving falls back to memory
+  only and the key is **never written to sessionStorage or localStorage**.
+  Legacy web-storage copies are migrated to memory or the encrypted vault
+  and removed. Removing the passcode moves the key to page memory only.
   A saved key is not prefilled into the settings form, can be deleted in
   Privacy or Engines, is never included in backups/exports, and is sent
   only to `generativelanguage.googleapis.com`.

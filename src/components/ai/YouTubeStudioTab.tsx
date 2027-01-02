@@ -36,7 +36,6 @@ import {
 } from '../../utils/youtube';
 import { SimpleMarkdown } from '../SimpleMarkdown';
 import { isStrictOfflineEnabled, safeExternalUrl } from '../../utils/privacyCrypto';
-import { redactSensitiveText, stripSecretFields } from '../../utils/privacy';
 import {
   analyzeYouTubeWithGeminiHelium,
   GEMINI_HELIUM_LABEL,
@@ -61,7 +60,7 @@ interface YouTubeDraft {
   citations: AiCitation[];
 }
 
-const YT_SESSION_KEY = 'pr_yt_session_draft_v1';
+const YT_LEGACY_SESSION_KEY = 'pr_yt_session_draft_v1';
 
 interface SavedYtSession {
   ytUrl: string;
@@ -77,56 +76,17 @@ interface SavedYtSession {
   ytDraft: YouTubeDraft | null;
 }
 
-function sanitizeYtSessionForStorage(session: SavedYtSession): SavedYtSession {
-  const clean = (value: string) => redactSensitiveText(value ?? '');
-  const draft = session.ytDraft
-    ? stripSecretFields({
-        videoId: clean(session.ytDraft.videoId),
-        ...(session.ytDraft.playlistId ? { playlistId: clean(session.ytDraft.playlistId) } : {}),
-        url: clean(session.ytDraft.url),
-        title: clean(session.ytDraft.title),
-        author: clean(session.ytDraft.author),
-        thumbnailUrl: clean(session.ytDraft.thumbnailUrl),
-        summary: clean(session.ytDraft.summary),
-        keyConcepts: session.ytDraft.keyConcepts.map(clean),
-        actionPlan: session.ytDraft.actionPlan.map(clean),
-        notebookNotes: clean(session.ytDraft.notebookNotes),
-        flashcards: session.ytDraft.flashcards.map((card) => ({
-          question: clean(card.question),
-          answer: clean(card.answer),
-          ...(card.formulaCue ? { formulaCue: clean(card.formulaCue) } : {}),
-          ...(card.level ? { level: clean(card.level) } : {}),
-        })),
-        citations: session.ytDraft.citations.map((citation) => ({
-          url: clean(citation.url),
-          ...(citation.title ? { title: clean(citation.title) } : {}),
-        })),
-      })
-    : null;
-  return stripSecretFields({
-    ytUrl: clean(session.ytUrl),
-    ytSubject: clean(session.ytSubject),
-    ytChapter: clean(session.ytChapter),
-    ytTitleEdit: clean(session.ytTitleEdit),
-    ytTranscript: clean(session.ytTranscript),
-    playerStartSec: session.playerStartSec,
-    watchSec: session.watchSec,
-    splitMode: session.splitMode,
-    useStandardPlayer: session.useStandardPlayer,
-    activeLibraryId: session.activeLibraryId ? clean(session.activeLibraryId) : null,
-    ytDraft: draft,
-  });
-}
+// Drafts/transcripts stay in module memory for this SPA page session only.
+// They are never written to sessionStorage/localStorage and are lost on reload.
+let ytSessionMemoryCache: SavedYtSession | null = null;
 
 function loadYtSession(): Partial<SavedYtSession> | null {
   try {
-    const raw = window.sessionStorage.getItem(YT_SESSION_KEY);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw);
-    return parsed && typeof parsed === 'object' ? (parsed as Partial<SavedYtSession>) : null;
+    window.sessionStorage.removeItem(YT_LEGACY_SESSION_KEY);
   } catch {
-    return null;
+    // Ignore restricted storage
   }
+  return ytSessionMemoryCache;
 }
 
 export function YouTubeStudioTab({
@@ -206,29 +166,21 @@ export function YouTubeStudioTab({
   const [ytDraft, setYtDraft] = useState<YouTubeDraft | null>(() => initialSession?.ytDraft || null);
   const [ytAnalyzing, setYtAnalyzing] = useState(false);
 
-  // Persist active draft across AI sub-tabs (Notes / Assistant / YouTube)
+  // Keep the active draft across AI sub-tabs in memory only (lost on reload).
   useEffect(() => {
-    try {
-      const payload: SavedYtSession = {
-        ytUrl,
-        ytSubject,
-        ytChapter,
-        ytTitleEdit,
-        ytTranscript,
-        playerStartSec,
-        watchSec,
-        splitMode,
-        useStandardPlayer,
-        activeLibraryId,
-        ytDraft,
-      };
-      window.sessionStorage.setItem(
-        YT_SESSION_KEY,
-        JSON.stringify(sanitizeYtSessionForStorage(payload))
-      );
-    } catch {
-      // Ignore restricted sessionStorage
-    }
+    ytSessionMemoryCache = {
+      ytUrl,
+      ytSubject,
+      ytChapter,
+      ytTitleEdit,
+      ytTranscript,
+      playerStartSec,
+      watchSec,
+      splitMode,
+      useStandardPlayer,
+      activeLibraryId,
+      ytDraft,
+    };
   }, [
     ytUrl,
     ytSubject,

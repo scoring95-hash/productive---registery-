@@ -1,7 +1,10 @@
 import { AiActionName, AiCitation, AiProposedAction } from '../types/study';
 import {
+  clearMemoryOnlyGeminiKey,
+  hasMemoryOnlyGeminiKey,
   isStrictOfflineEnabled,
   isVaultEncryptionEnabled,
+  setMemoryOnlyGeminiKey,
   vaultGetItem,
   vaultRemoveItem,
   vaultSetItem,
@@ -11,7 +14,6 @@ import { redactSensitiveText, sanitizeForAi } from './privacy';
 export const GEMINI_HELIUM_MODEL = 'gemini-helium';
 export const GEMINI_HELIUM_LABEL = 'Personal Assistant';
 export const GEMINI_KEY_STORAGE_KEY = 'productive_registry_gemini_key_v1';
-const GEMINI_KEY_SESSION_KEY = 'productive_registry_gemini_key_session_v1';
 
 export type GeminiKeyStorageMode = 'session' | 'persistent';
 
@@ -21,16 +23,13 @@ export function isGeminiKeyStorageEncrypted(): boolean {
 }
 
 export function getGeminiKeyStorageMode(): GeminiKeyStorageMode | null {
-  try {
-    if (window.sessionStorage.getItem(GEMINI_KEY_SESSION_KEY)) return 'session';
-  } catch {
-    // Ignore restricted storage
+  if (isVaultEncryptionEnabled()) {
+    const key = vaultGetItem(GEMINI_KEY_STORAGE_KEY);
+    if (!key) return null;
+    return hasMemoryOnlyGeminiKey() ? 'session' : 'persistent';
   }
-  if (!isVaultEncryptionEnabled()) {
-    // Reading migrates any legacy plaintext key to session storage.
-    return vaultGetItem(GEMINI_KEY_STORAGE_KEY) ? 'session' : null;
-  }
-  return vaultGetItem(GEMINI_KEY_STORAGE_KEY) ? 'persistent' : null;
+  // Reading migrates any legacy web-storage key into page memory.
+  return vaultGetItem(GEMINI_KEY_STORAGE_KEY) ? 'session' : null;
 }
 const GEMINI_INTERACTIONS_URL = 'https://generativelanguage.googleapis.com/v1/interactions';
 
@@ -387,12 +386,6 @@ function notifyGeminiStatus(): void {
 
 export function loadGeminiApiKey(): string {
   try {
-    const sessionKey = window.sessionStorage.getItem(GEMINI_KEY_SESSION_KEY);
-    if (sessionKey?.trim()) return sessionKey.trim();
-  } catch {
-    // Ignore restricted storage
-  }
-  try {
     return (vaultGetItem(GEMINI_KEY_STORAGE_KEY) || '').trim();
   } catch {
     return '';
@@ -412,32 +405,18 @@ export function saveGeminiApiKey(
     clearGeminiApiKey();
     return null;
   }
-  // Persistent storage is encrypted-vault-only. Without the workspace lock,
-  // a request to save on this device falls back to session-only storage;
-  // the API key is never written as plaintext localStorage.
-  const actualMode: GeminiKeyStorageMode =
+  // Persistent storage is encrypted-vault-only. Session mode is current page
+  // memory only (lost on reload); the key is never written to web storage.
+  let actualMode: GeminiKeyStorageMode =
     mode === 'persistent' && isVaultEncryptionEnabled() ? 'persistent' : 'session';
   if (actualMode === 'session') {
-    try {
-      window.sessionStorage.setItem(GEMINI_KEY_SESSION_KEY, clean);
-    } catch {
-      // Ignore restricted storage
-    }
-    vaultRemoveItem(GEMINI_KEY_STORAGE_KEY);
-    // vaultRemoveItem also clears the session copy for this key, so restore
-    // the session value after removing any persistent/legacy copy.
-    try {
-      window.sessionStorage.setItem(GEMINI_KEY_SESSION_KEY, clean);
-    } catch {
-      // Ignore restricted storage
-    }
+    setMemoryOnlyGeminiKey(clean);
   } else {
-    try {
-      window.sessionStorage.removeItem(GEMINI_KEY_SESSION_KEY);
-    } catch {
-      // Ignore restricted storage
+    const saved = vaultSetItem(GEMINI_KEY_STORAGE_KEY, clean);
+    if (!saved.ok) {
+      setMemoryOnlyGeminiKey(clean);
+      actualMode = 'session';
     }
-    vaultSetItem(GEMINI_KEY_STORAGE_KEY, clean);
   }
   if (typeof window !== 'undefined') {
     window.dispatchEvent(new Event('pr-gemini-config-updated'));
@@ -447,11 +426,7 @@ export function saveGeminiApiKey(
 }
 
 export function clearGeminiApiKey(): void {
-  try {
-    window.sessionStorage.removeItem(GEMINI_KEY_SESSION_KEY);
-  } catch {
-    // Ignore restricted storage
-  }
+  clearMemoryOnlyGeminiKey();
   vaultRemoveItem(GEMINI_KEY_STORAGE_KEY);
   if (typeof window !== 'undefined') {
     window.dispatchEvent(new Event('pr-gemini-config-updated'));

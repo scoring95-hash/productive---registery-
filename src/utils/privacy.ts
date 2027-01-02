@@ -248,10 +248,10 @@ export function buildPrivacyChecklist(input: {
         input.keyMode === null
           ? 'No browser API key is saved. Backups never include API keys.'
           : input.keyMode === 'session'
-            ? 'Kept for this browser session only and never included in backups.'
+            ? 'Kept in current page memory only (lost on reload) and never included in backups.'
             : input.vaultEncrypted
               ? 'Saved in the encrypted browser vault and never included in backups.'
-              : 'Persistent saving requires the encrypted vault; without the passcode lock the key stays session-only.',
+              : 'Persistent saving requires the encrypted vault; without the passcode lock the key stays in page memory only.',
     },
     {
       id: 'backup',

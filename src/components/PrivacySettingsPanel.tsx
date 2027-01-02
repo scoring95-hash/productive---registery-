@@ -971,10 +971,10 @@ export function PrivacySettingsPanel({ onLockNow }: PrivacySettingsPanelProps) {
                 {keyMode
                   ? ` Your API key is kept ${
                       keyMode === 'session'
-                        ? 'for this browser session only'
+                        ? 'in current page memory only (lost on reload)'
                         : vaultEncrypted
                           ? 'in the encrypted browser vault'
-                          : 'for this browser session only (persistent saving requires the encrypted vault)'
+                          : 'in current page memory only (lost on reload) (persistent saving requires the encrypted vault)'
                     } and is never included in backups.`
                   : ' No browser API key is saved, and backups never include API keys.'}
               </p>

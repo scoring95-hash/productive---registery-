@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { createDefaultState, STATE_VERSION } from '../src/data/defaults';
 import {
@@ -603,4 +604,28 @@ test('privacy retention and checklist are explicit and accurate', () => {
     checklist.find((item) => item.id === 'linked-ai')?.detail ?? '',
     /Private by default/
   );
+  const sessionChecklist = buildPrivacyChecklist({
+    vaultEncrypted: false,
+    strictOffline: false,
+    keyMode: 'session',
+    backupDue: false,
+    lastBackupAt: null,
+  });
+  assert.match(
+    sessionChecklist.find((item) => item.id === 'api-key')?.detail ?? '',
+    /current page memory only \(lost on reload\)/
+  );
+});
+
+test('session Gemini key and YouTube draft are memory-only, never web storage', () => {
+  const privacyCrypto = readFileSync('src/utils/privacyCrypto.ts', 'utf8');
+  const gemini = readFileSync('src/utils/geminiHelium.ts', 'utf8');
+  const youtube = readFileSync('src/components/ai/YouTubeStudioTab.tsx', 'utf8');
+  assert.doesNotMatch(privacyCrypto, /sessionStorage\.setItem\(GEMINI_KEY/);
+  assert.doesNotMatch(gemini, /sessionStorage|localStorage/);
+  assert.match(privacyCrypto, /memoryOnlyGeminiKey/);
+  assert.match(privacyCrypto, /migrateLegacyGeminiKeyToMemory/);
+  assert.doesNotMatch(youtube, /sessionStorage\.setItem|localStorage\.setItem/);
+  assert.match(youtube, /ytSessionMemoryCache/);
+  assert.match(youtube, /sessionStorage\.removeItem\(YT_LEGACY_SESSION_KEY\)/);
 });
