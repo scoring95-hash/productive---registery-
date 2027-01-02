@@ -1,6 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   Brain,
+  Check,
+  Palette,
   CalendarCheck,
   ClipboardCheck,
   Eye,
@@ -254,9 +256,18 @@ export function SidebarNav() {
 
         {/* Bottom Utility Links */}
         <div className="space-y-1.5 border-t border-line/70 pt-3">
-          <div className="flex items-center justify-between gap-2 px-2.5 py-1.5">
-            <span className="text-[11px] font-medium text-ink-muted">Theme</span>
-            <div className="flex items-center gap-1.5" role="group" aria-label="Quick theme switcher">
+          <section aria-label="Theme" className="pr-theme-widget">
+            <div className="flex items-center justify-between gap-3">
+              <div className="flex min-w-0 items-center gap-2">
+                <span className="pr-theme-widget__icon"><Palette className="h-3.5 w-3.5" aria-hidden="true" /></span>
+                <div className="min-w-0">
+                  <p className="text-[12px] font-semibold leading-tight text-ink">Theme</p>
+                  <p className="truncate text-[11px] leading-tight text-ink-muted">{THEMES.find((t) => t.id === activeThemeId)?.name}</p>
+                </div>
+              </div>
+              <span className="pr-theme-widget__mode">{dark ? 'Dark' : 'Light'}</span>
+            </div>
+            <div className="mt-3 grid grid-cols-3 gap-2" role="group" aria-label="Quick theme switcher">
               {THEMES.map((t) => {
                 const isActive = t.id === activeThemeId;
                 return (
@@ -267,32 +278,18 @@ export function SidebarNav() {
                     aria-pressed={isActive}
                     title={t.name}
                     onClick={() => setTheme(t.id)}
-                    style={{
-                      backgroundColor:
-                        t.id === 'night'
-                          ? '#18140F'
-                          : t.id === 'calm'
-                            ? '#1B2A41'
-                            : t.swatches[1],
-                      backgroundImage:
-                        t.id === 'calm'
-                          ? 'linear-gradient(135deg, #1B2A41 52%, #C9A052 52%)'
-                          : undefined,
-                      boxShadow:
-                        t.id === 'night'
-                          ? 'inset 0 0 0 2px #E2BD75'
-                          : undefined,
-                    }}
-                    className={`h-4 w-4 rounded-full transition-all duration-150 cursor-pointer hover:scale-115 ${
-                      isActive
-                        ? 'scale-110 ring-2 ring-primary ring-offset-2 ring-offset-surface'
-                        : 'ring-1 ring-black/15 dark:ring-white/20 opacity-90 hover:opacity-100'
-                    }`}
-                  />
+                    className={`pr-theme-tile ${isActive ? 'is-active' : ''}`}
+                    style={{ background: `linear-gradient(145deg, ${t.preview.canvas}, ${t.preview.surface})`, borderColor: t.preview.border }}
+                  >
+                    <span className="pr-theme-tile__hero" style={{ background: `linear-gradient(135deg, ${t.preview.hero}, ${t.preview.heroEnd})` }} />
+                    <span className="pr-theme-tile__line" style={{ background: t.preview.primary }} />
+                    <span className="pr-theme-tile__line is-short" style={{ background: t.preview.accent }} />
+                    {isActive && <span className="pr-theme-tile__check"><Check className="h-3 w-3" aria-hidden="true" /></span>}
+                  </button>
                 );
               })}
             </div>
-          </div>
+          </section>
 
           <button
             type="button"
