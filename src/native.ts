@@ -2,6 +2,7 @@ import { Capacitor } from '@capacitor/core';
 import { App } from '@capacitor/app';
 import { SplashScreen } from '@capacitor/splash-screen';
 import { StatusBar, Style } from '@capacitor/status-bar';
+import { syncMobileViewport } from './utils/mobileViewport';
 
 const NATIVE_API_ORIGIN = 'https://productive-registry.cloud.run';
 let initialized = false;
@@ -31,19 +32,8 @@ export async function initNativeApp(): Promise<void> {
     return originalFetch(input, init);
   };
 
-  // Keyboard-aware layout: expose the covered height to CSS and let the
-  // dock/composers react instead of being trapped under the keyboard.
-  const viewport = window.visualViewport;
-  const syncKeyboard = () => {
-    const covered = viewport
-      ? Math.max(0, window.innerHeight - viewport.height - viewport.offsetTop)
-      : 0;
-    document.documentElement.style.setProperty('--pr-keyboard-inset', `${covered}px`);
-    document.body.classList.toggle('pr-keyboard-open', covered > 120);
-  };
-  viewport?.addEventListener('resize', syncKeyboard);
-  viewport?.addEventListener('scroll', syncKeyboard);
-  syncKeyboard();
+  // Keyboard/scroll dock state is synced by initMobileViewportSync() in
+  // main.tsx for both mobile web and native; no duplicate listeners here.
 
   // External links open in the system browser/YouTube app, never replacing
   // the app WebView and losing the user's place.
@@ -57,13 +47,6 @@ export async function initNativeApp(): Promise<void> {
     window.open(url.href, '_system');
   }, true);
 
-  let lastScrollY = window.scrollY;
-  window.addEventListener('scroll', () => {
-    const y = window.scrollY;
-    document.body.classList.toggle('pr-scrolling-down', y > lastScrollY + 8 && y > 160);
-    if (Math.abs(y - lastScrollY) > 8) lastScrollY = y;
-  }, { passive: true });
-
   syncStatusBar();
   new MutationObserver(syncStatusBar).observe(document.documentElement, {
     attributes: true,
@@ -71,9 +54,9 @@ export async function initNativeApp(): Promise<void> {
   });
 
   await App.addListener('backButton', ({ canGoBack }) => {
-    const overlay = document.querySelector<HTMLElement>(
+    const overlay = Array.from(document.querySelectorAll<HTMLElement>(
       '#pr-mobile-navigation-drawer, [role="dialog"][aria-modal="true"], dialog[open]'
-    );
+    )).find((el) => el.getClientRects().length > 0 && getComputedStyle(el).visibility !== 'hidden');
     if (overlay) {
       window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
       return;
@@ -86,5 +69,16 @@ export async function initNativeApp(): Promise<void> {
     else void App.minimizeApp();
   });
 
+  // Resume can restore a stale status-bar/keyboard state after Android
+  // recreates the WebView surface; resync instead of leaving chrome wrong.
+  await App.addListener('appStateChange', ({ isActive }) => {
+    if (!isActive) return;
+    syncStatusBar();
+    syncMobileViewport();
+  });
+
+  // Hide splash only after first paint so Android never flashes a blank
+  // WebView between the launch screen and the app shell.
+  await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
   try { await SplashScreen.hide(); } catch { /* auto-hide fallback */ }
 }

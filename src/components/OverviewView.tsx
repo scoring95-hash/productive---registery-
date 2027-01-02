@@ -1396,9 +1396,9 @@ export function OverviewView() {
           <span className="pr-kpi-value mt-2.5 block text-[34px] font-semibold leading-none tracking-[-0.03em] tabular-nums sm:text-[38px]">
             {activeSummary.doneLabel}
           </span>{' '}
-          <p className="pr-kpi-detail mt-3 text-xs font-medium leading-relaxed">
+          <span className="pr-kpi-detail mt-3 block text-xs font-medium leading-relaxed">
             ↗ {activeSummary.doneSub}
-          </p>
+          </span>
         </button>
 
         <div className="pr-panel grid grid-cols-3 divide-x divide-line/65 lg:col-span-3">
@@ -1414,9 +1414,9 @@ export function OverviewView() {
             <span className="mt-2.5 block text-2xl font-semibold leading-none tracking-[-0.025em] tabular-nums text-ink sm:text-[32px]">
               {activeSummary.remLabel}
             </span>{' '}
-            <p className="mt-3 text-[11px] font-medium leading-snug text-ink-secondary sm:text-xs">
+            <span className="mt-3 block text-[11px] font-medium leading-snug text-ink-secondary sm:text-xs">
               {activeSummary.remSub}
-            </p>
+            </span>
           </button>
 
           <button
@@ -1434,9 +1434,9 @@ export function OverviewView() {
             <span className="mt-2.5 block text-2xl font-semibold leading-none tracking-[-0.025em] tabular-nums text-ink sm:text-[32px]">
               {streak} <span className="text-base font-medium text-ink-muted">{streak === 1 ? 'day' : 'days'}</span>
             </span>
-            <p className="mt-3 text-[11px] font-medium leading-snug text-ink-secondary sm:text-xs">
+            <span className="mt-3 block text-[11px] font-medium leading-snug text-ink-secondary sm:text-xs">
               {last14Hit}/14 days hit recently
-            </p>
+            </span>
           </button>
 
           <button
@@ -1451,11 +1451,11 @@ export function OverviewView() {
             <span className="mt-2.5 block text-2xl font-semibold leading-none tracking-[-0.025em] tabular-nums text-ink sm:text-[32px]">
               {openErrorsCount}
             </span>{' '}
-            <p className="mt-3 text-[11px] font-medium leading-snug text-ink-secondary sm:text-xs">
+            <span className="mt-3 block text-[11px] font-medium leading-snug text-ink-secondary sm:text-xs">
               {nextTest
                 ? `Next ${ws.milestoneLabel}: ${nextTest.days === 0 ? 'Today' : `${nextTest.days}d`}`
                 : `${ws.errorLogTitle}`}
-            </p>
+            </span>
           </button>
         </div>
       </section>
@@ -1480,7 +1480,7 @@ export function OverviewView() {
             type="button"
             onClick={() => setCatchUpError(null)}
             aria-label="Dismiss message"
-            className="shrink-0 rounded-full p-1 hover:bg-alert/10 cursor-pointer"
+            className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full hover:bg-alert/10 cursor-pointer"
           >
             <X className="h-3.5 w-3.5" aria-hidden="true" />
           </button>
@@ -1522,17 +1522,17 @@ export function OverviewView() {
                     {phase.pct}%
                   </span>
                 </div>
-                <p
-                  className={`truncate text-sm tracking-[-0.015em] ${
+                <span
+                  className={`block truncate text-sm tracking-[-0.015em] ${
                     phase.isActive ? 'font-semibold text-ink' : 'font-medium text-ink-secondary'
                   }`}
                 >
                   {phase.title}
-                </p>
+                </span>
               </button>
 
               <div className="space-y-2">
-                <div className="pr-progress-track h-1.5 w-full">
+                <div className="pr-progress-track h-1.5 w-full" role="progressbar" aria-label={`${phase.title} completion`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.min(100, Math.max(0, phase.pct))}>
                   <div
                     style={{
                       width: `${Math.min(100, Math.max(0, phase.pct))}%`,
@@ -1551,7 +1551,7 @@ export function OverviewView() {
                       updateSettings({ activePhase: phase.phase });
                       setActiveTab('syllabus');
                     }}
-                    className="inline-flex shrink-0 items-center gap-0.5 font-medium text-ink-secondary transition-colors hover:text-ink cursor-pointer"
+                    className="inline-flex min-h-[44px] shrink-0 items-center gap-0.5 px-2 font-medium text-ink-secondary transition-colors hover:text-ink cursor-pointer" aria-label={`Open ${phase.title} in Roadmap`}
                   >
                     <span>Open</span>
                     <ArrowUpRight className="h-3 w-3" aria-hidden="true" />
@@ -1742,7 +1742,7 @@ export function OverviewView() {
               onClick={activeSummary.chartAction}
               aria-label={activeSummary.chartActionLabel}
               title={activeSummary.chartActionLabel}
-              className="inline-flex h-8 w-8 items-center justify-center rounded-full bg-surface-muted text-ink-secondary transition-colors hover:bg-primary hover:text-primary-ink cursor-pointer"
+              className="inline-flex h-11 w-11 items-center justify-center rounded-full bg-surface-muted text-ink-secondary transition-colors hover:bg-primary hover:text-primary-ink cursor-pointer"
             >
               <ArrowUpRight className="h-4 w-4" aria-hidden="true" />
             </button>

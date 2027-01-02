@@ -14,6 +14,7 @@ import {
   concurrencyMiddleware,
   createDailyBudget,
   jsonContentTypeMiddleware,
+  jsonStructureMiddleware,
   parseAllowedOrigins,
   rateLimitMiddleware,
   redactSensitiveText,
@@ -819,6 +820,9 @@ async function startServer() {
     }
     jsonParser(req, res, next);
   });
+  // Structural caps on parsed API bodies (depth/nodes/array/key/string)
+  // so pathological JSON cannot make validation/sanitization unbounded.
+  app.use('/api', jsonStructureMiddleware());
   app.use(
     (
       err: Error & { type?: string; status?: number },

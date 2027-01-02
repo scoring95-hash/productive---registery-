@@ -161,7 +161,7 @@ export function WeeklyReviewPanel() {
         {review.recommendation}
       </p>
 
-      {(review.recurringMistakes.length > 0 || review.subjectStats.length > 0) && (
+      {(review.recurringMistakes.length > 0 || review.subjectStats.length > 0 || review.openErrors > 0 || review.goalsTotal > 0) && (
         <details className="group mt-3">
           <summary className="flex min-h-[44px] cursor-pointer list-none items-center text-xs font-medium text-ink-secondary transition-colors hover:text-ink [&::-webkit-details-marker]:hidden">
             See the detail

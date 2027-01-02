@@ -89,6 +89,36 @@ function isHelpQuery(normalizedQuery: string): boolean {
   return HELP_QUERIES.has(normalizedQuery);
 }
 
+/** Strip punctuation/diacritics so “YouTube,” and “révision” still match. */
+function normalizeSearchText(value: string): string {
+  return value
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9+]+/g, ' ')
+    .trim()
+    .replace(/\s+/g, ' ');
+}
+
+function commandSearchScore(command: CommandItem, normalizedQuery: string, tokens: string[]): number {
+  const label = normalizeSearchText(command.label);
+  const subtitle = normalizeSearchText(command.subtitle || '');
+  const keywords = normalizeSearchText(command.keywords || '');
+  let score = 0;
+  if (label === normalizedQuery) score += 120;
+  else if (label.startsWith(normalizedQuery)) score += 80;
+  else if (label.includes(normalizedQuery)) score += 55;
+  for (const token of tokens) {
+    if (label.split(' ').some((word) => word.startsWith(token))) score += 18;
+    else if (label.includes(token)) score += 12;
+    if (keywords.split(' ').some((word) => word.startsWith(token))) score += 7;
+    if (subtitle.includes(token)) score += 3;
+  }
+  // Keep everyday destinations ahead of long user-item lists on ties.
+  if (command.group === 'Your Items') score -= 8;
+  return score;
+}
+
 /**
  * Synonyms so natural words find the right command even when the label
  * uses different wording (custom nav labels included). A token matches a
@@ -127,6 +157,15 @@ const QUERY_SYNONYMS: Record<string, string[]> = {
   export: ['export', 'backup', 'archive'],
   restore: ['restore', 'backup', 'archive'],
   download: ['export', 'backup', 'archive'],
+  exam: ['exam', 'countdown', 'jee', 'cbse', 'tests'],
+  exams: ['exam', 'countdown', 'jee', 'cbse', 'tests'],
+  countdown: ['countdown', 'exam', 'jee', 'cbse'],
+  jee: ['jee', 'exam', 'countdown'],
+  cbse: ['cbse', 'exam', 'countdown', 'boards'],
+  boards: ['cbse', 'exam', 'countdown'],
+  settings: ['settings', 'setup', 'customize', 'preferences'],
+  focus: ['focus', 'timer', 'block'],
+  timer: ['timer', 'focus', 'block'],
 };
 
 function tokenMatchesHaystack(token: string, haystack: string, hayWords: string[]): boolean {
@@ -394,6 +433,15 @@ export function CommandPalette({
         onSelect: () => setActiveTab('overview'),
       },
       {
+        id: 'nav-exam-countdown',
+        group: 'Go To',
+        label: 'Exam Countdown & Revision',
+        subtitle: 'JEE Main and CBSE dates, daily targets, and error review on Overview',
+        keywords: 'exam countdown jee cbse boards revision daily targets error review',
+        icon: CalendarCheck,
+        onSelect: () => setActiveTab('overview'),
+      },
+      {
         id: 'nav-today',
         group: 'Go To',
         label: ws.navLabels.today,
@@ -564,8 +612,9 @@ export function CommandPalette({
       })),
     ];
 
-    // Add live user chapters (limited for speed)
-    state.chapters.slice(0, 40).forEach((ch) => {
+    // Add live user chapters. Empty-query results exclude Your Items, and
+    // search results are ranked/capped below, so no chapter is unfindable.
+    state.chapters.forEach((ch) => {
       list.push({
         id: `ch-${ch.id}`,
         group: 'Your Items',
@@ -580,7 +629,6 @@ export function CommandPalette({
     // Add upcoming tests
     state.tests
       .filter((t) => t.status === 'Upcoming')
-      .slice(0, 10)
       .forEach((t) => {
         list.push({
           id: `test-${t.id}`,
@@ -617,7 +665,7 @@ export function CommandPalette({
 
   const filtered = useMemo(() => {
     const trimmed = query.trim();
-    const q = trimmed.toLowerCase();
+    const q = normalizeSearchText(trimmed);
     if (!q) {
       // Enough room for Ask/Quick Actions/Go To (incl. Assistant sub-tabs)
       // and Privacy before Appearance themes; the list scrolls.
@@ -630,12 +678,18 @@ export function CommandPalette({
     }
     const tokens = q.split(/\s+/).filter(Boolean);
     const matches = commands
-      .filter((c) => {
-        const hay =
-          `${c.label} ${c.subtitle || ''} ${c.group} ${c.keywords || ''} ${c.shortcut || ''}`.toLowerCase();
-        const hayWords = hay.split(/[^a-z0-9]+/).filter(Boolean);
-        return tokens.every((tk) => tokenMatchesHaystack(tk, hay, hayWords));
+      .map((c, index) => {
+        const hay = normalizeSearchText(
+          `${c.label} ${c.subtitle || ''} ${c.group} ${c.keywords || ''} ${c.shortcut || ''}`
+        );
+        const hayWords = hay.split(' ').filter(Boolean);
+        return { c, index, matched: tokens.every((tk) => tokenMatchesHaystack(tk, hay, hayWords)) };
       })
+      .filter((entry) => entry.matched)
+      .sort((a, b) =>
+        commandSearchScore(b.c, q, tokens) - commandSearchScore(a.c, q, tokens) || a.index - b.index
+      )
+      .map((entry) => entry.c)
       .slice(0, 19);
 
     const askLive: CommandItem = {
@@ -655,6 +709,10 @@ export function CommandPalette({
   useEffect(() => {
     setActiveIndex(0);
   }, [query]);
+
+  useEffect(() => {
+    setActiveIndex((i) => Math.min(i, Math.max(0, filtered.length - 1)));
+  }, [filtered.length]);
 
   useEffect(() => {
     if (!open) return;
@@ -684,6 +742,18 @@ export function CommandPalette({
       } else if (e.key === 'ArrowDown' && fromCombobox) {
         e.preventDefault();
         setActiveIndex((i) => (filtered.length > 0 ? (i + 1) % filtered.length : 0));
+      } else if (e.key === 'Home' && fromCombobox) {
+        e.preventDefault();
+        setActiveIndex(0);
+      } else if (e.key === 'End' && fromCombobox) {
+        e.preventDefault();
+        setActiveIndex(Math.max(0, filtered.length - 1));
+      } else if (e.key === 'PageDown' && fromCombobox) {
+        e.preventDefault();
+        setActiveIndex((i) => Math.min(Math.max(0, filtered.length - 1), i + 5));
+      } else if (e.key === 'PageUp' && fromCombobox) {
+        e.preventDefault();
+        setActiveIndex((i) => Math.max(0, i - 5));
       } else if (e.key === 'ArrowUp' && fromCombobox) {
         e.preventDefault();
         setActiveIndex((i) =>
@@ -709,7 +779,7 @@ export function CommandPalette({
 
   if (!open) return null;
 
-  const normalizedQuery = query.trim().toLowerCase();
+  const normalizedQuery = normalizeSearchText(query);
   const showShortcuts = !normalizedQuery || isHelpQuery(normalizedQuery);
 
   // Group filtered items preserving order
@@ -879,7 +949,7 @@ export function CommandPalette({
         {/* Footer hint */}
         <div className="pr-keyboard-hint flex shrink-0 flex-wrap items-center justify-between gap-x-3 gap-y-1 border-t border-line/60 bg-surface-muted/30 px-4 py-2 text-[11px] leading-snug text-ink-muted">
           {!showShortcuts && (
-            <span className="min-w-0">↑↓ navigate · Enter to open or ask Assistant</span>
+            <span className="min-w-0">↑↓ navigate · Home/End jump · Enter to open or ask Assistant</span>
           )}
           <span className="min-w-0">Central Assistant · changes preview first</span>
         </div>

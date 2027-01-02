@@ -93,6 +93,7 @@ import {
   resolveExactTitleMatch,
 } from '../utils/aiActionGuard';
 import { setQuickStartDismissed } from '../utils/profilePrefs';
+import { isPlainAltShortcut } from '../utils/keyboardShortcuts';
 import { stripSecretFields } from '../utils/privacy';
 import {
   flushVaultNow,
@@ -566,16 +567,10 @@ export function StudyProvider({ children }: { children: React.ReactNode }) {
   // Keyboard shortcut: Alt+L opens Quick Log (Cmd/Ctrl+K is reserved for Command & AI Palette)
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.altKey && !e.metaKey && !e.ctrlKey && !e.shiftKey && e.key.toLowerCase() === 'l') {
-        const target = e.target as HTMLElement | null;
-        const tag = target?.tagName?.toLowerCase();
-        if (tag === 'input' || tag === 'textarea' || tag === 'select' || target?.isContentEditable) {
-          return;
-        }
-        e.preventDefault();
-        setQuickLogMode('lecture');
-        setQuickLogOpen((prev) => !prev);
-      }
+      if (isVaultLocked() || !isPlainAltShortcut(e, 'l')) return;
+      e.preventDefault();
+      setQuickLogMode('lecture');
+      setQuickLogOpen((prev) => !prev);
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
@@ -3142,6 +3137,8 @@ export function StudyProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const cycleHabitMark = useCallback((dateKey: string, habitId: string) => {
+    // Habits are earned on the day, never pre-marked for a future date.
+    if (dateKey > getTodayKey()) return;
     setState((prev) => {
       const allLogs = prev.habitLogs ?? {};
       const dayMap = { ...(allLogs[dateKey] ?? {}) };
@@ -3162,6 +3159,7 @@ export function StudyProvider({ children }: { children: React.ReactNode }) {
 
   const setHabitMark = useCallback(
     (dateKey: string, habitId: string, mark: HabitMark | undefined) => {
+      if (dateKey > getTodayKey()) return;
       setState((prev) => {
         const allLogs = prev.habitLogs ?? {};
         const dayMap = { ...(allLogs[dateKey] ?? {}) };

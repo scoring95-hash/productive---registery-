@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Check, Flame, Pencil, Plus, RotateCcw, Trash2 } from 'lucide-react';
 import { MistakeType, Subject } from '../types/study';
 import { useStudy } from '../context/StudyContext';
@@ -44,7 +44,6 @@ export function GrillMeView() {
     updateGrillCard,
     reviewGrillCard,
     deleteGrillCard,
-    setActiveTab,
     showToast,
   } = useStudy();
 
@@ -83,6 +82,11 @@ export function GrillMeView() {
   const [missedItems, setMissedItems] = useState<ActiveItem[]>([]);
   const [sentErrorIds, setSentErrorIds] = useState<string[]>([]);
   const [sessionFinished, setSessionFinished] = useState(false);
+  const [revealArmed, setRevealArmed] = useState(false);
+  const [deleteArmedId, setDeleteArmedId] = useState<string | null>(null);
+  // Guards against double-click / key-repeat grading the same card twice,
+  // which would advance its spaced-review schedule twice.
+  const gradedIndexRef = useRef<number | null>(null);
 
   // Add/Edit custom card state
   const [showAddCard, setShowAddCard] = useState(false);
@@ -207,7 +211,8 @@ export function GrillMeView() {
 
   const handleGrade = useCallback(
     (passed: boolean) => {
-      if (!currentItem) return;
+      if (!currentItem || gradedIndexRef.current === index) return;
+      gradedIndexRef.current = index;
       if (passed) {
         setGotItIds((prev) => [...prev, currentItem.id]);
       } else {
@@ -226,21 +231,37 @@ export function GrillMeView() {
         setIndex((i) => i + 1);
         setDraftAnswer('');
         setRevealed(false);
+        setRevealArmed(false);
         setSecondsLeft(secondsPerCard);
       }
     },
     [currentItem, reviewErrorLog, reviewGrillCard, index, queue.length, secondsPerCard]
   );
 
+  // Productive friction: revealing with no written attempt needs a second,
+  // deliberate tap (oral recall still counts, passive peeking does not).
+  const requestReveal = useCallback(() => {
+    if (!draftAnswer.trim() && !revealArmed) {
+      setRevealArmed(true);
+      return;
+    }
+    setRevealed(true);
+  }, [draftAnswer, revealArmed]);
+
   // Keyboard shortcuts during active round (ignored when typing in inputs/textareas)
   useEffect(() => {
     if (!sessionActive || sessionFinished) return;
     const onKey = (e: KeyboardEvent) => {
-      const tag = (e.target as HTMLElement | null)?.tagName;
-      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      if (e.repeat) return;
+      const target = e.target as HTMLElement | null;
+      const tag = target?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target?.isContentEditable) return;
+      // Let Space/Enter activate a focused button/link natively (e.g. Exit
+      // Round) instead of hijacking it to reveal the answer.
+      if (!revealed && (tag === 'BUTTON' || tag === 'A')) return;
       if (!revealed && (e.code === 'Space' || e.key === 'Enter')) {
         e.preventDefault();
-        setRevealed(true);
+        requestReveal();
       } else if (revealed && e.key === '1') {
         handleGrade(false);
       } else if (revealed && e.key === '2') {
@@ -249,7 +270,7 @@ export function GrillMeView() {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [sessionActive, sessionFinished, revealed, handleGrade]);
+  }, [sessionActive, sessionFinished, revealed, handleGrade, requestReveal]);
 
   const startSession = (itemsToRun?: ActiveItem[]) => {
     const today = getTodayKey();
@@ -264,8 +285,10 @@ export function GrillMeView() {
     }
     setQueue(pool);
     setIndex(0);
+    gradedIndexRef.current = null;
     setDraftAnswer('');
     setRevealed(false);
+    setRevealArmed(false);
     setSecondsLeft(secondsPerCard);
     setGotItIds([]);
     setMissedItems([]);
@@ -544,7 +567,7 @@ export function GrillMeView() {
           </div>
 
           <div className="space-y-4">
-            <h2 className="pr-heading text-lg leading-snug text-ink sm:text-2xl">
+            <h2 className="pr-heading text-lg leading-snug text-ink [overflow-wrap:anywhere] sm:text-2xl">
               {currentItem.prompt}
             </h2>
 
@@ -554,19 +577,29 @@ export function GrillMeView() {
                   rows={3}
                   value={draftAnswer}
                   onChange={(e) => setDraftAnswer(e.target.value)}
+                  aria-label="Your recall attempt"
+                  aria-describedby={revealArmed ? 'grill-reveal-hint' : undefined}
                   placeholder="Write your answer, step, or key idea before revealing..."
                   className="pr-control w-full px-4 py-3 text-sm placeholder:text-ink-muted"
                 />
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="font-mono text-[11px] text-ink-muted">
-                    <span className="pr-keyboard-hint">Tip: press Space (outside textbox) to reveal</span>
+                    {revealArmed && !draftAnswer.trim() ? (
+                      <span id="grill-reveal-hint" role="status">
+                        No attempt yet — write your recall, or tap again if you recalled it aloud.
+                      </span>
+                    ) : (
+                      <span className="pr-keyboard-hint">Tip: press Space (outside textbox) to reveal</span>
+                    )}
                   </span>
                   <button
                     type="button"
-                    onClick={() => setRevealed(true)}
-                    className="pr-btn-radius bg-primary px-5 py-2.5 text-xs font-bold text-primary-ink hover:bg-primary-hover cursor-pointer"
+                    onClick={requestReveal}
+                    className="pr-btn-radius min-h-[44px] bg-primary px-5 py-2.5 text-xs font-bold text-primary-ink hover:bg-primary-hover cursor-pointer"
                   >
-                    Reveal Answer & Check
+                    {revealArmed && !draftAnswer.trim()
+                      ? 'I recalled it aloud — reveal'
+                      : 'Reveal Answer & Check'}
                   </button>
                 </div>
               </div>
@@ -596,14 +629,14 @@ export function GrillMeView() {
                     <button
                       type="button"
                       onClick={() => handleGrade(false)}
-                      className="pr-btn-radius border border-alert/40 bg-alert-soft px-4 py-2 text-xs font-semibold text-alert hover:opacity-90 cursor-pointer"
+                      className="pr-btn-radius min-h-[44px] border border-alert/40 bg-alert-soft px-4 py-2 text-xs font-semibold text-alert hover:opacity-90 cursor-pointer"
                     >
                       Needs Work (1)
                     </button>
                     <button
                       type="button"
                       onClick={() => handleGrade(true)}
-                      className="pr-btn-radius inline-flex items-center gap-1.5 bg-primary px-4 py-2 text-xs font-bold text-primary-ink hover:bg-primary-hover cursor-pointer"
+                      className="pr-btn-radius inline-flex min-h-[44px] items-center gap-1.5 bg-primary px-4 py-2 text-xs font-bold text-primary-ink hover:bg-primary-hover cursor-pointer"
                     >
                       <Check className="h-3.5 w-3.5" />
                       Got It (2)
@@ -646,7 +679,7 @@ export function GrillMeView() {
                         <p className="text-xs text-ink-muted">
                           {item.subject} · {item.chapter}
                         </p>
-                        <p className="text-sm font-medium text-ink">{item.prompt}</p>
+                        <p className="text-sm font-medium text-ink [overflow-wrap:anywhere]">{item.prompt}</p>
                       </div>
                       {item.kind !== 'error' && (
                         <button
@@ -724,6 +757,7 @@ export function GrillMeView() {
           </div>
           <form onSubmit={handleSaveCard} className="grid grid-cols-1 gap-3 sm:grid-cols-3">
             <select
+              aria-label="Card subject"
               value={newSubject}
               onChange={(e) => setNewSubject(e.target.value as Subject)}
               className="pr-control px-3 py-2 text-xs"
@@ -735,6 +769,7 @@ export function GrillMeView() {
               ))}
             </select>
             <input
+              aria-label="Card topic"
               placeholder="Topic / area"
               value={newChapter}
               onChange={(e) => setNewChapter(e.target.value)}
@@ -742,6 +777,7 @@ export function GrillMeView() {
             />
             <input
               list="grill-level-suggestions"
+              aria-label="Card level or tag"
               placeholder="Level / Tag"
               value={newLevel}
               onChange={(e) => setNewLevel(e.target.value)}
@@ -755,6 +791,7 @@ export function GrillMeView() {
             <textarea
               required
               rows={2}
+              aria-label="Card question"
               placeholder="Question, scenario, or prompt..."
               value={newQuestion}
               onChange={(e) => setNewQuestion(e.target.value)}
@@ -763,12 +800,14 @@ export function GrillMeView() {
             <textarea
               required
               rows={2}
+              aria-label="Card reference answer"
               placeholder="Reference answer / key steps..."
               value={newAnswer}
               onChange={(e) => setNewAnswer(e.target.value)}
               className="pr-control px-3 py-2 text-xs sm:col-span-3"
             />
             <input
+              aria-label="Card cue or hint"
               placeholder="Optional cue / formula / hint"
               value={newFormula}
               onChange={(e) => setNewFormula(e.target.value)}
@@ -808,8 +847,8 @@ export function GrillMeView() {
                       {reviewDueLabel(card, getTodayKey())}
                     </span>
                   </p>
-                  <p className="text-sm font-medium text-ink">{card.question}</p>
-                  <p className="text-xs text-ink-secondary">{card.answer}</p>
+                  <p className="text-sm font-medium text-ink [overflow-wrap:anywhere]">{card.question}</p>
+                  <p className="text-xs text-ink-secondary [overflow-wrap:anywhere]">{card.answer}</p>
                 </div>
                 <div className="flex shrink-0 items-center gap-1">
                   <button
@@ -824,19 +863,33 @@ export function GrillMeView() {
                       setNewFormula(card.formulaCue || '');
                       setShowAddCard(true);
                     }}
-                    aria-label="Edit custom card"
-                    className="pr-btn-radius p-1.5 text-ink-muted hover:text-ink cursor-pointer"
+                    aria-label={`Edit custom card: ${card.question}`}
+                    className="pr-btn-radius inline-flex min-h-[44px] min-w-[44px] items-center justify-center p-1.5 text-ink-muted hover:text-ink cursor-pointer"
                   >
-                    <Pencil className="h-3.5 w-3.5" />
+                    <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => deleteGrillCard(card.id)}
-                    aria-label="Delete custom card"
-                    className="pr-btn-radius p-1.5 text-ink-muted hover:text-alert cursor-pointer"
-                  >
-                    <Trash2 className="h-3.5 w-3.5" />
-                  </button>
+                  {deleteArmedId === card.id ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        deleteGrillCard(card.id);
+                        setDeleteArmedId(null);
+                      }}
+                      aria-label={`Confirm delete custom card: ${card.question}`}
+                      className="pr-btn-radius min-h-[44px] border border-alert/40 bg-alert-soft px-3 py-1.5 text-xs font-semibold text-alert cursor-pointer"
+                    >
+                      Confirm delete
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setDeleteArmedId(card.id)}
+                      aria-label={`Delete custom card: ${card.question}`}
+                      className="pr-btn-radius inline-flex min-h-[44px] min-w-[44px] items-center justify-center p-1.5 text-ink-muted hover:text-alert cursor-pointer"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                    </button>
+                  )}
                 </div>
               </div>
             ))}

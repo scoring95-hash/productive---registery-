@@ -13,6 +13,7 @@ import { FloatingQuickActions } from './components/FloatingQuickActions';
 import { Toast } from './components/Toast';
 import { AppLockGate } from './components/AppLockGate';
 import { getBackupStatus } from './utils/backup';
+import { scheduleIdlePrefetch } from './utils/prefetch';
 import {
   exportStateAsJson,
   getBlockLog,
@@ -250,6 +251,19 @@ function StudyShell() {
       document.getElementById('main-content')?.focus({ preventScroll: true });
     }
   }, [activeTab, appName]);
+
+  // Warm the most-opened overlay chunks at idle time (never YouTube/
+  // Notebook/Assistant tabs) so first open feels instant; skipped on
+  // Data Saver / slow connections inside scheduleIdlePrefetch.
+  useEffect(
+    () =>
+      scheduleIdlePrefetch(() => {
+        void import('./components/QuickLogModal');
+        void import('./components/CommandPalette');
+        void import('./components/FocusModeOverlay');
+      }),
+    [],
+  );
 
   // Android hardware back returns to Overview before minimizing the app.
   useEffect(() => {

@@ -58,12 +58,35 @@ export function pruneAiThreads(
   retentionDays: number,
   now = Date.now()
 ): AiChatThread[] {
-  const pruned = pruneByRetention(threads, retentionDays, now).map((thread) => ({
-    ...thread,
-    messages: pruneByRetention(thread.messages, retentionDays, now),
-  }));
+  const cutoff =
+    retentionDays > 0 ? now - retentionDays * 24 * 60 * 60 * 1000 : null;
+  const pruned = pruneByRetention(threads, retentionDays, now).map((thread) => {
+    if (cutoff === null) return thread;
+    const threadTime = Date.parse(thread.updatedAt);
+    const threadFresh = Number.isFinite(threadTime) && threadTime >= cutoff;
+    return {
+      ...thread,
+      // Undated/invalid-stamp messages inherit the thread stamp instead of
+      // being kept forever; the welcome message is always safe to keep.
+      messages: thread.messages.filter((message) => {
+        if (message.id === 'welcome') return true;
+        const time = message.createdAt ? Date.parse(message.createdAt) : NaN;
+        return Number.isFinite(time) ? time >= cutoff : threadFresh;
+      }),
+    };
+  });
   const nonEmpty = pruned.filter((thread) => thread.messages.length > 0);
   return nonEmpty.length > 0 ? nonEmpty.slice(0, 20) : [createNewThread('Workspace Chat')];
+}
+
+function isValidAiChatMessage(m: unknown): m is AiChatMessage {
+  const msg = m as AiChatMessage | null;
+  return Boolean(
+    msg &&
+      typeof msg.id === 'string' &&
+      (msg.role === 'user' || msg.role === 'assistant') &&
+      typeof msg.content === 'string'
+  );
 }
 
 export function loadAiThreads(): AiChatThread[] {
@@ -72,14 +95,21 @@ export function loadAiThreads(): AiChatThread[] {
     if (raw) {
       const parsed = JSON.parse(raw);
       if (Array.isArray(parsed) && parsed.length > 0) {
-        const clean = parsed.filter(
-          (t): t is AiChatThread =>
-            Boolean(t) &&
-            typeof t.id === 'string' &&
-            typeof t.title === 'string' &&
-            Array.isArray(t.messages) &&
-            t.messages.length > 0
-        );
+        const clean = parsed
+          .filter(
+            (t): t is AiChatThread =>
+              Boolean(t) &&
+              typeof t.id === 'string' &&
+              typeof t.title === 'string' &&
+              Array.isArray(t.messages) &&
+              t.messages.length > 0
+          )
+          .map((t) => ({
+            ...t,
+            updatedAt: typeof t.updatedAt === 'string' ? t.updatedAt : '',
+            messages: t.messages.filter(isValidAiChatMessage).slice(-40),
+          }))
+          .filter((t) => t.messages.length > 0);
         if (clean.length > 0) {
           return pruneAiThreads(clean, getPrivacyPrefs().chatRetentionDays);
         }
@@ -166,13 +196,7 @@ export function loadAiChat(): AiChatMessage[] {
     const parsed = JSON.parse(raw);
     if (!Array.isArray(parsed) || parsed.length === 0) return [WELCOME_MESSAGE];
     return parsed
-      .filter(
-        (m): m is AiChatMessage =>
-          Boolean(m) &&
-          typeof m.id === 'string' &&
-          (m.role === 'user' || m.role === 'assistant') &&
-          typeof m.content === 'string'
-      )
+      .filter(isValidAiChatMessage)
       .map((m) =>
         m.id === 'welcome' && m.content.includes('Freefall AI')
           ? WELCOME_MESSAGE
@@ -220,23 +244,38 @@ export function markNotebookExportedNow(): string {
 }
 
 export function getActionDestination(actionName: AiProposedAction['name']): {
-  tab: 'overview' | 'today' | 'syllabus' | 'tests' | 'grill';
+  tab: 'overview' | 'today' | 'syllabus' | 'tests' | 'grill' | 'customize';
   label: string;
 } {
   switch (actionName) {
     case 'addGoalItem':
+    case 'completeGoal':
       return { tab: 'overview', label: 'Open Overview' };
     case 'addChapterItem':
+    case 'updateChapterStatus':
       return { tab: 'syllabus', label: 'Open Roadmap' };
     case 'addErrorLogEntry':
     case 'addScheduledTest':
       return { tab: 'tests', label: 'Open Tests & Errors' };
     case 'addGrillCard':
-      return { tab: 'grill', label: 'Open Grill Me' };
+    case 'generateErrorFlashcards':
+      return { tab: 'grill', label: 'Open Recall' };
+    case 'setAppTheme':
+    case 'setDepthMode':
+      return { tab: 'customize', label: 'Open Customize' };
     case 'logStudySession':
     case 'addScheduledTask':
+    case 'rescheduleTask':
+    case 'rebalanceMissedTasks':
+    case 'completeTask':
+    case 'markHabitDone':
+    case 'addRechargeDate':
+    case 'removeRechargeDate':
     case 'setMvdMode':
     case 'logTechMinutes':
+    case 'startFocusTimer':
+    case 'pauseFocusTimer':
+    case 'navigateToTab':
     default:
       return { tab: 'today', label: 'Open Today' };
   }

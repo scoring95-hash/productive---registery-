@@ -200,7 +200,8 @@ test('citations are https-only at extraction, passthrough, and render', () => {
   // BYOK extraction and server-response passthrough both sanitize.
   assert.match(byok, /return sanitizeAiCitations\(raw\)/);
   assert.match(byok, /sources: sanitizeAiCitations\(data\.sources\)/);
-  assert.match(byok, /citations: sanitizeAiCitations\(data\.citations\)/);
+  assert.match(byok, /sanitizeYouTubeAnalysis\(data, data\.citations,/);
+  assert.match(byok, /citations: sanitizeAiCitations\(citations\)/);
   // Server extraction was already https-only; keep it that way.
   assert.match(server, /parsed\.protocol !== 'https:' \|\| parsed\.username \|\| parsed\.password/);
   // Stored threads render only sanitized sources.

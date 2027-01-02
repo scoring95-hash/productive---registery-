@@ -54,7 +54,7 @@
   --accent-primary-soft: #ECF0F5;
   --accent-primary-ink: #FAF8F4;
 
-  --accent-boards: #9B732B;
+  --accent-boards: #85601D;
   --accent-boards-soft: #F7F1E3;
   --accent-boards-ink: #FFFFFF;
 
@@ -117,7 +117,7 @@
   --accent-primary-soft: #E8EEF9;
   --accent-primary-ink: #FFFEFA;
 
-  --accent-boards: #A87214;
+  --accent-boards: #8F5F0E;
   --accent-boards-soft: #FAF1DC;
   --accent-boards-ink: #FFFFFF;
 
@@ -240,7 +240,7 @@
   --accent-primary-soft: #E8F0F8;
   --accent-primary-ink: #FFFFFF;
 
-  --accent-boards: #9E7432;
+  --accent-boards: #86621F;
   --accent-boards-soft: #F7F1E5;
   --accent-boards-ink: #FFFFFF;
 
@@ -301,7 +301,7 @@
   --accent-primary-soft: #F6ECEF;
   --accent-primary-ink: #FFFFFF;
 
-  --accent-boards: #9B7432;
+  --accent-boards: #85611E;
   --accent-boards-soft: #F8F1E4;
   --accent-boards-ink: #FFFFFF;
 
@@ -362,7 +362,7 @@
   --accent-primary-soft: #E6F0EC;
   --accent-primary-ink: #FFFFFF;
 
-  --accent-boards: #9A7228;
+  --accent-boards: #826016;
   --accent-boards-soft: #F7F1E3;
   --accent-boards-ink: #FFFFFF;
 
@@ -3522,8 +3522,19 @@ dialog.pr-dialog::backdrop,.pr-mobile-drawer-backdrop{background:rgba(8,12,20,.3
 
 /* Accessibility / performance guardrails */
 @media (prefers-reduced-transparency:reduce){
-  .pr-panel,.pr-card,.pr-assistant-bar,.pr-empty-state,.pr-theme-widget,.hud-peos-card,.pr-ios-topbar,.pr-ios-drawer,.pr-ios-sidebar,.hud-header,.pr-floating-actions,.pr-ios-sheet,.pr-command-palette-panel,.pr-ios-toast,.pr-segmented,.pr-ai-tabs{
+  .pr-panel,.pr-card,.pr-assistant-bar,.pr-empty-state,.pr-theme-widget,.hud-peos-card,.pr-ios-topbar,.pr-ios-drawer,.pr-ios-sidebar,.hud-header,.pr-floating-actions,.pr-ios-sheet,.pr-command-palette-panel,.pr-ios-toast,.pr-segmented,.pr-ai-tabs,.pr-ios-composer,.pr-ios-focus-shell,.pr-focus-button,.pr-focus-icon-button,.pr-easy-tile,dialog.pr-dialog{
     background:var(--bg-surface)!important;backdrop-filter:none!important;-webkit-backdrop-filter:none!important;
+  }
+  dialog.pr-dialog::backdrop,.pr-mobile-drawer-backdrop{backdrop-filter:none!important;-webkit-backdrop-filter:none!important}
+}
+/* Frosted finish is opt-in glass, but blurring every content panel/card is
+   the Android WebView scroll-repaint trap removed from the default finish.
+   On coarse pointers keep the translucent tint, drop per-panel blur; real
+   blur stays on chrome (topbar/drawer/dock/sheets/dialogs). */
+@media (pointer:coarse){
+  :root[data-finish="frosted"] .pr-panel,:root[data-finish="frosted"] .pr-card{
+    background-color:color-mix(in oklab,var(--bg-surface) 92%,transparent);
+    backdrop-filter:none;-webkit-backdrop-filter:none;
   }
 }
 @media (prefers-reduced-motion:reduce){
@@ -3614,5 +3625,41 @@ dialog.pr-dialog::backdrop,.pr-mobile-drawer-backdrop{background:rgba(8,12,20,.3
     position:static!important;box-shadow:none!important;
     background:var(--bg-surface)!important;
     backdrop-filter:none!important;-webkit-backdrop-filter:none!important;
+  }
+}
+
+/* Desktop UX normalization: settings controls were 30-38px on
+   Customize/Privacy/Setup while mobile already had 44px guardrails.
+   Lift form controls to a comfortable 40px on desktop only;
+   dense matrices/chips (not .pr-control) keep their density. */
+@media (min-width:1024px) and (pointer:fine){
+  main .pr-control{min-height:40px}
+  main select.pr-control,main input.pr-control{padding-block:.5rem}
+  /* Sidebar tool subtitles truncated mid-word at 248px; let them
+     wrap to two lines instead of clipping meaning. */
+  .pr-sidebar nav .truncate{white-space:normal;overflow:visible;text-overflow:clip}
+  /* Clear keyboard focus on desktop chrome without hover dependence. */
+  .pr-sidebar :where(a,button):focus-visible,
+  .pr-ios-topbar :where(a,button,input):focus-visible{
+    outline:2px solid var(--accent-primary,#2563eb);outline-offset:2px;
+  }
+}
+
+/* Wave5 screenshot QA: glass chrome over dense dark cards bled text
+   through the drawer, Quick Log sheet and floating dock on mobile,
+   hurting readability. Keep the glass edge/blur, raise surface opacity
+   so labels stay legible even where backdrop-filter is weak/absent. */
+.pr-ios-drawer{
+  background:linear-gradient(165deg,color-mix(in oklab,var(--bg-surface) 97%,transparent),color-mix(in oklab,var(--bg-surface) 96%,transparent))!important;
+}
+.pr-ios-nav-list,.pr-ios-nav-utility{
+  background:color-mix(in oklab,var(--bg-surface-muted) 72%,transparent);
+}
+dialog.pr-dialog>.pr-panel,.pr-ios-sheet{
+  background:var(--bg-surface)!important;
+}
+@media (max-width:1023px){
+  .pr-floating-actions{
+    background:color-mix(in oklab,var(--bg-surface) 96%,transparent);
   }
 }

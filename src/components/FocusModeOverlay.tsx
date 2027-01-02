@@ -61,13 +61,16 @@ export function FocusModeOverlay() {
     const blocks = getExecutionBlocks(state.settings);
     const timerDate = timer?.dateKey ?? selectedDate;
     const dayLog = state.dailyLogs[timerDate];
-    const block =
-      (timer ? blocks.find((b) => b.id === timer.slot) : undefined) ??
-      blocks.find(
-        (b) => !b.isRecovery && !(dayLog && getBlockLog(dayLog, b.id).completed)
-      ) ??
-      blocks.find((b) => !b.isRecovery) ??
-      null;
+    // A live timer belongs to its exact slot. If that block was deleted or
+    // turned into recovery, never present the session against a substitute
+    // block: finishing would log to the timer slot, not the block on screen.
+    const block = timer
+      ? (blocks.find((b) => b.id === timer.slot && !b.isRecovery) ?? null)
+      : (blocks.find(
+          (b) => !b.isRecovery && !(dayLog && getBlockLog(dayLog, b.id).completed)
+        ) ??
+        blocks.find((b) => !b.isRecovery) ??
+        null);
     const log = block && dayLog ? getBlockLog(dayLog, block.id) : null;
     return { block, log, timerDate };
   }, [state, selectedDate, timer]);
@@ -81,7 +84,11 @@ export function FocusModeOverlay() {
     const previousRootOverflow = document.documentElement.style.overflow;
     document.body.style.overflow = 'hidden';
     document.documentElement.style.overflow = 'hidden';
-    (primaryRef.current ?? minimizeRef.current)?.focus({ preventScroll: true });
+    const initialFocus =
+      primaryRef.current && !primaryRef.current.disabled
+        ? primaryRef.current
+        : minimizeRef.current;
+    initialFocus?.focus({ preventScroll: true });
 
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
@@ -154,14 +161,19 @@ export function FocusModeOverlay() {
   const twoMinutePct = Math.min(100, Math.round((sessionSec / 120) * 100));
   const twoMinuteDone = sessionSec >= 120;
   const twoMinuteRemainingSec = Math.max(0, 120 - sessionSec);
-  const blockTitle = block?.title || 'Focus session';
+  const timerBlockMissing = Boolean(timer && !block);
+  const orphanCreditableMin = timer
+    ? Math.max(0, Math.floor(midnightSplit?.minutesToLog ?? sessionSec / 60))
+    : 0;
+  const blockTitle =
+    block?.title || (timerBlockMissing ? 'Saved focus timer' : 'No focus block yet');
   const blockShort = blockTitle.split('·')[0]?.trim() || blockTitle;
   const subject = log?.subject || block?.peosLabel || 'Focus';
   const subtitle = block?.subtitle?.trim();
 
   const startOrResume = () => {
-    if (!block) return;
-    startTimer(block.id);
+    if (!block && !timer) return;
+    startTimer(block?.id ?? timer!.slot);
     showToast(
       focusModeKind === 'two-minute'
         ? 'Two gentle minutes. Stopping after that still counts as starting.'
@@ -171,7 +183,15 @@ export function FocusModeOverlay() {
   };
 
   const finishAndLog = () => {
-    if (!timer || !plan) {
+    if (!timer) {
+      closeFocusMode();
+      return;
+    }
+    if (!plan) {
+      // Orphaned timer (its block is gone): still log the whole minutes to
+      // the timer's own date/slot instead of silently discarding the session.
+      saveTimerToBlock();
+      setSelectedDate(timer.dateKey);
       closeFocusMode();
       return;
     }
@@ -328,11 +348,15 @@ export function FocusModeOverlay() {
           </p>
           <h2 className="pr-focus-title [font-size:clamp(1.625rem,min(6vw,7dvh),3.375rem)_!important]">{blockTitle}</h2>
           <p className="pr-focus-copy">
-            {running
-              ? 'Just this block. Everything else can wait outside.'
-              : timer
-                ? 'Paused safely. Resume whenever you are ready.'
-                : 'One tap starts the timer. No dashboard decisions here.'}
+            {timerBlockMissing
+              ? 'This timer’s block is no longer in your layout. Finish & log still saves its whole minutes to the timer’s date.'
+              : !block
+                ? 'Your layout has no focus block to start. Add or restore one in Today, then come back here.'
+                : running
+                  ? 'Just this block. Everything else can wait outside.'
+                  : timer
+                    ? 'Paused safely. Resume whenever you are ready.'
+                    : 'One tap starts the timer. No dashboard decisions here.'}
           </p>
 
           <div
@@ -409,6 +433,7 @@ export function FocusModeOverlay() {
             </section>
           )}
 
+          {block && (
           <section className="pr-focus-target" aria-label="Block target progress">
             <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
               <span>
@@ -452,6 +477,7 @@ export function FocusModeOverlay() {
               </p>
             )}
           </section>
+          )}
 
           <p className="pr-focus-footnote">
             Minimizing does not stop the timer. Finish &amp; log saves whole
@@ -528,16 +554,17 @@ export function FocusModeOverlay() {
               <button
                 ref={primaryRef}
                 type="button"
-                onClick={startOrResume}
-                disabled={!block}
+                onClick={block || timer ? startOrResume : () => viewDay(selectedDate)}
                 className="pr-focus-button pr-focus-button-primary"
               >
                 <Play className="h-5 w-5" aria-hidden="true" />
                 {timer
                   ? 'Resume focus'
-                  : focusModeKind === 'two-minute'
-                    ? 'Start 2-minute focus'
-                    : 'Start focus'}
+                  : !block
+                    ? 'View Today to add a block'
+                    : focusModeKind === 'two-minute'
+                      ? 'Start 2-minute focus'
+                      : 'Start focus'}
               </button>
             )}
 
@@ -548,9 +575,9 @@ export function FocusModeOverlay() {
               className="pr-focus-button"
             >
               <CheckCircle2 className="h-5 w-5" aria-hidden="true" />
-              {timer && plan
-                ? plan.creditableMin > 0
-                  ? `Finish & log ${formatMinutesAsClock(plan.creditableMin)}`
+              {timer
+                ? (plan?.creditableMin ?? orphanCreditableMin) > 0
+                  ? `Finish & log ${formatMinutesAsClock(plan?.creditableMin ?? orphanCreditableMin)}`
                   : 'Finish — nothing to log yet'
                 : 'Finish & log'}
             </button>

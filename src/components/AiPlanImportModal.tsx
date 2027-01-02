@@ -458,6 +458,7 @@ export function AiPlanImportModal() {
         <div className="min-h-0 flex-1 overflow-y-auto px-4 py-4 sm:px-6 space-y-5">
           {error && (
             <div
+              id="ai-import-error"
               role="alert"
               className="flex items-start gap-2.5 rounded-2xl border border-alert/35 bg-alert-soft px-3.5 py-2.5 text-xs text-alert"
             >
@@ -499,7 +500,10 @@ export function AiPlanImportModal() {
 
               <textarea
                 value={rawText}
-                onChange={(e) => setRawText(e.target.value)}
+                onChange={(e) => { setRawText(e.target.value); if (error) setError(null); }}
+                aria-label="Plan text to import"
+                aria-invalid={Boolean(error)}
+                aria-describedby={error ? 'ai-import-error' : undefined}
                 rows={6}
                 placeholder="Paste your plan, topic list, time budget, habits, rest dates, weekly milestones, or daily tasks here (or drop a .txt / .md file)…"
                 className={`pr-control w-full max-h-[42dvh] resize-none sm:max-h-none sm:resize-y rounded-2xl p-3.5 text-xs leading-relaxed text-ink placeholder:text-ink-muted transition-colors ${

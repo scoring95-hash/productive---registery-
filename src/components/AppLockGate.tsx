@@ -132,12 +132,14 @@ export function AppLockGate({ appName, onUnlock, onWipeReset }: AppLockGateProps
                 if (error && cooldownSec <= 0) setError(null);
               }}
               placeholder={cooldownSec > 0 ? `Wait ${cooldownSec}s…` : 'Enter passcode'}
+              aria-invalid={Boolean(error)}
+              aria-describedby={error ? 'pr-unlock-error' : undefined}
               className="pr-control w-full px-4 py-2.5 text-center text-sm tracking-[0.2em] text-ink placeholder:tracking-normal placeholder:text-ink-muted disabled:opacity-60"
             />
           </div>
 
           {error && (
-            <p role="alert" className="text-center text-xs font-medium text-alert">
+            <p id="pr-unlock-error" role="alert" className="text-center text-xs font-medium text-alert">
               {error}
             </p>
           )}

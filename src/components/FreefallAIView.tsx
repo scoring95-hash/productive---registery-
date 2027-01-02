@@ -35,7 +35,9 @@ export function FreefallAIView() {
     try {
       const target = window.sessionStorage.getItem('pr-ai-section');
       if (target === 'openjarvis' || target === 'youtube' || target === 'notebooklm' || target === 'chat') {
-        window.sessionStorage.removeItem('pr-ai-section');
+        // Peek only: the mount effect consumes it. Removing here loses the
+        // requested section if this view remounts before effects run
+        // (drawer YouTube/Notebook/Setup landed on Assistant chat).
         return target;
       }
     } catch {
@@ -59,6 +61,7 @@ export function FreefallAIView() {
         // Ignore
       }
     };
+    onNav(); // consume a section requested before this view mounted
     const unsub = subscribeWebEdge(sync);
     window.addEventListener('pr-openjarvis-config-updated', sync);
     window.addEventListener('pr-gemini-status-updated', sync);

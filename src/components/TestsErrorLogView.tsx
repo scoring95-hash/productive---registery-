@@ -574,6 +574,7 @@ export function TestsErrorLogView() {
             <button
               type="button"
               onClick={() => setShowAddTest((v) => !v)}
+              aria-expanded={showAddTest}
               className="pr-btn-radius inline-flex items-center gap-1.5 bg-primary px-3 py-1.5 text-xs font-semibold text-primary-ink hover:bg-primary-hover cursor-pointer"
             >
               <Plus className="h-3.5 w-3.5" />
@@ -590,6 +591,7 @@ export function TestsErrorLogView() {
             <input
               required
               placeholder="Title..."
+              aria-label={`${ws.milestoneLabel} title`}
               value={testTitle}
               onChange={(e) => setTestTitle(e.target.value)}
               className="pr-control px-3 py-2 text-xs lg:col-span-2"
@@ -597,6 +599,7 @@ export function TestsErrorLogView() {
             <select
               value={testType}
               onChange={(e) => setTestType(e.target.value as TestType)}
+              aria-label={`${ws.milestoneLabel} type`}
               className="pr-control px-3 py-2 text-xs"
             >
               {testTypes.map((t) => (
@@ -609,6 +612,7 @@ export function TestsErrorLogView() {
               type="date"
               required
               value={testDate}
+              aria-label={`${ws.milestoneLabel} date`}
               onChange={(e) => setTestDate(e.target.value)}
               className="pr-control px-3 py-2 font-mono text-xs"
             />
@@ -617,6 +621,7 @@ export function TestsErrorLogView() {
               inputMode="decimal"
               min={1}
               placeholder="Max score"
+              aria-label="Maximum score"
               value={testMaxScore}
               onChange={(e) => setTestMaxScore(e.target.value)}
               className="pr-control px-3 py-2 font-mono text-xs tabular-nums"
@@ -629,6 +634,7 @@ export function TestsErrorLogView() {
             </button>
             <input
               placeholder="Scope / topics / deliverables covered"
+              aria-label="Scope, topics, or deliverables covered"
               value={testScope}
               onChange={(e) => setTestScope(e.target.value)}
               className="pr-control px-3 py-2 text-xs sm:col-span-2 lg:col-span-6"
@@ -664,6 +670,7 @@ export function TestsErrorLogView() {
                         value={draftTest.title ?? ''}
                         onChange={(e) => setDraftTest({ ...draftTest, title: e.target.value })}
                         placeholder="Title"
+                        aria-label={`Edit title for ${t.title}`}
                         className="pr-control px-2.5 py-1.5 text-xs sm:col-span-2"
                       />
                       <input
@@ -678,6 +685,7 @@ export function TestsErrorLogView() {
                           })
                         }
                         placeholder="Max score"
+                        aria-label={`Edit maximum score for ${t.title}`}
                         className="pr-control px-2.5 py-1.5 font-mono text-xs"
                       />
                       <div className="flex gap-1.5">
@@ -699,6 +707,7 @@ export function TestsErrorLogView() {
                         value={draftTest.scope ?? ''}
                         onChange={(e) => setDraftTest({ ...draftTest, scope: e.target.value })}
                         placeholder="Scope"
+                        aria-label={`Edit scope for ${t.title}`}
                         className="pr-control px-2.5 py-1.5 text-xs sm:col-span-4"
                       />
                     </form>
@@ -783,6 +792,7 @@ export function TestsErrorLogView() {
                           type="number"
                           inputMode="decimal"
                           min={0}
+                          max={t.maxScore}
                           placeholder="Score"
                           value={t.score ?? ''}
                           onChange={(e) =>
@@ -877,6 +887,7 @@ export function TestsErrorLogView() {
 
           <input
             placeholder="Topic / area"
+            aria-label="Topic or area"
             value={errChapter}
             onChange={(e) => setErrChapter(e.target.value)}
             className="pr-control px-3 py-2 text-xs"
@@ -905,6 +916,7 @@ export function TestsErrorLogView() {
           <input
             required
             placeholder="What went wrong or needs attention?"
+            aria-label="What went wrong or needs attention"
             value={errSummary}
             onChange={(e) => setErrSummary(e.target.value)}
             className="pr-control px-3 py-2 text-xs sm:col-span-2"
@@ -912,6 +924,7 @@ export function TestsErrorLogView() {
 
           <input
             placeholder="Fix / key takeaway for next time"
+            aria-label="Fix or key takeaway for next time"
             value={errTakeaway}
             onChange={(e) => setErrTakeaway(e.target.value)}
             className="pr-control px-3 py-2 text-xs sm:col-span-2"
@@ -1032,6 +1045,7 @@ export function TestsErrorLogView() {
                         value={draftErr.chapter ?? ''}
                         onChange={(e) => setDraftErr({ ...draftErr, chapter: e.target.value })}
                         placeholder="Topic / area"
+                        aria-label="Edit topic or area"
                         className="pr-control w-full px-2.5 py-1.5 text-xs"
                       />
                       <input
@@ -1039,12 +1053,14 @@ export function TestsErrorLogView() {
                         value={draftErr.summary ?? ''}
                         onChange={(e) => setDraftErr({ ...draftErr, summary: e.target.value })}
                         placeholder="What went wrong?"
+                        aria-label="Edit what went wrong"
                         className="pr-control w-full px-2.5 py-1.5 text-xs"
                       />
                       <input
                         value={draftErr.takeaway ?? ''}
                         onChange={(e) => setDraftErr({ ...draftErr, takeaway: e.target.value })}
                         placeholder="Takeaway"
+                        aria-label="Edit takeaway"
                         className="pr-control w-full px-2.5 py-1.5 text-xs"
                       />
                       <div className="flex gap-2">
@@ -1184,7 +1200,7 @@ export function TestsErrorLogView() {
                           takeaway: entry.takeaway,
                         });
                       }}
-                      aria-label="Edit entry"
+                      aria-label={`Edit entry: ${entry.summary}`}
                       className="pr-btn-radius p-1.5 text-ink-muted hover:bg-surface-muted hover:text-ink cursor-pointer"
                     >
                       <Pencil className="h-3.5 w-3.5" />
@@ -1192,7 +1208,7 @@ export function TestsErrorLogView() {
                     <button
                       type="button"
                       onClick={() => deleteErrorLog(entry.id)}
-                      aria-label="Delete entry"
+                      aria-label={`Delete entry: ${entry.summary}`}
                       className="pr-btn-radius p-1.5 text-ink-muted hover:bg-surface-muted hover:text-alert cursor-pointer"
                     >
                       <Trash2 className="h-3.5 w-3.5" />

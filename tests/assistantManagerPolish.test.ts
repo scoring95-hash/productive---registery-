@@ -89,12 +89,29 @@ test('wave4: overview quick-start, trust dedupe, server-ai copy, toast, composer
   // Header copy: Server AI default, key optional, Setup tab named;
   // API setup itself remains (asserted in the setup test above).
   assert.doesNotMatch(gemini, /Personal Assistant · Add Key/);
-  assert.match(gemini, /Server AI is the default when configured/);
-  assert.doesNotMatch(gemini, /Optionally add your own Gemini/);
+  assert.match(
+    gemini,
+    /Server AI is the default when configured; a personal key is optional in Assistant → Setup, and the Assistant answers locally meanwhile\./
+  );
+  // Scope list renders once on the Assistant screen: the shared copy in
+  // the Assistant card, never repeated in the hub header/help above it.
+  const assistant = read('src/components/ai/AiAssistantTab.tsx');
+  const hub = read('src/components/FreefallAIView.tsx');
+  assert.equal(assistant.split('{dryRun ? \'Preview only — nothing will be applied.\' : ASSISTANT_SCOPE_COPY}').length - 1, 1);
+  assert.doesNotMatch(assistant, /Plan · log · review · quiz · rebalance/);
+  assert.doesNotMatch(hub, /ASSISTANT_SCOPE_COPY|Plan · log · review · quiz · rebalance/);
   // Toast no longer top-anchored over the page title.
   assert.doesNotMatch(toast, /4\.75rem/);
   assert.match(css, /\.pr-toast-mobile-offset\{\s*top:auto!important;/);
   // Phone composer in flow, opaque, workflows fully in page flow.
-  assert.match(css, /@media \(max-width:430px\)\{[\s\S]*\.pr-assistant-composer\{\s*position:static!important;/);
-  assert.match(css, /\.pr-assistant-workflows\{max-height:none!important;overflow:visible!important\}/);
+  // Anchor on the final <=430px block so earlier sticky/translucent
+  // composer rules cannot satisfy these assertions by accident.
+  const phoneBlock = css.slice(css.lastIndexOf('@media (max-width:430px){'));
+  assert.match(phoneBlock, /\.pr-ios-assistant-stage,\.pr-assistant-stage\{\s*height:auto!important;max-height:none!important;min-height:0!important;/);
+  assert.match(phoneBlock, /\.pr-assistant-workflows\{max-height:none!important;overflow:visible!important\}/);
+  assert.match(phoneBlock, /\.pr-assistant-log\{max-height:38dvh\}/);
+  assert.match(
+    phoneBlock,
+    /\.pr-assistant-composer\{\s*position:static!important;box-shadow:none!important;\s*background:var\(--bg-surface\)!important;\s*backdrop-filter:none!important;-webkit-backdrop-filter:none!important;\s*\}/
+  );
 });
