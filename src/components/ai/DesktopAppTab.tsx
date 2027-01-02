@@ -398,7 +398,7 @@ export function DesktopAppTab({
         heliumStatus === 'offline-shield'
           ? 'Cloud reasoning is paused by Strict Offline Shield; the local fallback stays available.'
           : heliumStatus === 'needs-key'
-            ? 'Fast cloud reasoning once you add an API key below; local fallback works without one.'
+            ? 'Server AI is the default. Add your own key only if you want to use your own quota.'
             : 'Fast cloud reasoning, smart plans, YouTube & Notes analysis.',
       tone: heliumMeta.tone,
       icon: Sparkles,
@@ -439,7 +439,7 @@ export function DesktopAppTab({
               Assistant Setup
             </h2>
             <p className="mt-0.5 text-xs text-ink-secondary leading-relaxed">
-              The built-in Personal Assistant is your central manager everywhere. Connect your own Gemini/API key for cloud reasoning, choose a local/server option, or keep the instant local fallback — no key is required to use the Assistant.
+              The built-in Personal Assistant is your central manager everywhere. Server AI is ready by default — no setup needed. Optionally switch to on-device AI for offline/private use, or add your own Gemini/API key.
             </p>
           </div>
           {onOpenAssistant && (
